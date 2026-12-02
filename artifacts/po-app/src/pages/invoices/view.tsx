@@ -17,6 +17,7 @@ import { generateInvoice_PDF } from "@/lib/pdf";
 import { generateInvoicePdfSmart, listInvoiceReportTemplates } from "@/lib/report-designer/api";
 import { deliveryOrderAttachmentNames, deliveryOrderPdfAttachments, invoiceEmailBody, markDeliveryOrdersSent, useInvoiceDeliveryOrders } from "@/lib/invoice-delivery-order-email";
 import { PdfPreviewModal, SENT_TO_EXTERNAL } from "@/components/pdf-preview-modal";
+import { ManpowerCustomerBillingRatesViewCard } from "@/components/manpower-quotation-fields";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { BankAccountField } from "@/components/bank-account-field";
@@ -579,6 +580,14 @@ export default function InvoiceView() {
         </Card>
       </div>
 
+      {(isManpower || (Array.isArray((doc as any).manpowerDetails?.customerBillingRates) && (doc as any).manpowerDetails.customerBillingRates.length > 0)) && (
+        <ManpowerCustomerBillingRatesViewCard
+          manpowerDetails={(doc as any).manpowerDetails}
+          currency={doc.currency || "SGD"}
+          items={doc.items as any[]}
+        />
+      )}
+
       <Card>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -637,11 +646,8 @@ export default function InvoiceView() {
         </div>
         <div className="border-t p-6 flex justify-end bg-muted/10">
           <div className="w-72 space-y-2 text-sm">
-            <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{fmt(subtotal)}</span></div>
             {discountAmt > 0 && <div className="flex justify-between text-red-600"><span>Discount{subtotal > 0 ? ` (${Math.round(discountAmt / subtotal * 1000) / 10}%)` : ""}</span><span>-{fmt(discountAmt)}</span></div>}
-            {discountAmt > 0 && <div className="flex justify-between text-xs text-muted-foreground"><span>Net Amount</span><span>{fmt(subtotal - discountAmt)}</span></div>}
-            <div className="flex justify-between"><span className="text-muted-foreground">GST</span><span>{fmt(tax)}</span></div>
-            <div className="flex justify-between font-semibold text-base border-t pt-2"><span>Total</span><span>{fmt(total)}</span></div>
+            <div className="flex justify-between font-semibold text-base"><span>Total Amount</span><span>{fmt(total)}</span></div>
             {creditLimitExceeded && customerCreditLimit != null && (
               <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 mt-2">
                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600" />

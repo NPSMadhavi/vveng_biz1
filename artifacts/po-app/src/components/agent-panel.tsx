@@ -560,9 +560,33 @@ function matchDocViewEditAction(command: string, currentPath: string): { path: s
 }
 
 /** Instant client-side navigate for clear "go to / open / create …" phrases (no LLM wait). */
-function matchQuickNavigate(command: string): QuickNavResult | null {
+function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: string }) | null {
   const t = normalizeVoiceTranscript(String(command || "")).toLowerCase().replace(/\s+/g, " ").trim();
   if (!t) return null;
+
+  // Sidebar folder / group commands: expand folder & explain submenu items
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?fixed\s*(?:assets?|assests?)(?:\s+(?:folder|menu|section))?$/.test(t)) {
+    return {
+      path: "/assets",
+      folderReply:
+        "Opened Fixed Assets. Here are the available pages in Fixed Assets: " +
+        "1. Add Assets — register new fixed assets. " +
+        "2. Asset Register — view and manage all registered assets. " +
+        "3. Depreciation Schedule — track monthly and annual asset depreciation. " +
+        "4. Asset Disposal — record asset sales or write-offs. " +
+        "5. Disposal Report — view disposed asset summaries. " +
+        "Which page would you like to open?",
+    };
+  }
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?(?:accounting(?:\s+(?:folder|menu|section))?|main\s+folder)$/.test(t)) {
+    return {
+      path: "/accounting/chart-of-accounts",
+      folderReply:
+        "Opened Accounting. Here are the available pages in Accounting: " +
+        "Chart of Accounts, Journal Entries, General Ledger, Trial Balance, Balance Sheet, Profit & Loss, Cash Flow, Income, Expenses, GST F5, GST F7, GST IO, Withholding Tax, ECI, Form C-S, IRAS Audit File, AR Collections, AR Aging, Customer Statement, AP Payments, AP Aging, and Vendor Statement. " +
+        "Which page would you like to open?",
+    };
+  }
 
   // Search / analytics / specific-record phrases must reach the agent — never short-circuit.
   // Allow "trial balance" / "trail balance" / "balance sheet" page navigation through.
@@ -1095,20 +1119,46 @@ function speakBrowser(text: string, opts?: { rate?: number; deferMs?: number }):
     const rate = opts?.rate ?? 0.95;
     const deferMs = opts?.deferMs ?? 80;
     // Slower rate → longer hard timeout so speech isn't cut off early
-    const estimatedMs = Math.max(1600, Math.round(clean.split(/\s+/).length * (420 / rate) + 900));
+    const estimatedMs = Math.max(2500, Math.round(clean.split(/\s+/).length * (480 / rate) + 1500));
     _browserTtsTimeout = setTimeout(done, estimatedMs);
+
+    // Split into sentence chunks (<= 180 chars) so Chrome speechSynthesis never silently truncates long responses
+    const chunks: string[] = [];
+    const sentences = clean.split(/(?<=[.!?])\s+|\n+/);
+    let current = "";
+    for (const s of sentences) {
+      const part = s.trim();
+      if (!part) continue;
+      if (current && (current.length + 1 + part.length) > 180) {
+        chunks.push(current);
+        current = part;
+      } else {
+        current = current ? `${current} ${part}` : part;
+      }
+    }
+    if (current) chunks.push(current);
+    if (chunks.length === 0) chunks.push(clean);
 
     setTimeout(() => {
       if (_browserTtsResolve !== resolve) return; // already cancelled by a newer call
-      const utt = new SpeechSynthesisUtterance(clean);
-      utt.rate = rate;
-      utt.pitch = 1.05;
-      utt.volume = 1.0;
       const voice = _cachedVoice ?? pickBestVoice(window.speechSynthesis.getVoices());
-      if (voice) utt.voice = voice;
-      utt.onend = done;
-      utt.onerror = done;
-      window.speechSynthesis.speak(utt);
+      let idx = 0;
+      const speakNext = () => {
+        if (_browserTtsResolve !== resolve) return;
+        if (idx >= chunks.length) {
+          done();
+          return;
+        }
+        const utt = new SpeechSynthesisUtterance(chunks[idx++]);
+        utt.rate = rate;
+        utt.pitch = 1.05;
+        utt.volume = 1.0;
+        if (voice) utt.voice = voice;
+        utt.onend = speakNext;
+        utt.onerror = speakNext;
+        window.speechSynthesis.speak(utt);
+      };
+      speakNext();
     }, deferMs);
   });
 }
@@ -1867,7 +1917,7 @@ function listenForCommand(
     let maxTimer: ReturnType<typeof setTimeout> | null = null;
     let rec: any = null;
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
-    const silenceMs = opts?.silenceMs ?? 380;
+    const silenceMs = opts?.silenceMs ?? 1200;
 
     const done = (text: string) => {
       if (resolved) return;
@@ -3202,7 +3252,7 @@ export function AgentPanel() {
           dispatchFill(quick.prefill);
         }, 200);
       }
-      if (fromVoice) void speak(firstAsk || msg);
+      if (fromVoice) await speak(firstAsk || msg);
       else if (firstAsk) void speak(firstAsk);
 
       // Local guided create already asked the first field above
@@ -3236,7 +3286,7 @@ export function AgentPanel() {
           );
           const reply = looksLikeHardFailure(full) ? planSoftRecovery(text.trim()).message : full;
           setMessages(p => p.map(m => m.id === gid ? { ...m, complete: true, content: reply || SOFT_CLARIFY } : m));
-          if (fromVoice && reply) await speak(reply.slice(0, isGuidedCreatePath(quickPath) ? 120 : 600));
+          if (fromVoice && reply) await speak(isGuidedCreatePath(quickPath) ? reply.slice(0, 120) : reply);
         } catch (e: any) {
           if (e.name !== "AbortError") {
             const recovery = planSoftRecovery(text.trim());
@@ -3400,14 +3450,14 @@ export function AgentPanel() {
           navigated: recovery.path && recovery.label ? { path: recovery.path, label: recovery.label } : undefined,
           toolCalls: recovery.path ? ["navigateTo"] : [],
         } : m));
-        if (fromVoice) void speak(firstAsk || msg);
+        if (fromVoice) await speak(firstAsk || msg);
       } else {
         const inv = full.match(/\b(INV-\d+)\b/);
         const qt = full.match(/\b(QT-\d+)\b/);
         if (inv) { setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, docRef: { number: inv[1], path: "/invoices" } } : m)); appendMemory(`Created invoice ${inv[1]}`); }
         else if (qt) { setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, docRef: { number: qt[1], path: "/quotations" } } : m)); appendMemory(`Created quotation ${qt[1]}`); }
         else { setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true } : m)); }
-        if (fromVoice && full) await speak(full.slice(0, isGuidedCreatePath(agentPath) ? 120 : 600));
+        if (fromVoice && full) await speak(isGuidedCreatePath(agentPath) ? full.slice(0, 120) : full);
       }
     } catch (e: any) {
       if (e.name !== "AbortError") {
@@ -3450,7 +3500,7 @@ export function AgentPanel() {
           navigated: recovery.path && recovery.label ? { path: recovery.path, label: recovery.label } : undefined,
           toolCalls: recovery.path ? ["navigateTo"] : [],
         } : m));
-        if (fromVoice) void speak(firstAsk || msg);
+        if (fromVoice) await speak(firstAsk || msg);
       }
     } finally { setThinking(false); abortRef.current = null; }
   }, [thinking, history, memory, handleNavigate, resolveAgentPath, dispatchFill, messages, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, navigate]);
@@ -3484,13 +3534,25 @@ export function AgentPanel() {
     const ctrl = new AbortController();
     panelListenAbortRef.current = ctrl;
     try {
-      const t = await listenForCommand(text => setConvText(text), ctrl.signal);
-      if (ctrl.signal.aborted) return;
-      if (t.trim()) {
+      while (!ctrl.signal.aborted) {
+        setConvState("listening");
+        setConvText("");
+        const t = await listenForCommand(text => setConvText(text), ctrl.signal);
+        if (ctrl.signal.aborted) break;
+        const trimmed = t.trim();
+        if (!trimmed) {
+          setVoiceError("Couldn't catch that — listening again.");
+          continue;
+        }
+        if (/^(?:stop|exit|quit|bye|goodbye|cancel|turn\s+off\s+voice|stop\s+listening)$/i.test(trimmed)) {
+          await speak("Voice mode stopped.");
+          break;
+        }
+        setVoiceError(null);
         setConvState("processing");
-        await send(t, true);
-      } else {
-        setVoiceError("Couldn't catch that — speak again, then pause when done.");
+        await send(trimmed, true);
+        if (ctrl.signal.aborted) break;
+        await speak("What would you like to do next?");
       }
     } catch {
       setVoiceError("Voice listening failed — try again or type instead.");
@@ -3693,7 +3755,7 @@ export function AgentPanel() {
 
                   {msg.role === "assistant" && msg.content && (
                     <button
-                      onClick={() => speak(msg.content.slice(0, 600))}
+                      onClick={() => speak(msg.content)}
                       className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
                     >
                       <Volume2 className="h-3 w-3" />

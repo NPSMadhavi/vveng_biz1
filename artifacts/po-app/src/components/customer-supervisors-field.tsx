@@ -649,14 +649,14 @@ export function CustomerSupervisorsCredentialsModal({
   return (
     <Dialog open={!!customer} onOpenChange={(open) => { if (!open) { setEdits({}); onClose(); } }}>
       <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl border-0 shadow-2xl">
-        <div className="bg-gradient-to-br from-amber-500 via-amber-600 to-amber-700 p-5 text-white">
+        <div className="bg-gradient-to-br from-blue-600 via-blue-700 to-blue-800 p-5 text-white">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
               <KeyRound className="h-5 w-5 text-white" />
             </div>
             <div>
               <h3 className="text-base font-bold">Supervisor Login Credentials</h3>
-              <p className="text-xs text-amber-100">{customer?.name}</p>
+              <p className="text-xs text-blue-100">{customer?.name}</p>
             </div>
           </div>
         </div>
@@ -767,7 +767,7 @@ export function CustomerSupervisorsCredentialsModal({
                         size="sm"
                         disabled={savingId === sup.id || sendingEmailId === sup.id}
                         onClick={() => handleSave(sup, true)}
-                        className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white gap-1.5"
+                        className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
                       >
                         <Check className="h-3.5 w-3.5" />
                         {savingId === sup.id ? "Saving..." : sup.email ? "Save & Send Email" : "Save Credentials"}

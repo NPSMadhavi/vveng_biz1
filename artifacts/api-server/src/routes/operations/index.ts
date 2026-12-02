@@ -1966,35 +1966,41 @@ router.post(["/attendance/login", "/auth/mobile/login"], async (req, res): Promi
   try {
     const { openCompanyPool } = await import("../../lib/company-database.js");
     const companies = await masterDb.select().from(companiesTable);
-    let emp: any = null;
-    let targetPool: any = pool;
 
-    for (const company of companies) {
-      const tenantPool = await openCompanyPool(company.id);
-      if (!tenantPool) continue;
-      try {
-        const resEmp = await tenantPool.query(
-          `SELECT e.*
-           FROM employees e
-           WHERE (LOWER(e.attendance_username) = LOWER($1) OR LOWER(e.email) = LOWER($1) OR LOWER(e.employee_id) = LOWER($1))
-             AND COALESCE(e.is_deleted, 0) = 0
-           LIMIT 1`,
-          [cleanLogin],
-        );
-        if (resEmp.rows[0]) {
-          emp = {
-            ...resEmp.rows[0],
-            company_id: resEmp.rows[0].company_id || company.id,
-            company_name: company.name,
-            company_slug: company.slug,
-          };
-          targetPool = tenantPool;
-          break;
+    const empResults = await Promise.all(
+      companies.map(async (company) => {
+        const tenantPool = await openCompanyPool(company.id);
+        if (!tenantPool) return null;
+        try {
+          const resEmp = await tenantPool.query(
+            `SELECT e.*
+             FROM employees e
+             WHERE (LOWER(e.attendance_username) = LOWER($1) OR LOWER(e.email) = LOWER($1) OR LOWER(e.employee_id) = LOWER($1))
+               AND COALESCE(e.is_deleted, 0) = 0
+             LIMIT 1`,
+            [cleanLogin],
+          );
+          if (resEmp.rows[0]) {
+            return {
+              emp: {
+                ...resEmp.rows[0],
+                company_id: resEmp.rows[0].company_id || company.id,
+                company_name: company.name,
+                company_slug: company.slug,
+              },
+              targetPool: tenantPool,
+            };
+          }
+        } catch {
+          // Ignore missing table
         }
-      } catch {
-        // Ignore missing table in a tenant pool and continue
-      }
-    }
+        return null;
+      }),
+    );
+
+    const foundEmp = empResults.find(Boolean);
+    let emp: any = foundEmp?.emp || null;
+    let targetPool: any = foundEmp?.targetPool || pool;
 
     if (!emp) {
       try {
@@ -3234,23 +3240,6 @@ router.post("/attendance/submit", async (req, res): Promise<void> => {
       if (!worksite && ceRes.rows[0].customer_name) {
         resolvedWorksite = ceRes.rows[0].customer_name;
       }
-    } else {
-      const fallbackSup = await tenantPool.query(
-        `SELECT cs.id AS supervisor_id, cs.customer_id, c.name AS customer_name
-         FROM customer_supervisors cs
-         LEFT JOIN customers c ON c.id = cs.customer_id
-         WHERE cs.company_id = $1
-         ORDER BY cs.id ASC
-         LIMIT 1`,
-        [auth.companyId],
-      );
-      if (fallbackSup.rows[0]) {
-        assignedCustomerId = fallbackSup.rows[0].customer_id || null;
-        assignedSupervisorId = fallbackSup.rows[0].supervisor_id || null;
-        if (!worksite && fallbackSup.rows[0].customer_name) {
-          resolvedWorksite = fallbackSup.rows[0].customer_name;
-        }
-      }
     }
 
     const existing = await tenantPool.query(
@@ -3349,9 +3338,20 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
        WHERE e.company_id = $1
          AND COALESCE(e.is_deleted, 0) = 0
          AND (
-           ce.customer_id = $2
-           OR ea.customer_id = $2
-           OR ea.supervisor_id = $3
+           ea.supervisor_id = $3
+           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
+           OR EXISTS (
+             SELECT 1 FROM quotations q
+             WHERE q.company_id = e.company_id
+               AND COALESCE(q.is_deleted, 0) = 0
+               AND (
+                 q.manpower_details->'employeeSupervisors'->>(e.id::text) = $3::text
+                 OR (
+                   q.manpower_details->>'supervisorId' = $3::text
+                   AND q.manpower_details->'employeeIds' @> to_jsonb(ARRAY[e.id])
+                 )
+               )
+           )
          )
        ORDER BY e.id, e.name ASC`,
       [sup.companyId, sup.customerId, sup.supervisorId],
@@ -3372,9 +3372,8 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
        LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = ea.company_id
        WHERE ea.company_id = $1
          AND (
-           ce.customer_id = $2
-           OR ea.customer_id = $2
-           OR ea.supervisor_id = $3
+           ea.supervisor_id = $3
+           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
          )`,
       [sup.companyId, sup.customerId, sup.supervisorId],
     );
@@ -3456,9 +3455,20 @@ router.get("/supervisor/timesheets", async (req, res): Promise<void> => {
        LEFT JOIN customers c ON c.id = COALESCE(ce.customer_id, ea.customer_id, $2)
        WHERE ea.company_id = $1
          AND (
-           ce.customer_id = $2
-           OR ea.customer_id = $2
-           OR ea.supervisor_id = $3
+           ea.supervisor_id = $3
+           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
+           OR EXISTS (
+             SELECT 1 FROM quotations q
+             WHERE q.company_id = ea.company_id
+               AND COALESCE(q.is_deleted, 0) = 0
+               AND (
+                 q.manpower_details->'employeeSupervisors'->>(e.id::text) = $3::text
+                 OR (
+                   q.manpower_details->>'supervisorId' = $3::text
+                   AND q.manpower_details->'employeeIds' @> to_jsonb(ARRAY[e.id])
+                 )
+               )
+           )
          ) ${whereExtra}
        ORDER BY ea.attendance_date DESC, ea.id DESC
        LIMIT 100`,
@@ -3523,15 +3533,15 @@ router.post("/supervisor/attendance/:id/approve", async (req, res): Promise<void
       const check = await client.query(
         `SELECT ea.*
          FROM employee_attendance ea
-         INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
          LEFT JOIN customer_employees ce ON ce.employee_id = ea.employee_id AND ce.company_id = ea.company_id
          WHERE ea.id = $1 AND ea.company_id = $2
            AND (
-             ce.customer_id = $3
+             ea.supervisor_id = $4
              OR ea.customer_id = $3
-             OR ea.supervisor_id = $4
+             OR ce.customer_id = $3
+             OR ea.supervisor_id IS NULL
            )
-         FOR UPDATE OF ea`,
+         LIMIT 1`,
         [attendanceId, sup.companyId, sup.customerId, sup.supervisorId],
       );
 
@@ -3668,12 +3678,12 @@ router.get("/timesheets/approved-attendance", async (req, res): Promise<void> =>
          c.name AS customer_name,
          ea.supervisor_id AS supervisor_id,
          cs.name AS supervisor_name,
-         ea.attendance_date,
+         TO_CHAR(ea.attendance_date, 'YYYY-MM-DD') AS attendance_date,
          ea.clock_in_time,
          ea.clock_out_time,
          ea.normal_hours,
          ea.overtime_hours,
-         ea.worksite,
+         COALESCE(NULLIF(cs.worksite, ''), NULLIF(ea.worksite, ''), '') AS worksite,
          ea.day_type,
          ea.notes,
          ea.approved_at

@@ -856,14 +856,14 @@ function AttendanceCredentialsModal({
       }
     }}>
       <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl border-0 shadow-2xl">
-        <div className="bg-gradient-to-br from-amber-500 via-amber-600 to-amber-700 p-6 text-white">
+        <div className="bg-gradient-to-br from-blue-600 via-blue-700 to-blue-800 p-6 text-white">
           <div className="flex items-center gap-3.5">
             <div className="h-12 w-12 rounded-full bg-white/20 backdrop-blur border border-white/30 flex items-center justify-center shrink-0">
               <KeyRound className="h-6 w-6 text-white" />
             </div>
             <div>
               <h3 className="text-lg font-bold">Attendance Login Credentials</h3>
-              <p className="text-xs text-amber-100">
+              <p className="text-xs text-blue-100">
                 Credentials for BizOne Attendance Mobile Application
               </p>
             </div>
@@ -1038,7 +1038,7 @@ function AttendanceCredentialsModal({
                 type="button"
                 disabled={isSaving || isSendingEmail}
                 onClick={() => handleSave(true)}
-                className="gap-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white font-medium"
+                className="gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
               >
                 <Check className="h-3.5 w-3.5" />
                 {isSaving ? "Saving..." : "Save & Send Email"}

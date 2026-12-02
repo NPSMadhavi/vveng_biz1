@@ -54,7 +54,9 @@ export const manpowerDetailsSchema = z.object({
   customerRateOt15: z.string().optional(),
   customerRateGst: z.string().optional(),
   customerBillingRates: z.array(z.object({
-    category: z.string(),
+    designation: z.string().optional(),
+    workers: z.string().optional(),
+    category: z.string().optional(),
     rate: z.string().optional(),
     gst: z.string().optional(),
   })).optional(),
@@ -572,6 +574,32 @@ export function ManpowerRequirementsCard({
     if (ids.length > 0) {
       setValue("manpowerDetails.workers", String(ids.length), { shouldDirty: true });
     }
+    // Group selected employees by designation and populate Customer Billing Rates
+    const existingRates = Array.isArray(getValues("manpowerDetails.customerBillingRates"))
+      ? (getValues("manpowerDetails.customerBillingRates") as Array<{ designation?: string; rate?: string }>)
+      : [];
+    const rateByDesig = new Map<string, string>();
+    for (const r of existingRates) {
+      const key = String(r.designation || "").trim().toLowerCase();
+      if (key && r.rate) rateByDesig.set(key, String(r.rate));
+    }
+    const grouped = new Map<string, { designation: string; count: number }>();
+    for (const emp of picked) {
+      const d = String(emp.designation || "").trim() || "General";
+      const key = d.toLowerCase();
+      const cur = grouped.get(key);
+      if (cur) {
+        cur.count += 1;
+      } else {
+        grouped.set(key, { designation: d, count: 1 });
+      }
+    }
+    const nextBillingRows = Array.from(grouped.entries()).map(([key, g]) => ({
+      designation: g.designation,
+      workers: String(g.count),
+      rate: rateByDesig.get(key) || "",
+    }));
+    setValue("manpowerDetails.customerBillingRates", nextBillingRows, { shouldDirty: true });
     setCreating(false);
     setDraftName("");
     draftNameRef.current = "";
@@ -1172,24 +1200,31 @@ export function ManpowerCustomerBillingRatesViewCard({
         <table className="w-full text-sm">
           <thead className="bg-muted/50 border-y text-xs text-muted-foreground uppercase">
             <tr>
-              <th className="px-6 py-2.5 text-left w-10">#</th>
-              <th className="px-6 py-2.5 text-left">Category</th>
-              <th className="px-6 py-2.5 text-right">Rate ({currency})</th>
-              <th className="px-6 py-2.5 text-center">GST</th>
+              <th className="px-6 py-2.5 text-left w-14">S.No</th>
+              <th className="px-6 py-2.5 text-left">Designation</th>
+              <th className="px-6 py-2.5 text-center">No. of Workers</th>
+              <th className="px-6 py-2.5 text-right">Rate per Hour</th>
+              <th className="px-6 py-2.5 text-right">Total</th>
             </tr>
           </thead>
           <tbody className="divide-y">
-            {rows.map((row, idx) => {
+            {rows.map((row: any, idx: number) => {
+              const workersNum = Number(row.workers) || 0;
               const rateNum = Number(row.rate);
-              const rateStr = Number.isFinite(rateNum) && String(row.rate ?? "").trim() !== ""
+              const hasRate = Number.isFinite(rateNum) && String(row.rate ?? "").trim() !== "";
+              const rateStr = hasRate
                 ? `${currency} ${rateNum.toFixed(2)}`
                 : (row.rate ? String(row.rate) : "—");
+              const totalNum = workersNum * (hasRate ? rateNum : 0);
               return (
                 <tr key={idx} className="hover:bg-muted/20">
                   <td className="px-6 py-2.5 text-muted-foreground">{idx + 1}</td>
-                  <td className="px-6 py-2.5 font-medium">{row.category || "—"}</td>
+                  <td className="px-6 py-2.5 font-medium">{row.designation || row.category || "—"}</td>
+                  <td className="px-6 py-2.5 text-center tabular-nums">{workersNum}</td>
                   <td className="px-6 py-2.5 text-right font-mono tabular-nums">{rateStr}</td>
-                  <td className="px-6 py-2.5 text-center text-muted-foreground">{row.gst || "Applicable"}</td>
+                  <td className="px-6 py-2.5 text-right font-mono font-semibold tabular-nums">
+                    {currency} {totalNum.toFixed(2)}
+                  </td>
                 </tr>
               );
             })}
@@ -1207,84 +1242,11 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
     name: "manpowerDetails.customerBillingRates",
   });
 
-  const watchedSource = useWatch({ control, name: "manpowerDetails.source" }) || "";
-  const isSupplier = watchedSource === "supplier" || /supplier/i.test(title);
-  const customerRate = useWatch({ control, name: "manpowerDetails.customerRate" }) || "";
-  const customerRateOt15 = useWatch({ control, name: "manpowerDetails.customerRateOt15" }) || "";
-  const weekdayOtRate = useWatch({ control, name: "manpowerDetails.weekdayOtRate" }) || "";
-  const supplierRate = useWatch({ control, name: "manpowerDetails.supplierRate" }) || "";
-  const otSupplierRate = useWatch({ control, name: "manpowerDetails.otSupplierRate" }) || "";
-  const customerRateGst = useWatch({ control, name: "manpowerDetails.customerRateGst" }) || "Applicable";
-  const syncingFromLegacy = useRef(false);
-
-  const activeNormalRate = isSupplier ? supplierRate : customerRate;
-  const activeOtRate = isSupplier ? otSupplierRate : (customerRateOt15 || weekdayOtRate);
-
-  useEffect(() => {
-    const normal = String(activeNormalRate || "");
-    const ot15 = String(activeOtRate || "");
-    const gst = String(customerRateGst || "Applicable");
-    const current = getValues("manpowerDetails.customerBillingRates");
-    const rows = Array.isArray(current) ? [...current] : [];
-    while (rows.length < 2) {
-      rows.push({
-        category: rows.length === 0 ? "Normal Hour" : "OT 1.5x",
-        rate: "",
-        gst: "Applicable",
-      });
-    }
-    const next0 = {
-      ...rows[0],
-      category: rows[0]?.category || "Normal Hour",
-      rate: normal || String(rows[0]?.rate || ""),
-      gst: rows[0]?.gst || gst,
-    };
-    const next1 = {
-      ...rows[1],
-      category: rows[1]?.category || "OT 1.5x",
-      rate: ot15 || String(rows[1]?.rate || ""),
-      gst: rows[1]?.gst || "Applicable",
-    };
-    if (String(rows[0]?.rate || "") === next0.rate && String(rows[1]?.rate || "") === next1.rate && rows.length >= 2) {
-      return;
-    }
-    syncingFromLegacy.current = true;
-    rows[0] = next0;
-    rows[1] = next1;
-    setValue("manpowerDetails.customerBillingRates", rows, { shouldDirty: false });
-    queueMicrotask(() => { syncingFromLegacy.current = false; });
-  }, [activeNormalRate, activeOtRate, customerRateGst, getValues, setValue]);
-
-  const syncLegacyRates = (index: number, rate: string) => {
-    if (syncingFromLegacy.current) return;
-    if (index === 0) {
-      const ot = otRateFromBase(rate);
-      if (isSupplier) {
-        setValue("manpowerDetails.supplierRate", rate, { shouldDirty: true });
-        setValue("manpowerDetails.otSupplierRate", ot, { shouldDirty: true });
-      } else {
-        setValue("manpowerDetails.customerRate", rate, { shouldDirty: true });
-        setValue("manpowerDetails.customerRateOt15", ot, { shouldDirty: true });
-        setValue("manpowerDetails.weekdayOtRate", ot, { shouldDirty: true });
-      }
-      const rows = getValues("manpowerDetails.customerBillingRates");
-      if (Array.isArray(rows) && rows[1]) {
-        syncingFromLegacy.current = true;
-        const next = [...rows];
-        next[1] = { ...next[1], rate: ot };
-        setValue("manpowerDetails.customerBillingRates", next, { shouldDirty: true });
-        queueMicrotask(() => { syncingFromLegacy.current = false; });
-      }
-    }
-    if (index === 1) {
-      if (isSupplier) {
-        setValue("manpowerDetails.otSupplierRate", rate, { shouldDirty: true });
-      } else {
-        setValue("manpowerDetails.customerRateOt15", rate, { shouldDirty: true });
-        setValue("manpowerDetails.weekdayOtRate", rate, { shouldDirty: true });
-      }
-    }
-  };
+  const watchedRows = (useWatch({ control, name: "manpowerDetails.customerBillingRates" }) || []) as Array<{
+    designation?: string;
+    workers?: string;
+    rate?: string;
+  }>;
 
   return (
     <Card>
@@ -1296,7 +1258,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
             variant="outline"
             size="sm"
             className="h-7 gap-1.5 text-xs"
-            onClick={() => append({ category: "", rate: "", gst: "Applicable" })}
+            onClick={() => append({ designation: "", workers: "1", rate: "" })}
           >
             + Add Line
           </Button>
@@ -1307,20 +1269,52 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[#E5E7EB] bg-[#DBEAFE] text-left">
-                <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Category</th>
-                <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Rate (SGD / Hour)</th>
-                <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">GST</th>
+                <th className="w-14 px-4 py-2.5 font-semibold text-[#1E3A5F]">S.No</th>
+                <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Designation</th>
+                <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Workers</th>
+                <th className="w-44 px-4 py-2.5 font-semibold text-[#1E3A5F]">Rate per Hour</th>
+                <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">Total</th>
                 <th className="w-10" />
               </tr>
             </thead>
             <tbody>
-              {fields.map((row, index) => (
+              {fields.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                    Select employees above or click &quot;+ Add Line&quot; to add designation billing rates.
+                  </td>
+                </tr>
+              ) : fields.map((row, index) => {
+                const w = Number(watchedRows[index]?.workers || 0);
+                const r = Number(watchedRows[index]?.rate || 0);
+                const total = (Number.isFinite(w) && Number.isFinite(r) ? w * r : 0).toFixed(2);
+                return (
                 <tr key={row.id} className="border-b border-[#E5E7EB] bg-white last:border-0">
+                  <td className="px-4 py-2 text-xs font-medium text-slate-600">{index + 1}</td>
                   <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.category`} render={({ field }) => (
+                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.designation`} render={({ field }) => (
                       <FormItem className="space-y-0">
                         <FormControl>
-                          <Input className="h-9" placeholder="Category" {...field} value={field.value || ""} />
+                          <Input className="h-9" placeholder="Designation" {...field} value={field.value || ""} />
+                        </FormControl>
+                      </FormItem>
+                    )} />
+                  </td>
+                  <td className="px-4 py-2">
+                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.workers`} render={({ field }) => (
+                      <FormItem className="space-y-0">
+                        <FormControl>
+                          <Input
+                            inputMode="numeric"
+                            className="h-9"
+                            placeholder="0"
+                            value={field.value || ""}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v !== "" && !/^\d*$/.test(v)) return;
+                              field.onChange(v);
+                            }}
+                          />
                         </FormControl>
                       </FormItem>
                     )} />
@@ -1333,7 +1327,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
                             <span className="text-muted-foreground">$</span>
                             <Input
                               inputMode="decimal"
-                              className="h-9 max-w-[160px]"
+                              className="h-9"
                               placeholder="0.00"
                               name={field.name}
                               ref={field.ref}
@@ -1343,7 +1337,6 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
                                 const v = e.target.value;
                                 if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
                                 field.onChange(v);
-                                syncLegacyRates(index, v);
                               }}
                             />
                           </div>
@@ -1351,38 +1344,23 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
                       </FormItem>
                     )} />
                   </td>
-                  <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.gst`} render={({ field }) => (
-                      <FormItem className="space-y-0">
-                        <Select value={field.value || "Applicable"} onValueChange={field.onChange}>
-                          <FormControl>
-                            <SelectTrigger className="h-9 w-[140px]">
-                              <SelectValue placeholder="GST" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="Applicable">Applicable</SelectItem>
-                            <SelectItem value="Not Applicable">Not Applicable</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </FormItem>
-                    )} />
+                  <td className="px-4 py-2 font-mono text-sm font-semibold text-slate-800">
+                    $ {total}
                   </td>
                   <td className="px-2 py-2">
-                    {fields.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                        onClick={() => remove(index)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                      onClick={() => remove(index)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1415,7 +1393,9 @@ export const salesManpowerSchema = z.object({
   customerRateOt15: z.string().optional(),
   customerRateGst: z.string().optional(),
   customerBillingRates: z.array(z.object({
-    category: z.string(),
+    designation: z.string().optional(),
+    workers: z.string().optional(),
+    category: z.string().optional(),
     rate: z.string().optional(),
     gst: z.string().optional(),
   })).optional(),
