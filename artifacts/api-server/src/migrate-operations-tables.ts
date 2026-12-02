@@ -67,6 +67,12 @@ export const OPERATIONS_TABLE_MIGRATIONS = [
     nric_scan TEXT,
     bank_account TEXT,
     bank_name TEXT,
+    profile_photo TEXT,
+    attendance_username TEXT,
+    attendance_password TEXT,
+    attendance_password_hash TEXT,
+    attendance_status TEXT DEFAULT 'active',
+    attendance_last_login TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`,
   `CREATE TABLE IF NOT EXISTS dependents (
@@ -226,6 +232,22 @@ export const OPERATIONS_TABLE_MIGRATIONS = [
     notes TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS employee_attendance (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL,
+    employee_id INTEGER NOT NULL,
+    attendance_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    check_in_time TIMESTAMPTZ,
+    check_out_time TIMESTAMPTZ,
+    status TEXT NOT NULL DEFAULT 'present',
+    check_in_location TEXT,
+    check_out_location TEXT,
+    check_in_notes TEXT,
+    check_out_notes TEXT,
+    source TEXT NOT NULL DEFAULT 'mobile',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  )`,
 ];
 
 /**
@@ -255,6 +277,12 @@ export const OPERATIONS_COLUMN_MIGRATIONS = [
   `ALTER TABLE employees ADD COLUMN IF NOT EXISTS gender TEXT`,
   `ALTER TABLE employees ADD COLUMN IF NOT EXISTS bank_account TEXT`,
   `ALTER TABLE employees ADD COLUMN IF NOT EXISTS bank_name TEXT`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS profile_photo TEXT`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_username TEXT`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_password TEXT`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_password_hash TEXT`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_status TEXT DEFAULT 'active'`,
+  `ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_last_login TIMESTAMPTZ`,
 
   // assets
   `ALTER TABLE assets ADD COLUMN IF NOT EXISTS vendor_id INTEGER`,
@@ -320,6 +348,19 @@ export const OPERATIONS_COLUMN_MIGRATIONS = [
   `ALTER TABLE service_reports ADD COLUMN IF NOT EXISTS remarks TEXT`,
   `ALTER TABLE service_reports ADD COLUMN IF NOT EXISTS created_by INTEGER`,
   `ALTER TABLE service_reports ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+
+  // employee_attendance approval & timesheet integration
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approval_status TEXT DEFAULT 'PENDING'`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS customer_id INTEGER`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS supervisor_id INTEGER`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMPTZ`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_by INTEGER`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS rejection_reason TEXT`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_from TEXT`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_to TEXT`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite TEXT`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS day_type TEXT DEFAULT 'Normal'`,
 ];
 
 export const OPERATIONS_INDEX_MIGRATIONS = [
@@ -334,6 +375,9 @@ export const OPERATIONS_INDEX_MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS service_reports_company_id_idx ON service_reports (company_id)`,
   `CREATE INDEX IF NOT EXISTS employee_documents_company_id_idx ON employee_documents (company_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS customer_employees_company_customer_employee_idx ON customer_employees (company_id, customer_id, employee_id)`,
+  `CREATE INDEX IF NOT EXISTS employee_attendance_company_emp_idx ON employee_attendance (company_id, employee_id)`,
+  `CREATE INDEX IF NOT EXISTS employee_attendance_date_idx ON employee_attendance (company_id, attendance_date)`,
+  `CREATE INDEX IF NOT EXISTS employees_attendance_username_idx ON employees (company_id, LOWER(attendance_username))`,
 ];
 
 /** Apply HR/operations schema on any pool (shared or per-company tenant). */

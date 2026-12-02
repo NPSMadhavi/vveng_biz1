@@ -27,7 +27,11 @@ import {
   Laptop,
   FolderOpen,
   Globe,
+  Folder,
+  FolderPlus,
+  CornerLeftUp,
 } from "lucide-react";
+import { ensureBackupFolder } from "@/lib/local-backup-download";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -319,6 +323,19 @@ export default function SettingsBackupsPage() {
   const [localBackupPath, setLocalBackupPath] = useState("C:\\BizOneBackups");
   const [folderHandle, setFolderHandle] = useState<any | null>(null);
   const [isBrowsingFolder, setIsBrowsingFolder] = useState(false);
+
+  // Server Folder Browser Modal State
+  const [serverFolderModalOpen, setServerFolderModalOpen] = useState(false);
+  const [serverFolderTarget, setServerFolderTarget] = useState<"createModal" | "scheduleModal">("createModal");
+  const [serverFolderCurrentPath, setServerFolderCurrentPath] = useState("");
+  const [serverFolderParentPath, setServerFolderParentPath] = useState<string | null>(null);
+  const [serverFolderDirs, setServerFolderDirs] = useState<Array<{ name: string; path: string }>>([]);
+  const [serverFolderRoots, setServerFolderRoots] = useState<Array<{ name: string; path: string }>>([]);
+  const [serverFolderLoading, setServerFolderLoading] = useState(false);
+  const [serverFolderNewName, setServerFolderNewName] = useState("");
+  const [serverFolderCreating, setServerFolderCreating] = useState(false);
+  const [serverFolderPlatform, setServerFolderPlatform] = useState("win32");
+
   const [modalBackupState, setModalBackupState] = useState<"idle" | "in_progress" | "completed" | "error">("idle");
   const [modalBackupError, setModalBackupError] = useState<string | null>(null);
   const [lastCreatedBackup, setLastCreatedBackup] = useState<{
@@ -433,9 +450,104 @@ export default function SettingsBackupsPage() {
   }, [searchString, location, schedule, selectedCompany]);
 
 
+  const fetchServerDirectories = async (targetPath: string) => {
+    setServerFolderLoading(true);
+    try {
+      const res = await api("/api/system-backups/server-directories", {
+        method: "POST",
+        body: JSON.stringify({ path: targetPath }),
+      });
+      setServerFolderCurrentPath(res.currentPath || "");
+      setServerFolderParentPath(res.parentPath || null);
+      setServerFolderDirs(res.directories || []);
+      if (res.roots) setServerFolderRoots(res.roots);
+      if (res.platform) setServerFolderPlatform(res.platform);
+    } catch (err: any) {
+      toast({
+        title: "Server Directory Error",
+        description: err.message || "Could not read server directories",
+        variant: "destructive",
+      });
+    } finally {
+      setServerFolderLoading(false);
+    }
+  };
+
+  const openServerFolderBrowser = (target: "createModal" | "scheduleModal", initialPath?: string) => {
+    setServerFolderTarget(target);
+    setServerFolderNewName("");
+    setServerFolderModalOpen(true);
+    void fetchServerDirectories(initialPath || "");
+  };
+
+  const handleSelectServerFolder = (selectedPath: string) => {
+    if (!selectedPath) return;
+    if (serverFolderTarget === "createModal") {
+      setLocalBackupPath(selectedPath);
+    } else {
+      setLocalDestDir(selectedPath);
+    }
+    setServerFolderModalOpen(false);
+    toast({
+      title: "Server Folder Selected",
+      description: selectedPath,
+    });
+  };
+
+  const handleCreateServerFolder = async () => {
+    const trimmed = serverFolderNewName.trim();
+    if (!trimmed) {
+      toast({ title: "Name Required", description: "Please enter a folder name", variant: "destructive" });
+      return;
+    }
+    if (!serverFolderCurrentPath) {
+      toast({ title: "Select Location First", description: "Please select a root directory or drive above", variant: "destructive" });
+      return;
+    }
+    setServerFolderCreating(true);
+    try {
+      const res = await api("/api/system-backups/server-directories/create", {
+        method: "POST",
+        body: JSON.stringify({ parentPath: serverFolderCurrentPath, folderName: trimmed }),
+      });
+      if (res.success && res.path) {
+        toast({ title: "Folder Created", description: res.path });
+        setServerFolderNewName("");
+        await fetchServerDirectories(res.path);
+      }
+    } catch (err: any) {
+      toast({ title: "Create Folder Failed", description: err.message || "Could not create directory on server", variant: "destructive" });
+    } finally {
+      setServerFolderCreating(false);
+    }
+  };
+
   const handleBrowseFolder = async () => {
     setIsBrowsingFolder(true);
-    // 1. Try backend native Windows folder picker helper
+
+    // 1. Modern Web File System Access API - works in Chrome, Edge, Chromium directly on client machine
+    try {
+      const picked = await ensureBackupFolder(true);
+      if (picked) {
+        setFolderHandle(picked);
+        setLocalBackupPath(picked.name);
+        toast({
+          title: "Local Folder Selected",
+          description: `Linked folder "${picked.name}". Backups will download directly into this folder.`,
+        });
+        setIsBrowsingFolder(false);
+        return;
+      }
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        // User cancelled folder picker dialog
+        setIsBrowsingFolder(false);
+        return;
+      }
+      console.warn("Client directory picker error:", err);
+    }
+
+    // 2. If running locally on Windows, try backend Windows PowerShell dialog
     try {
       const res = await api("/api/system-backups/browse-folder", {
         method: "POST",
@@ -452,14 +564,12 @@ export default function SettingsBackupsPage() {
         return;
       }
     } catch {
-      // Backend folder picker unavailable or non-Windows host
+      // Backend folder picker unavailable (e.g. Linux server)
     }
 
-    toast({
-      title: "Type the folder path",
-      description: "The browser cannot open that folder. Type the full path, for example C:\\BizOneBackups.",
-    });
+    // 3. Fallback: Open interactive Server Folder Explorer
     setIsBrowsingFolder(false);
+    openServerFolderBrowser("createModal", localBackupPath);
   };
 
 
@@ -493,6 +603,23 @@ export default function SettingsBackupsPage() {
 
 
   const pickLocalDownloadFolder = async () => {
+    // 1. Try client folder picker
+    try {
+      const picked = await ensureBackupFolder(true);
+      if (picked) {
+        setLocalDestDir(picked.name);
+        toast({
+          title: "Local Folder Selected",
+          description: `Linked "${picked.name}" for automatic downloads.`,
+        });
+        return;
+      }
+    } catch (err: any) {
+      if (err.name === "AbortError") return;
+      console.warn("Client directory picker error:", err);
+    }
+
+    // 2. Try backend Windows PowerShell dialog
     try {
       const res = await api("/api/system-backups/browse-folder", {
         method: "POST",
@@ -504,13 +631,10 @@ export default function SettingsBackupsPage() {
         return;
       }
       if (res.supported && res.cancelled) return;
-    } catch {
-      // Native picker is only available when the app is running on this Windows PC.
-    }
-    toast({
-      title: "Type the folder path",
-      description: "The browser cannot open folders that contain system files. Type the full path in the box, for example C:\\BizOneBackups.",
-    });
+    } catch {}
+
+    // 3. Fallback: Open Server Folder Browser
+    openServerFolderBrowser("scheduleModal", localDestDir);
   };
 
   const handleStartBackup = async () => {
@@ -1630,11 +1754,22 @@ export default function SettingsBackupsPage() {
                     variant="outline"
                     size="sm"
                     className="gap-1.5 text-xs bg-white whitespace-nowrap"
-                    title="Click to copy PowerShell Folder Selector command"
+                    title="Select a local folder on this computer"
                     onClick={() => { void pickLocalDownloadFolder(); }}
                   >
                     <FolderOpen className="h-3.5 w-3.5 text-blue-600" />
-                    Browse / Setup
+                    Browse Local
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-xs bg-white whitespace-nowrap text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                    title="Browse folders on the server"
+                    onClick={() => openServerFolderBrowser("scheduleModal", localDestDir)}
+                  >
+                    <Server className="h-3.5 w-3.5 text-emerald-600" />
+                    Browse Server
                   </Button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
@@ -1787,13 +1922,25 @@ export default function SettingsBackupsPage() {
                     data-veda-action="browse-folder"
                     disabled={isBrowsingFolder}
                     onClick={handleBrowseFolder}
+                    title="Select a local folder on your computer"
                   >
                     {isBrowsingFolder ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
                     ) : (
                       <FolderOpen className="h-3.5 w-3.5 text-blue-600" />
                     )}
-                    Browse Folder
+                    Browse Local
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-xs whitespace-nowrap bg-white hover:bg-slate-50 border-slate-300 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                    onClick={() => openServerFolderBrowser("createModal", localBackupPath)}
+                    title="Browse or select a storage folder on the server"
+                  >
+                    <Server className="h-3.5 w-3.5 text-emerald-600" />
+                    Browse Server
                   </Button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
@@ -2666,6 +2813,178 @@ export default function SettingsBackupsPage() {
                 </Button>
               </>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Server-Side Directory Explorer Modal */}
+      <Dialog open={serverFolderModalOpen} onOpenChange={setServerFolderModalOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <Server className="h-5 w-5 text-emerald-600" />
+              Browse Server Storage Folders
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Browse, select, or create directories on the BizOne server host ({serverFolderPlatform === "win32" ? "Windows" : "Linux"}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {/* Quick Roots / Drives */}
+            {serverFolderRoots.length > 0 && (
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold text-slate-600">Quick Roots / Storage Drives:</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {serverFolderRoots.map((root) => (
+                    <Button
+                      key={root.path}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={`h-7 text-xs gap-1 ${
+                        serverFolderCurrentPath === root.path
+                          ? "bg-emerald-50 border-emerald-500 text-emerald-800 font-semibold"
+                          : "bg-white text-slate-700"
+                      }`}
+                      onClick={() => fetchServerDirectories(root.path)}
+                    >
+                      <HardDrive className="h-3 w-3 text-emerald-600" />
+                      {root.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Current Path Bar & Up Button */}
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                disabled={!serverFolderParentPath || serverFolderLoading}
+                onClick={() => serverFolderParentPath && fetchServerDirectories(serverFolderParentPath)}
+                title="Go to parent directory"
+              >
+                <CornerLeftUp className="h-3.5 w-3.5 mr-1 text-slate-600" />
+                Up
+              </Button>
+              <div className="relative flex-1">
+                <Input
+                  value={serverFolderCurrentPath}
+                  readOnly
+                  placeholder="Select a drive or root above..."
+                  className="h-8 font-mono text-xs bg-slate-50 border-slate-200"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                onClick={() => fetchServerDirectories(serverFolderCurrentPath)}
+                disabled={serverFolderLoading}
+                title="Refresh folder contents"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${serverFolderLoading ? "animate-spin text-blue-600" : "text-slate-600"}`} />
+              </Button>
+            </div>
+
+            {/* Directory List Container */}
+            <div className="border rounded-lg bg-slate-50/50 p-2 min-h-[200px] max-h-[260px] overflow-y-auto space-y-1">
+              {serverFolderLoading ? (
+                <div className="flex flex-col items-center justify-center py-10 text-muted-foreground gap-2">
+                  <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                  <span className="text-xs">Loading directories...</span>
+                </div>
+              ) : serverFolderDirs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-10 text-muted-foreground gap-1">
+                  <Folder className="h-8 w-8 text-slate-300" />
+                  <span className="text-xs font-medium text-slate-600">No subdirectories found</span>
+                  <span className="text-[11px] text-slate-400">You can create a new folder below or select this directory</span>
+                </div>
+              ) : (
+                serverFolderDirs.map((dir) => (
+                  <div
+                    key={dir.path}
+                    className="flex items-center justify-between p-2 rounded hover:bg-white border border-transparent hover:border-slate-200 cursor-pointer group transition-colors"
+                    onClick={() => fetchServerDirectories(dir.path)}
+                  >
+                    <div className="flex items-center gap-2 truncate">
+                      <Folder className="h-4 w-4 text-amber-500 fill-amber-100 flex-shrink-0" />
+                      <span className="text-xs font-medium text-slate-800 truncate">{dir.name}</span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-[11px] opacity-0 group-hover:opacity-100 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectServerFolder(dir.path);
+                      }}
+                    >
+                      Select
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Create New Folder On Server */}
+            {serverFolderCurrentPath && (
+              <div className="flex items-center gap-1.5 pt-1">
+                <Input
+                  value={serverFolderNewName}
+                  onChange={(e) => setServerFolderNewName(e.target.value)}
+                  placeholder="New folder name..."
+                  className="h-8 text-xs bg-white"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateServerFolder();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs whitespace-nowrap gap-1 border-slate-300 text-slate-700"
+                  onClick={handleCreateServerFolder}
+                  disabled={serverFolderCreating || !serverFolderNewName.trim()}
+                >
+                  {serverFolderCreating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderPlus className="h-3.5 w-3.5 text-emerald-600" />
+                  )}
+                  Create Folder
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex items-center justify-between border-t pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setServerFolderModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 font-medium"
+              disabled={!serverFolderCurrentPath}
+              onClick={() => handleSelectServerFolder(serverFolderCurrentPath)}
+            >
+              <Check className="h-3.5 w-3.5" />
+              Select This Server Folder
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

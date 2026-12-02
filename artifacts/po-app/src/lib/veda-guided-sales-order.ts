@@ -274,3 +274,45 @@ export async function applyGuidedSalesOrderAnswer(
   }
   return { ok: true, nextAsk: next.ask, filled: patch };
 }
+
+export function applyPickedPartyToGuidedSalesOrder(
+  session: GuidedSalesOrderSession,
+  party: {
+    name: string;
+    fullAddress?: string | null;
+    address?: string | null;
+    contactPerson?: string | null;
+    contactEmail?: string | null;
+    currency?: string | null;
+  },
+): string {
+  session.filled.customerName = party.name;
+  const addr = (party.fullAddress || party.address || "").trim();
+  if (addr) session.filled.customerAddress = addr;
+  if (party.contactPerson) session.filled.customerContact = party.contactPerson;
+  if (party.contactEmail) session.filled.customerContactEmail = party.contactEmail;
+  if (party.currency) session.filled.currency = party.currency;
+
+  while (session.index < session.fields.length) {
+    const field = session.fields[session.index];
+    if (field.key === "customerName") {
+      session.index += 1;
+      continue;
+    }
+    if ((field.key === "customerAddress" || field.key === "customerContact" || field.key === "customerContactEmail") && session.filled[field.key]) {
+      session.index += 1;
+      continue;
+    }
+    if (field.when && !field.when(session.filled)) {
+      session.index += 1;
+      continue;
+    }
+    if (field.key === "currency" && session.filled.currency) {
+      session.index += 1;
+      continue;
+    }
+    break;
+  }
+
+  return currentSoQuestion(session);
+}

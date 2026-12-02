@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import bcrypt from "bcryptjs";
-import { companyDbContext, db, masterDb, usersTable, companiesTable, userCompaniesTable, settingsTable, financialYearsTable, APP_ALL_MODULES, rolesTable, permissionsTable, rolePermissionsTable, modulesForBusinessType } from "@workspace/db";
+import { companyDbContext, db, masterDb, usersTable, companiesTable, userCompaniesTable, settingsTable, financialYearsTable, APP_ALL_MODULES, rolesTable, permissionsTable, rolePermissionsTable, modulesForBusinessType, pool } from "@workspace/db";
 import { eq, or, sql } from "drizzle-orm";
 import { LoginBody, RegisterBody, SelectCompanyBody } from "@workspace/api-zod";
 import { seedRolesForCompany } from "../seed";
@@ -20,6 +20,8 @@ declare module "express-session" {
     username?: string;
     roleId?: number;
     permissions?: string[];
+    employeeId?: number;
+    isEmployee?: boolean;
   }
 }
 
@@ -429,6 +431,55 @@ router.post("/auth/login", async (req, res): Promise<void> => {
   }
 
   if (!user) {
+    try {
+      const empRes = await pool.query(
+        `SELECT e.*, c.name as company_name, c.slug as company_slug
+         FROM employees e
+         LEFT JOIN companies c ON c.id = e.company_id
+         WHERE (LOWER(e.attendance_username) = $1 OR LOWER(e.email) = $1 OR LOWER(e.employee_id) = $1)
+           AND COALESCE(e.is_deleted, 0) = 0
+         LIMIT 1`,
+        [loginId]
+      );
+      const emp = empRes.rows[0];
+      if (emp && emp.attendance_password_hash) {
+        const matches = await bcrypt.compare(password, emp.attendance_password_hash);
+        if (matches) {
+          if (emp.attendance_status === "suspended" || emp.status === "terminated") {
+            res.status(403).json({ error: "Your employee account is inactive. Contact your administrator." });
+            return;
+          }
+          await pool.query(`UPDATE employees SET attendance_last_login = NOW() WHERE id = $1`, [emp.id]).catch(() => undefined);
+          req.session.userId = emp.user_id || emp.id;
+          req.session.employeeId = emp.id;
+          req.session.companyId = emp.company_id;
+          req.session.isEmployee = true;
+          req.session.username = emp.attendance_username || emp.email;
+          req.session.userRole = "employee";
+          res.json({
+            message: "Login Successful",
+            isEmployee: true,
+            employee: {
+              id: emp.id,
+              employeeId: emp.employee_id,
+              name: emp.name,
+              email: emp.email,
+              department: emp.department,
+              designation: emp.designation,
+              companyId: emp.company_id,
+              companyName: emp.company_name,
+              profilePhoto: emp.profile_photo,
+              attendanceUsername: emp.attendance_username,
+            },
+            sessionId: req.sessionID,
+          });
+          return;
+        }
+      }
+    } catch (err) {
+      // Fall through to 401
+    }
+
     res.status(401).json({ error: "Invalid email or password" });
     return;
   }

@@ -18,7 +18,12 @@ import { useAuth } from "@/contexts/auth-context";
 import { useGetSettings } from "@workspace/api-client-react";
 import { CURRENCIES } from "@/lib/currencies";
 import { isInternationalParty } from "@/lib/countries";
-import { PartyUsageField } from "@/components/party-usage-field";
+import {
+  CustomerSupervisorsField,
+  SupervisorCredentialsCreatedDialog,
+  type CustomerSupervisorInput,
+  type GeneratedSupervisorCredential,
+} from "@/components/customer-supervisors-field";
 
 interface Customer {
   id: number;
@@ -37,6 +42,7 @@ interface Customer {
   shipToAddress: string | null;
   quotationTerms: string | null;
   perHourAmount?: string | null;
+  supervisors?: CustomerSupervisorInput[];
   isActive: boolean;
 }
 
@@ -44,7 +50,8 @@ const blank = () => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
   contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "",
   creditLimitEnabled: false, creditLimit: "",
-  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "general" as const, isActive: true, employeeIds: [] as number[],
+  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "manpower" as const, isActive: true, employeeIds: [] as number[],
+  supervisors: [] as CustomerSupervisorInput[],
 });
 
 interface Props {
@@ -77,6 +84,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
 
   const [form, setForm] = useState(() => ({ ...blank(), name: initialName }));
   const [currencyOpen, setCurrencyOpen] = useState(false);
+  const [generatedCreds, setGeneratedCreds] = useState<GeneratedSupervisorCredential[]>([]);
 
   const handleOpenChange = (v: boolean) => {
     if (v) setForm({ ...blank(), name: initialName, usageType });
@@ -89,7 +97,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
 
   const mutation = useMutation({
     mutationFn: createCustomer,
-    onSuccess: async (created) => {
+    onSuccess: async (created: any) => {
       await queryClient.invalidateQueries({ queryKey: ["customers"] });
       toast({ title: "Customer created", description: created.name });
       onOpenChange(false);
@@ -99,6 +107,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
   });
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           className="max-w-lg max-h-[90vh] overflow-y-auto"
@@ -188,10 +197,6 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
               </Popover>
             </div>
           </div>
-          <PartyUsageField
-            value={form.usageType === "manpower" ? "manpower" : "general"}
-            onChange={(usageType) => setField("usageType", usageType)}
-          />
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Contact Person</Label>
@@ -202,6 +207,11 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
               <Input type="email" value={form.contactEmail} onChange={e => setField("contactEmail", e.target.value)} />
             </div>
           </div>
+
+          <CustomerSupervisorsField
+            value={form.supervisors}
+            onChange={(supervisors) => setField("supervisors", supervisors)}
+          />
 
 {isInternational ? (
             <div className="border rounded-lg p-4 bg-blue-50 border-blue-200 flex gap-3">
@@ -285,5 +295,10 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <SupervisorCredentialsCreatedDialog
+      credentials={generatedCreds}
+      onClose={() => setGeneratedCreds([])}
+    />
+    </>
   );
 }

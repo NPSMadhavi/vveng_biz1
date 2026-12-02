@@ -799,6 +799,81 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     setOvertimeHours("1");
   }
 
+  const [quickEmployeeId, setQuickEmployeeId] = useState("");
+  const [loadingApproved, setLoadingApproved] = useState(false);
+
+  async function handleQuickEmployeeSelect(empId: string) {
+    setQuickEmployeeId(empId);
+    if (!empId) return;
+    setLoadingApproved(true);
+    try {
+      const res = await fetch(`/api/timesheets/approved-attendance?employeeId=${encodeURIComponent(empId)}`, {
+        credentials: "include",
+      });
+      const data = await res.json();
+      const recs: any[] = Array.isArray(data?.records) ? data.records : [];
+      if (recs.length === 0) {
+        toast({
+          title: "No Supervisor-Approved Records",
+          description: "This employee does not have any supervisor-approved attendance records yet.",
+        });
+        return;
+      }
+
+      const first = recs[0];
+      if (first.customerId) {
+        setPartyId(String(first.customerId));
+      } else if (first.customerName) {
+        const matched = parties.find((p) => p.name.trim().toLowerCase() === String(first.customerName).trim().toLowerCase());
+        if (matched) setPartyId(String(matched.id));
+      }
+      if (first.supervisorName) {
+        setApprovedBy(String(first.supervisorName));
+      }
+      if (first.worksite) {
+        setWorkLocation(String(first.worksite));
+      }
+      setFormStatus("approved");
+      setEmployeeKey(String(empId));
+
+      const empObj = allEmployees.find((e) => String(e.id) === String(empId));
+      const empLabel = empObj
+        ? (empObj.employeeId ? `${empObj.employeeId} — ${empObj.name}` : empObj.name)
+        : first.employeeName || `Employee #${empId}`;
+
+      const mappedEntries: TimesheetEntry[] = recs.map((r) => ({
+        id: `att-${r.id}`,
+        employeeId: String(r.employeeId),
+        employeeLabel: empLabel,
+        workLocation: "",
+        workDate: r.attendanceDate || "",
+        workFrom: r.attendanceDate || "",
+        workTo: r.attendanceDate || "",
+        timeIn: r.clockInTime ? String(r.clockInTime).slice(11, 16) : "",
+        timeOut: r.clockOutTime ? String(r.clockOutTime).slice(11, 16) : "",
+        breakHours: "0",
+        normalHours: String(r.normalHours ?? 0),
+        overtimeHours: String(r.otHours ?? 0),
+        dayType: "Normal",
+        remarks: r.notes || (r.supervisorName ? `Approved by ${r.supervisorName}` : "Supervisor Approved"),
+      }));
+
+      setEntries(mappedEntries);
+      toast({
+        title: "Loaded Supervisor-Approved Attendance",
+        description: `Loaded ${mappedEntries.length} approved record(s) for ${empLabel}.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to load approved attendance",
+        description: err?.message || "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingApproved(false);
+    }
+  }
+
   function onPartyChange(value: string) {
     setPartyId(value);
     setPoId("");
@@ -1105,9 +1180,24 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             <ModalSectionHeader title="Daily Timesheet" />
             <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
               <Readonly label="Timesheet No." value={shownNo} mono />
-              <Field label="Project">
-                <Input value={project} onChange={(event) => setProject(event.target.value)} readOnly={readOnly} placeholder="Project" />
-              </Field>
+              {side === "customer" && (
+                <Field label="Employee">
+                  <Select value={quickEmployeeId || undefined} onValueChange={handleQuickEmployeeSelect} disabled={readOnly || loadingApproved}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder={loadingApproved ? "Loading..." : "Select employee"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {allEmployees.length === 0 ? (
+                        <SelectItem value="__none" disabled>No employees found</SelectItem>
+                      ) : allEmployees.map((emp) => (
+                        <SelectItem key={emp.id} value={String(emp.id)}>
+                          {emp.employeeId ? `${emp.employeeId} — ${emp.name}` : emp.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
               <Field label={partyNoun}>
                 <Select value={partyId || undefined} onValueChange={onPartyChange} disabled={readOnly}>
                   <SelectTrigger className="w-full">
@@ -1122,6 +1212,16 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                   </SelectContent>
                 </Select>
               </Field>
+              {side === "customer" && (
+                <>
+                  <Field label="Supervisor">
+                    <Input value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} readOnly={readOnly} placeholder="Supervisor" />
+                  </Field>
+                  <Field label="Worksite">
+                    <Input value={workLocation} onChange={(e) => setWorkLocation(e.target.value)} readOnly={readOnly} placeholder="Worksite" />
+                  </Field>
+                </>
+              )}
               <Field label="PO Reference No.">
                 <Select value={poId || undefined} onValueChange={onPoChange} disabled={readOnly}>
                   <SelectTrigger className="w-full">
@@ -1136,11 +1236,36 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                   </SelectContent>
                 </Select>
               </Field>
+              {side === "customer" ? (
+                <>
+                  <Field label="Work From">
+                    <SimpleDatePicker
+                      date={isoToDate(workFrom)}
+                      setDate={(date) => {
+                        const next = dateToIso(date);
+                        setWorkFrom(next);
+                        if (workTo && next && workTo < next) setWorkTo(next);
+                      }}
+                    />
+                  </Field>
+                  <Field label="Work To">
+                    <SimpleDatePicker
+                      date={isoToDate(workTo)}
+                      setDate={(date) => setWorkTo(dateToIso(date))}
+                    />
+                  </Field>
+                </>
+              ) : (
+                <Field label="Project">
+                  <Input value={project} onChange={(event) => setProject(event.target.value)} readOnly={readOnly} placeholder="Project" />
+                </Field>
+              )}
             </div>
           </section>
 
           {!readOnly && (
             <>
+              {side !== "customer" && (
               <section className="space-y-4">
                 <ModalSectionHeader title={`${personNoun} Details`} />
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -1182,6 +1307,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                   </Field>
                 </div>
               </section>
+              )}
 
               <section className="space-y-4">
                 <ModalSectionHeader title="Working Hours" />

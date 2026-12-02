@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/select";
 
 import { isBefore } from "date-fns";
-import { Users, FileText, Plus, Trash2, User, Upload } from "lucide-react";
+import { Users, FileText, Plus, Trash2, User, Upload, Camera, KeyRound, Copy, Check, ShieldCheck, Mail } from "lucide-react";
 import {
   EmployeeScanFile,
   EmployeeUploadedDocuments,
@@ -36,6 +36,7 @@ import { formFieldGridClass, formFieldGrid2Class } from "@/lib/form-ui";
 import { SelectBankAccountField } from "@/components/bank-account-field";
 import {
   Dialog,
+  DialogContent,
 } from "@/components/ui/dialog";
 import {
   FormModalShell,
@@ -112,6 +113,7 @@ const employeeFormSchema = insertEmployeeSchema.extend({
   passportScan: z.string().optional(),
   visaScan: z.string().optional(),
   nricScan: z.string().optional(),
+  profilePhoto: z.string().optional().nullable(),
   bankAccount: z.string().optional().nullable(),
   bankName: z.string().optional().nullable(),
   dependents: z.array(dependentSchema).optional(),
@@ -178,8 +180,23 @@ export default function EmployeeForm({
   const isEditMode = !!employee;
   const passportInputRef = useRef<HTMLInputElement>(null);
   const visaInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [newEmployeeCredentials, setNewEmployeeCredentials] = useState<{
+    name: string;
+    employeeId: string;
+    username: string;
+    temporaryPassword?: string;
+    email?: string;
+    emailSent?: boolean;
+  } | null>(null);
+  const createdEmployeeInfoRef = useRef<CreatedEmployeeInfo | null>(null);
   const pendingScans = useRef(0);
   const [scanNames, setScanNames] = useState<Record<string, string>>({});
+
+  const handlePhotoRemove = () => {
+    form.setValue("profilePhoto", "", { shouldDirty: true });
+    if (photoInputRef.current) photoInputRef.current.value = "";
+  };
   
   const toFormString = (value: unknown) =>
     value == null || value === "" ? "" : String(value);
@@ -215,6 +232,7 @@ export default function EmployeeForm({
     passportScan: emp?.passportScan || "",
     visaScan: emp?.visaScan || "",
     nricScan: emp?.nricScan || "",
+    profilePhoto: (emp as any)?.profilePhoto || (emp as any)?.profile_photo || "",
     bankAccount: (emp as any)?.bankAccount || (emp as any)?.bank_account || "",
     bankName: (emp as any)?.bankName || (emp as any)?.bank_name || "",
     dependents: [],
@@ -338,7 +356,7 @@ export default function EmployeeForm({
       return response.json();
     },
     onSuccess: (data) => {
-      const created = parseApiResponse<{ name?: string; id?: number }>(data);
+      const created = parseApiResponse<any>(data);
       toast({
         title: "Success",
         description: "Employee created successfully!",
@@ -348,10 +366,26 @@ export default function EmployeeForm({
       queryClient.invalidateQueries({ queryKey: ["/api/employee-payroll"] });
       queryClient.invalidateQueries({ queryKey: ["/api/payroll/summary"] });
       form.reset();
-      onClose({
-        name: String(created?.name ?? ""),
-        id: created?.id != null ? Number(created.id) : undefined,
-      });
+
+      if (created?.attendanceCredentials) {
+        createdEmployeeInfoRef.current = {
+          name: String(created?.name ?? ""),
+          id: created?.id != null ? Number(created.id) : undefined,
+        };
+        setNewEmployeeCredentials({
+          name: String(created?.name ?? ""),
+          employeeId: String(created?.employeeId ?? ""),
+          username: String(created.attendanceCredentials.username ?? ""),
+          temporaryPassword: String(created.attendanceCredentials.temporaryPassword ?? created.attendanceCredentials.attendancePassword ?? ""),
+          email: String((created as any)?.email ?? form.getValues("email") ?? ""),
+          emailSent: Boolean(created.attendanceCredentials.emailSent),
+        });
+      } else {
+        onClose({
+          name: String(created?.name ?? ""),
+          id: created?.id != null ? Number(created.id) : undefined,
+        });
+      }
     },
     onError: (error: Error) => {
       toast({
@@ -512,6 +546,94 @@ export default function EmployeeForm({
         >
           <section className="space-y-4">
             <ModalSectionHeader icon={User} title="Personal Information" />
+
+            {/* Employee Profile Photo Upload */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 p-4 rounded-xl border border-slate-200 bg-slate-50/70">
+              <div className="relative group shrink-0">
+                <div className="h-24 w-24 rounded-full border-2 border-dashed border-slate-300 bg-white overflow-hidden flex items-center justify-center shadow-sm">
+                  {form.watch("profilePhoto") ? (
+                    <img
+                      src={
+                        form.watch("profilePhoto")?.startsWith("data:") || form.watch("profilePhoto")?.startsWith("http")
+                          ? form.watch("profilePhoto")!
+                          : `/api/employees/${employee?.id}/files/photo`
+                      }
+                      alt="Profile preview"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-slate-400">
+                      <User className="h-10 w-10 stroke-[1.5]" />
+                    </div>
+                  )}
+                </div>
+                {form.watch("profilePhoto") && (
+                  <button
+                    type="button"
+                    onClick={handlePhotoRemove}
+                    title="Remove photograph"
+                    className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-700 transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 flex-1">
+                <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <span>Employee Photograph</span>
+                  <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                    Attendance Mobile ID
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Upload employee facial photograph (JPEG, PNG, max 5MB). This image is saved with the employee profile and used for attendance identification.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="file"
+                    ref={photoInputRef}
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        if (file.size > 5 * 1024 * 1024) {
+                          toast({
+                            title: "File too large",
+                            description: "Please select an image smaller than 5MB.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        handleFileUpload(file, "profilePhoto");
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="h-8 gap-1.5 bg-white text-xs border-slate-300 hover:bg-slate-50 shadow-none font-medium"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-blue-600" />
+                    {form.watch("profilePhoto") ? "Change Photo" : "Upload Photograph"}
+                  </Button>
+                  {form.watch("profilePhoto") && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handlePhotoRemove}
+                      className="h-8 text-xs text-red-600 hover:text-red-700 hover:bg-red-50"
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className={formFieldGridClass}>
                 <FormField control={form.control} name="employeeId" render={({ field }) => (
                   <FormItem>
@@ -739,6 +861,7 @@ export default function EmployeeForm({
                   )} />
                   </div>
 
+                  <div className={`col-span-full grid grid-cols-1 gap-4 ${isForeigner ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                   <FormField control={form.control} name="nationality" render={({ field }) => (
                     <FormItem>
                       <FormLabel className={formLabelClass}>Nationality <span className="text-[#DC2626]">*</span></FormLabel>
@@ -766,6 +889,26 @@ export default function EmployeeForm({
                       <FormMessage />
                     </FormItem>
                   )} />
+                  {nationality === "Foreigner" && (
+                    <FormField control={form.control} name="employmentType" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className={formLabelClass}>Employment Type</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value || undefined}>
+                          <FormControl>
+                            <SelectTrigger className="w-full">
+                              <SelectValue placeholder="Select employment type" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="Work Type">Work Type</SelectItem>
+                            <SelectItem value="S Type">S Type</SelectItem>
+                            <SelectItem value="Employment Pass">Employment Pass</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+                  )}
                   <FormField control={form.control} name="prStatus" render={({ field }) => (
                     <FormItem>
                       <FormLabel className={formLabelClass}>
@@ -846,6 +989,9 @@ export default function EmployeeForm({
                       </FormItem>
                     )} />
                   )}
+                  </div>
+                  <div className={`col-span-full grid grid-cols-1 gap-4 ${isForeigner ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+                  <div className={`col-span-full grid grid-cols-1 gap-4 ${isForeigner ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                   {isForeigner && (
                     <FormField control={form.control} name="nricExpiry" render={({ field }) => (
                       <FormItem>
@@ -901,6 +1047,8 @@ export default function EmployeeForm({
                       </FormItem>
                     )} />
                   )}
+                  </div>
+            </div>
             </div>
             <div className={formFieldGridClass}>
                   <FormField control={form.control} name="status" render={({ field }) => (
@@ -1242,40 +1390,179 @@ export default function EmployeeForm({
     </TooltipProvider>
   );
 
+  const credentialsDialog = (
+    <Dialog
+      open={!!newEmployeeCredentials}
+      onOpenChange={(open) => {
+        if (!open) {
+          const info = createdEmployeeInfoRef.current;
+          setNewEmployeeCredentials(null);
+          onClose(info || undefined);
+        }
+      }}
+    >
+      <DialogContent className="max-w-md p-0 overflow-hidden rounded-2xl border-0 shadow-2xl">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-6 text-white text-center">
+          <div className="mx-auto w-12 h-12 rounded-full bg-white/20 backdrop-blur flex items-center justify-center mb-3">
+            <ShieldCheck className="h-6 w-6 text-white" />
+          </div>
+          <h3 className="text-lg font-bold">Attendance Login Credentials</h3>
+          <p className="text-xs text-blue-100 mt-1">
+            Generated for BizOne Attendance Mobile App
+          </p>
+        </div>
+        <div className="p-6 space-y-4 bg-white">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+            <div className="flex justify-between text-slate-500">
+              <span>Employee Name</span>
+              <span className="font-semibold text-slate-800">{newEmployeeCredentials?.name}</span>
+            </div>
+            <div className="flex justify-between text-slate-500">
+              <span>Employee ID</span>
+              <span className="font-mono font-medium text-slate-700">{newEmployeeCredentials?.employeeId}</span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">Attendance Username</label>
+              <div className="flex items-center gap-2">
+                <Input
+                  readOnly
+                  value={newEmployeeCredentials?.username || ""}
+                  className="font-mono text-xs bg-slate-50 border-slate-200 text-slate-900"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (newEmployeeCredentials?.username) {
+                      navigator.clipboard.writeText(newEmployeeCredentials.username);
+                      toast({ title: "Copied", description: "Username copied to clipboard" });
+                    }
+                  }}
+                  className="h-9 px-3 gap-1 text-xs shrink-0"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">Attendance Password</label>
+              <div className="flex items-center gap-2">
+                <Input
+                  readOnly
+                  value={newEmployeeCredentials?.temporaryPassword || ""}
+                  className="font-mono text-xs bg-amber-50/70 border-amber-300 text-amber-900 font-bold"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (newEmployeeCredentials?.temporaryPassword) {
+                      navigator.clipboard.writeText(newEmployeeCredentials.temporaryPassword);
+                      toast({ title: "Copied", description: "Password copied to clipboard" });
+                    }
+                  }}
+                  className="h-9 px-3 gap-1 text-xs border-amber-300 hover:bg-amber-50 text-amber-800 shrink-0"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </Button>
+              </div>
+              {newEmployeeCredentials?.email && (
+                <div className="mt-2 p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-blue-600 shrink-0" />
+                  <span>
+                    Login credentials have been automatically emailed to <strong>{newEmployeeCredentials.email}</strong>.
+                  </span>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500 font-medium pt-1">
+                You can view, copy, or update this employee&apos;s username & password anytime from the Key icon under Actions in the Employee List.
+              </p>
+            </div>
+          </div>
+
+          <div className="pt-2 flex flex-col gap-2">
+            <Button
+              type="button"
+              className="w-full gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium"
+              onClick={() => {
+                if (newEmployeeCredentials) {
+                  const text = `BizOne Attendance Mobile App Login Credentials\nEmployee: ${newEmployeeCredentials.name} (${newEmployeeCredentials.employeeId})\nUsername: ${newEmployeeCredentials.username}\nTemporary Password: ${newEmployeeCredentials.temporaryPassword}\n\nPlease log in to the BizOne Attendance Mobile Application.`;
+                  navigator.clipboard.writeText(text);
+                  toast({ title: "Copied All Credentials", description: "Formatted and ready to share with the employee" });
+                }
+              }}
+            >
+              <Copy className="h-4 w-4" />
+              Copy All Details for Employee
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full border-slate-200 text-slate-700"
+              onClick={() => {
+                const info = createdEmployeeInfoRef.current;
+                setNewEmployeeCredentials(null);
+                onClose(info || undefined);
+              }}
+            >
+              Done / Continue
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (hideShell) {
     if (!isOpen) return null;
-    return formBody;
+    return (
+      <>
+        {formBody}
+        {credentialsDialog}
+      </>
+    );
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <FormModalShell
-        title={isEditMode ? "Edit employee" : "Create new employee"}
-        maxWidth="max-w-5xl"
-        onClose={onClose}
-        footer={
-          <>
-            <ModalCancelButton
-              onClick={() => {
-                form.reset();
-                onClose();
-              }}
-            />
-            <ModalSaveButton
-              type="button"
-              onClick={() => {
-                const formEl = document.getElementById(formId) as HTMLFormElement | null;
-                formEl?.requestSubmit();
-              }}
-              loading={createMutation.isPending || updateMutation.isPending}
-              label="Save"
-              loadingLabel="Saving..."
-            />
-          </>
-        }
-      >
-        {formBody}
-      </FormModalShell>
-    </Dialog>
+    <>
+      <Dialog open={isOpen} onOpenChange={onClose}>
+        <FormModalShell
+          title={isEditMode ? "Edit employee" : "Create new employee"}
+          maxWidth="max-w-5xl"
+          onClose={onClose}
+          footer={
+            <>
+              <ModalCancelButton
+                onClick={() => {
+                  form.reset();
+                  onClose();
+                }}
+              />
+              <ModalSaveButton
+                type="button"
+                onClick={() => {
+                  const formEl = document.getElementById(formId) as HTMLFormElement | null;
+                  formEl?.requestSubmit();
+                }}
+                loading={createMutation.isPending || updateMutation.isPending}
+                label="Save"
+                loadingLabel="Saving..."
+              />
+            </>
+          }
+        >
+          {formBody}
+        </FormModalShell>
+      </Dialog>
+      {credentialsDialog}
+    </>
   );
 }

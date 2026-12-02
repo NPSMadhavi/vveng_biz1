@@ -1,7 +1,10 @@
 import fs from "fs";
 import path from "path";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { pool } from "@workspace/db";
+import bcrypt from "bcryptjs";
+import { pool, db, masterDb, settingsTable, companiesTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { resolveSmtpSettings, createMailTransporter } from "../../lib/smtp.js";
 import { nextDocNumber } from "../../lib/running-numbers.js";
 import {
   mimeForStoredFile,
@@ -33,6 +36,9 @@ declare module "express-session" {
     userId?: number;
     companyId?: number;
     isAdmin?: boolean;
+    employeeId?: number;
+    isEmployee?: boolean;
+    attendanceUsername?: string;
   }
 }
 
@@ -153,6 +159,9 @@ function formatRow(row: Record<string, unknown>): Record<string, unknown> {
   } else if (camel.hasLicense != null) {
     camel.hasLicense = Boolean(camel.hasLicense);
   }
+  // Never expose hashed credentials to client
+  delete camel.attendancePasswordHash;
+  delete camel.attendance_password_hash;
   return parseDates(camel);
 }
 
@@ -160,7 +169,7 @@ function formatRows(rows: Record<string, unknown>[]): Record<string, unknown>[] 
   return rows.map(formatRow);
 }
 
-const EMPLOYEE_SCAN_FIELDS = ["passportScan", "visaScan", "nricScan"] as const;
+const EMPLOYEE_SCAN_FIELDS = ["passportScan", "visaScan", "nricScan", "profilePhoto"] as const;
 
 async function persistEmployeeScanUploads(
   body: Record<string, unknown>,
@@ -181,7 +190,14 @@ async function persistEmployeeScanUploads(
         body[key] = value;
         continue;
       }
-      const prefix = key === "passportScan" ? "passport" : key === "visaScan" ? "visa" : "nric";
+      const prefix =
+        key === "passportScan"
+          ? "passport"
+          : key === "visaScan"
+          ? "visa"
+          : key === "profilePhoto"
+          ? "photo"
+          : "nric";
       body[key] = await saveEmployeeDocumentUpload(value, prefix);
     }
   }
@@ -253,6 +269,53 @@ async function nextEmployeeCode(companyId: number): Promise<string> {
   const match = last?.match(/(\d+)$/);
   const next = match ? parseInt(match[1], 10) + 1 : 1;
   return `EMP-${String(next).padStart(4, "0")}`;
+}
+
+function generateSecureTemporaryPassword(): string {
+  const uppers = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lowers = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const specials = "@#$%&*!";
+
+  let pwd = "";
+  pwd += uppers[Math.floor(Math.random() * uppers.length)];
+  pwd += uppers[Math.floor(Math.random() * uppers.length)];
+  pwd += lowers[Math.floor(Math.random() * lowers.length)];
+  pwd += lowers[Math.floor(Math.random() * lowers.length)];
+  pwd += lowers[Math.floor(Math.random() * lowers.length)];
+  pwd += digits[Math.floor(Math.random() * digits.length)];
+  pwd += digits[Math.floor(Math.random() * digits.length)];
+  pwd += specials[Math.floor(Math.random() * specials.length)];
+  pwd += digits[Math.floor(Math.random() * digits.length)];
+  pwd += lowers[Math.floor(Math.random() * lowers.length)];
+
+  return pwd.split("").sort(() => Math.random() - 0.5).join("");
+}
+
+async function generateUniqueAttendanceUsername(
+  queryable: { query: (sql: string, params?: any[]) => Promise<any> },
+  companyId: number,
+  employeeCode: string,
+  name: string,
+): Promise<string> {
+  const cleanCode = String(employeeCode || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const baseUsername = cleanCode
+    ? `emp_${cleanCode}`
+    : `emp_${String(name || "user").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8)}`;
+
+  let candidate = baseUsername;
+  let counter = 1;
+  while (true) {
+    const existing = await queryable.query(
+      `SELECT id FROM employees WHERE company_id = $1 AND LOWER(attendance_username) = LOWER($2) AND COALESCE(is_deleted, 0) = 0 LIMIT 1`,
+      [companyId, candidate],
+    );
+    if (!existing.rows[0]) return candidate;
+    candidate = `${baseUsername}_${counter}`;
+    counter++;
+  }
 }
 
 function buildInsert(
@@ -535,6 +598,7 @@ const EMPLOYEE_COLUMNS = [
   "pr_status", "date_of_birth", "passport_number", "passport_expiry", "visa_number",
   "visa_expiry", "visa_type", "visa_remarks", "nric_number", "nric_expiry",
   "passport_scan", "visa_scan", "nric_scan", "bank_account", "bank_name",
+  "profile_photo", "attendance_username", "attendance_password", "attendance_password_hash", "attendance_status", "attendance_last_login",
 ];
 
 const DEPENDENT_COLUMNS = [
@@ -1313,6 +1377,146 @@ router.get("/employees/:id", async (req, res): Promise<void> => {
   }
 });
 
+function escHtml(str: unknown): string {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function sendEmployeeCredentialsEmail(opts: {
+  companyId: number;
+  companyName?: string;
+  employeeName: string;
+  employeeCode: string;
+  toEmail: string;
+  attendanceUsername: string;
+  attendancePassword: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  if (!opts.toEmail || !opts.toEmail.includes("@")) {
+    return { sent: false, reason: "No valid email address on employee record" };
+  }
+  try {
+    const [settingsRow] = await db.select().from(settingsTable).where(eq(settingsTable.companyId, opts.companyId)).limit(1);
+    const settings = resolveSmtpSettings(settingsRow);
+    if (!settings) {
+      console.warn(`[attendance-email] SMTP settings not configured for company ${opts.companyId}. Email skipped.`);
+      return { sent: false, reason: "Company SMTP settings not configured" };
+    }
+
+    let companyName = opts.companyName;
+    if (!companyName) {
+      try {
+        const [comp] = await masterDb.select().from(companiesTable).where(eq(companiesTable.id, opts.companyId)).limit(1);
+        companyName = comp?.name || "BizOne Singapore";
+      } catch {
+        companyName = "BizOne Singapore";
+      }
+    }
+
+    const transporter = createMailTransporter(settings);
+    const htmlBody = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BizOne Attendance Login Credentials</title>
+</head>
+<body style="margin: 0; padding: 24px; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
+    
+    <div style="background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%); padding: 28px 32px; color: #ffffff;">
+      <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #93c5fd; margin-bottom: 6px;">
+        ${escHtml(companyName)} • ATTENDANCE PORTAL
+      </div>
+      <h1 style="margin: 0; font-size: 22px; font-weight: 700; color: #ffffff;">
+        Attendance Mobile App Credentials
+      </h1>
+      <p style="margin: 6px 0 0; font-size: 13px; color: #dbeafe;">
+        Official Login Details for ${escHtml(opts.employeeName)}
+      </p>
+    </div>
+
+    <div style="padding: 32px 32px 28px 32px;">
+      <p style="margin: 0 0 16px; font-size: 15px; color: #1e293b;">
+        Dear <strong>${escHtml(opts.employeeName)}</strong>,
+      </p>
+      <p style="margin: 0 0 20px; font-size: 14px; color: #475569; line-height: 1.6;">
+        Your employee account has been created in <strong>${escHtml(companyName)}</strong>. You can now log in to the <strong>BizOne Attendance Mobile Application</strong> to clock in, clock out, and track your daily attendance records.
+      </p>
+
+      <div style="background: #f8fafc; border: 2px solid #e2e8f0; border-radius: 10px; padding: 20px 24px; margin: 24px 0;">
+        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
+          Your Mobile App Login Credentials
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; width: 42%; font-weight: 500;">Employee ID:</td>
+            <td style="padding: 8px 0; color: #0f172a; font-weight: 700;">${escHtml(opts.employeeCode)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Attendance Username:</td>
+            <td style="padding: 8px 0;">
+              <span style="font-family: 'Courier New', Courier, monospace; font-size: 15px; font-weight: 700; color: #2563eb; background: #eff6ff; padding: 4px 10px; border-radius: 6px; border: 1px solid #bfdbfe; display: inline-block;">
+                ${escHtml(opts.attendanceUsername)}
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Password:</td>
+            <td style="padding: 8px 0;">
+              <span style="font-family: 'Courier New', Courier, monospace; font-size: 15px; font-weight: 700; color: #0f172a; background: #fef3c7; padding: 4px 10px; border-radius: 6px; border: 1px solid #fde68a; display: inline-block;">
+                ${escHtml(opts.attendancePassword)}
+              </span>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
+        <div style="font-weight: 600; font-size: 13px; color: #166534; margin-bottom: 4px;">
+          ✓ How to log in
+        </div>
+        <ol style="margin: 0; padding-left: 20px; font-size: 12px; color: #15803d; line-height: 1.6;">
+          <li>Open the BizOne Attendance Mobile App on your device.</li>
+          <li>Enter your Attendance Username: <strong>${escHtml(opts.attendanceUsername)}</strong></li>
+          <li>Enter the password provided above.</li>
+          <li>Clock in at your scheduled time.</li>
+        </ol>
+      </div>
+
+      <p style="margin: 0 0 4px; font-size: 13px; color: #64748b;">
+        Best regards,
+      </p>
+      <p style="margin: 0; font-size: 14px; font-weight: 700; color: #1e293b;">
+        ${escHtml(companyName)}
+      </p>
+    </div>
+
+    <div style="background: #f8fafc; padding: 16px 32px; font-size: 11px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0;">
+      This is an automated notification from BizOne Singapore. Please keep your login credentials secure.
+    </div>
+  </div>
+</body>
+</html>
+    `;
+
+    await transporter.sendMail({
+      from: `"${companyName}" <${settings.smtpFrom || settings.smtpUser}>`,
+      to: opts.toEmail,
+      subject: `[${companyName}] Your Attendance Mobile App Login Credentials`,
+      html: htmlBody,
+    });
+    console.log(`[attendance-email] Successfully sent credentials email to ${opts.toEmail} for employee ${opts.employeeCode}`);
+    return { sent: true };
+  } catch (err: any) {
+    console.error("[attendance-email] Error sending credentials email:", err?.message || err);
+    return { sent: false, reason: err?.message || "Failed to send email" };
+  }
+}
+
 router.post("/employees", async (req, res): Promise<void> => {
   if (!requireAuth(req, res) || !requireCompany(req, res)) return;
   try {
@@ -1327,6 +1531,29 @@ router.post("/employees", async (req, res): Promise<void> => {
       body.employeeId = await nextEmployeeCode(companyId);
     }
     await persistEmployeeScanUploads(body, false);
+
+    // Automatic Attendance Login Credentials Generation
+    let generatedTempPassword = "";
+    if (!body.attendanceUsername) {
+      body.attendanceUsername = await generateUniqueAttendanceUsername(
+        pool,
+        companyId,
+        String(body.employeeId || ""),
+        String(body.name || "")
+      );
+    }
+    if (!body.attendancePassword) {
+      generatedTempPassword = generateSecureTemporaryPassword();
+      body.attendancePassword = generatedTempPassword;
+      body.attendancePasswordHash = await bcrypt.hash(generatedTempPassword, 10);
+    } else {
+      generatedTempPassword = String(body.attendancePassword);
+      body.attendancePasswordHash = await bcrypt.hash(generatedTempPassword, 10);
+    }
+    if (!body.attendanceStatus) {
+      body.attendanceStatus = "active";
+    }
+
     const { sql, values } = buildInsert("employees", companyId, body, EMPLOYEE_COLUMNS);
     const result = await pool.query(sql, values);
     const employee = formatRow(result.rows[0]);
@@ -1335,6 +1562,31 @@ router.post("/employees", async (req, res): Promise<void> => {
       await syncPayrollConfigFromEmployee(pool, companyId, result.rows[0]);
     } catch (syncErr) {
       console.error("Failed to sync employee payroll config:", syncErr);
+    }
+
+    // Automatically send credentials to employee email
+    let emailResult = { sent: false, reason: "No email provided" };
+    if (typeof body.email === "string" && body.email.includes("@")) {
+      emailResult = await sendEmployeeCredentialsEmail({
+        companyId,
+        companyName: req.session.companyName,
+        employeeName: String(body.name || ""),
+        employeeCode: String(body.employeeId || ""),
+        toEmail: body.email.trim(),
+        attendanceUsername: String(body.attendanceUsername),
+        attendancePassword: generatedTempPassword,
+      });
+    }
+
+    if (generatedTempPassword) {
+      (employee as any).attendanceCredentials = {
+        username: body.attendanceUsername,
+        temporaryPassword: generatedTempPassword,
+        attendancePassword: generatedTempPassword,
+        emailSent: emailResult.sent,
+        emailSentTo: emailResult.sent ? (body.email as string).trim() : null,
+        emailError: !emailResult.sent ? emailResult.reason : null,
+      };
     }
     res.status(201).json(employee);
   } catch (err: any) {
@@ -1403,9 +1655,17 @@ router.get("/employees/:employeeId/dependents", async (req, res): Promise<void> 
 router.get("/employees/:id/files/:kind", async (req, res): Promise<void> => {
   if (!requireAuth(req, res) || !requireCompany(req, res)) return;
   const id = parseId(req.params.id);
-  const kind = String(req.params.kind || "");
+  const kind = String(req.params.kind || "").toLowerCase();
   const column =
-    kind === "passport" ? "passport_scan" : kind === "visa" ? "visa_scan" : kind === "nric" ? "nric_scan" : null;
+    kind === "passport"
+      ? "passport_scan"
+      : kind === "visa"
+      ? "visa_scan"
+      : kind === "photo" || kind === "profile_photo" || kind === "profile-photo"
+      ? "profile_photo"
+      : kind === "nric"
+      ? "nric_scan"
+      : null;
   if (id == null || !column) {
     res.status(400).json({ error: "Invalid file" });
     return;
@@ -1422,6 +1682,581 @@ router.get("/employees/:id/files/:kind", async (req, res): Promise<void> => {
     sendStoredEmployeeFile(res, result.rows[0].file_ref);
   } catch (err: any) {
     res.status(500).json({ error: err?.message ?? "Failed to open file" });
+  }
+});
+
+// ── EMPLOYEE ATTENDANCE CREDENTIALS ──────────────────────────────────────────
+
+router.get("/employees/:id/attendance-credentials", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  const id = parseId(req.params.id);
+  if (id == null) { res.status(400).json({ error: "Invalid id" }); return; }
+  const companyId = req.session.companyId!;
+  try {
+    const result = await pool.query(
+      `SELECT id, employee_id, name, email, department, designation, profile_photo, attendance_username, attendance_password, attendance_password_hash, attendance_status, attendance_last_login
+       FROM employees WHERE id = $1 AND company_id = $2 AND COALESCE(is_deleted, 0) = 0`,
+      [id, companyId],
+    );
+    const emp = result.rows[0];
+    if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
+
+    let attUsername = emp.attendance_username;
+    let attPassword = emp.attendance_password;
+    let needUpdate = false;
+
+    if (!attUsername) {
+      attUsername = await generateUniqueAttendanceUsername(pool, companyId, emp.employee_id, emp.name);
+      needUpdate = true;
+    }
+    if (!attPassword) {
+      attPassword = generateSecureTemporaryPassword();
+      const hash = await bcrypt.hash(attPassword, 10);
+      await pool.query(
+        `UPDATE employees SET attendance_username = $1, attendance_password = $2, attendance_password_hash = $3, attendance_status = COALESCE(attendance_status, 'active') WHERE id = $4 AND company_id = $5`,
+        [attUsername, attPassword, hash, id, companyId],
+      );
+      needUpdate = false;
+    } else if (needUpdate) {
+      await pool.query(
+        `UPDATE employees SET attendance_username = $1 WHERE id = $2 AND company_id = $3`,
+        [attUsername, id, companyId],
+      );
+    }
+
+    res.json({
+      employeeId: emp.id,
+      employeeCode: emp.employee_id,
+      name: emp.name,
+      email: emp.email,
+      department: emp.department,
+      designation: emp.designation,
+      profilePhoto: emp.profile_photo,
+      attendanceUsername: attUsername,
+      attendancePassword: attPassword,
+      attendanceStatus: emp.attendance_status || "active",
+      attendanceLastLogin: emp.attendance_last_login,
+      hasPassword: Boolean(attPassword || emp.attendance_password_hash),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to fetch attendance credentials" });
+  }
+});
+
+router.post("/employees/:id/attendance-credentials/reset-password", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  const id = parseId(req.params.id);
+  if (id == null) { res.status(400).json({ error: "Invalid id" }); return; }
+  const companyId = req.session.companyId!;
+  const sendEmail = req.body?.sendEmail !== false;
+  try {
+    const result = await pool.query(
+      `SELECT id, employee_id, name, email, attendance_username FROM employees WHERE id = $1 AND company_id = $2 AND COALESCE(is_deleted, 0) = 0`,
+      [id, companyId],
+    );
+    const emp = result.rows[0];
+    if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
+
+    let attUsername = emp.attendance_username;
+    if (!attUsername) {
+      attUsername = await generateUniqueAttendanceUsername(pool, companyId, emp.employee_id, emp.name);
+    }
+
+    const tempPassword = typeof req.body?.customPassword === "string" && req.body.customPassword.trim()
+      ? req.body.customPassword.trim()
+      : generateSecureTemporaryPassword();
+    const hash = await bcrypt.hash(tempPassword, 10);
+
+    await pool.query(
+      `UPDATE employees SET attendance_username = $1, attendance_password = $2, attendance_password_hash = $3, attendance_status = 'active' WHERE id = $4 AND company_id = $5`,
+      [attUsername, tempPassword, hash, id, companyId],
+    );
+
+    let emailSent = false;
+    let emailReason = "";
+    if (sendEmail && emp.email && emp.email.includes("@")) {
+      const emailRes = await sendEmployeeCredentialsEmail({
+        companyId,
+        companyName: req.session.companyName,
+        employeeName: emp.name,
+        employeeCode: emp.employee_id,
+        toEmail: emp.email.trim(),
+        attendanceUsername: attUsername,
+        attendancePassword: tempPassword,
+      });
+      emailSent = emailRes.sent;
+      emailReason = emailRes.reason || "";
+    }
+
+    res.json({
+      success: true,
+      attendanceUsername: attUsername,
+      temporaryPassword: tempPassword,
+      attendancePassword: tempPassword,
+      emailSent,
+      emailSentTo: emailSent ? emp.email.trim() : null,
+      message: emailSent
+        ? `New password generated and emailed to ${emp.email}`
+        : "Temporary password generated successfully.",
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to reset password" });
+  }
+});
+
+router.put("/employees/:id/attendance-credentials", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  const id = parseId(req.params.id);
+  if (id == null) { res.status(400).json({ error: "Invalid id" }); return; }
+  const companyId = req.session.companyId!;
+  const { attendanceUsername, attendanceStatus, attendancePassword, newPassword, sendEmail } = req.body || {};
+  try {
+    const empRes = await pool.query(
+      `SELECT id, employee_id, name, email, attendance_username, attendance_password FROM employees WHERE id = $1 AND company_id = $2 AND COALESCE(is_deleted, 0) = 0`,
+      [id, companyId],
+    );
+    const emp = empRes.rows[0];
+    if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
+
+    const updates: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+
+    let finalUsername = emp.attendance_username;
+    let finalPassword = emp.attendance_password;
+
+    if (typeof attendanceUsername === "string" && attendanceUsername.trim()) {
+      const cleanUsername = attendanceUsername.trim().toLowerCase();
+      const duplicate = await pool.query(
+        `SELECT id FROM employees WHERE company_id = $1 AND LOWER(attendance_username) = LOWER($2) AND id != $3 AND COALESCE(is_deleted, 0) = 0`,
+        [companyId, cleanUsername, id],
+      );
+      if (duplicate.rows[0]) {
+        res.status(400).json({ error: "This attendance username is already assigned to another employee" });
+        return;
+      }
+      updates.push(`attendance_username = $${idx++}`);
+      values.push(cleanUsername);
+      finalUsername = cleanUsername;
+    }
+
+    if (attendanceStatus === "active" || attendanceStatus === "suspended") {
+      updates.push(`attendance_status = $${idx++}`);
+      values.push(attendanceStatus);
+    }
+
+    const passToSet = (attendancePassword || newPassword || "").trim();
+    if (passToSet) {
+      const hash = await bcrypt.hash(passToSet, 10);
+      updates.push(`attendance_password = $${idx++}`);
+      values.push(passToSet);
+      updates.push(`attendance_password_hash = $${idx++}`);
+      values.push(hash);
+      finalPassword = passToSet;
+    }
+
+    if (updates.length === 0) {
+      res.status(400).json({ error: "No fields to update" });
+      return;
+    }
+
+    values.push(id, companyId);
+    await pool.query(
+      `UPDATE employees SET ${updates.join(", ")} WHERE id = $${idx++} AND company_id = $${idx++}`,
+      values,
+    );
+
+    let emailSent = false;
+    let emailReason = "";
+    if (sendEmail && emp.email && emp.email.includes("@") && finalPassword) {
+      const emailRes = await sendEmployeeCredentialsEmail({
+        companyId,
+        companyName: req.session.companyName,
+        employeeName: emp.name,
+        employeeCode: emp.employee_id,
+        toEmail: emp.email.trim(),
+        attendanceUsername: finalUsername,
+        attendancePassword: finalPassword,
+      });
+      emailSent = emailRes.sent;
+      emailReason = emailRes.reason || "";
+    }
+
+    res.json({
+      success: true,
+      message: emailSent
+        ? `Credentials updated and emailed to ${emp.email}`
+        : "Attendance credentials updated successfully",
+      attendanceUsername: finalUsername,
+      attendancePassword: finalPassword,
+      emailSent,
+      emailSentTo: emailSent ? emp.email.trim() : null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to update attendance credentials" });
+  }
+});
+
+router.post("/employees/:id/attendance-credentials/send-email", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  const id = parseId(req.params.id);
+  if (id == null) { res.status(400).json({ error: "Invalid id" }); return; }
+  const companyId = req.session.companyId!;
+  try {
+    const result = await pool.query(
+      `SELECT id, employee_id, name, email, attendance_username, attendance_password FROM employees WHERE id = $1 AND company_id = $2 AND COALESCE(is_deleted, 0) = 0`,
+      [id, companyId],
+    );
+    const emp = result.rows[0];
+    if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
+
+    if (!emp.email || !emp.email.includes("@")) {
+      res.status(400).json({ error: "Employee does not have a valid email address." });
+      return;
+    }
+
+    let attUsername = emp.attendance_username;
+    let attPassword = emp.attendance_password;
+
+    if (!attUsername || !attPassword) {
+      if (!attUsername) attUsername = await generateUniqueAttendanceUsername(pool, companyId, emp.employee_id, emp.name);
+      if (!attPassword) attPassword = generateSecureTemporaryPassword();
+      const hash = await bcrypt.hash(attPassword, 10);
+      await pool.query(
+        `UPDATE employees SET attendance_username = $1, attendance_password = $2, attendance_password_hash = $3 WHERE id = $4 AND company_id = $5`,
+        [attUsername, attPassword, hash, id, companyId],
+      );
+    }
+
+    const emailRes = await sendEmployeeCredentialsEmail({
+      companyId,
+      companyName: req.session.companyName,
+      employeeName: emp.name,
+      employeeCode: emp.employee_id,
+      toEmail: emp.email.trim(),
+      attendanceUsername: attUsername,
+      attendancePassword: attPassword,
+    });
+
+    if (!emailRes.sent) {
+      res.status(500).json({ error: emailRes.reason || "Failed to send email. Please verify company SMTP settings." });
+      return;
+    }
+
+    res.json({
+      success: true,
+      emailSentTo: emp.email.trim(),
+      message: `Login credentials successfully emailed to ${emp.email}`,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to send credentials email" });
+  }
+});
+
+// ── MOBILE ATTENDANCE APP AUTH & OPERATIONS ─────────────────────────────────
+
+router.post(["/attendance/login", "/auth/mobile/login"], async (req, res): Promise<void> => {
+  const { username, password } = req.body || {};
+  if (!username || !password) {
+    res.status(400).json({ error: "Username and password are required" });
+    return;
+  }
+  const cleanLogin = String(username).trim().toLowerCase();
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const companies = await masterDb.select().from(companiesTable);
+    let emp: any = null;
+    let targetPool: any = pool;
+
+    for (const company of companies) {
+      const tenantPool = await openCompanyPool(company.id);
+      if (!tenantPool) continue;
+      try {
+        const resEmp = await tenantPool.query(
+          `SELECT e.*
+           FROM employees e
+           WHERE (LOWER(e.attendance_username) = LOWER($1) OR LOWER(e.email) = LOWER($1) OR LOWER(e.employee_id) = LOWER($1))
+             AND COALESCE(e.is_deleted, 0) = 0
+           LIMIT 1`,
+          [cleanLogin],
+        );
+        if (resEmp.rows[0]) {
+          emp = {
+            ...resEmp.rows[0],
+            company_id: resEmp.rows[0].company_id || company.id,
+            company_name: company.name,
+            company_slug: company.slug,
+          };
+          targetPool = tenantPool;
+          break;
+        }
+      } catch {
+        // Ignore missing table in a tenant pool and continue
+      }
+    }
+
+    if (!emp) {
+      try {
+        const result = await pool.query(
+          `SELECT e.*, c.name AS company_name, c.slug AS company_slug
+           FROM employees e
+           LEFT JOIN companies c ON c.id = e.company_id
+           WHERE (LOWER(e.attendance_username) = LOWER($1) OR LOWER(e.email) = LOWER($1) OR LOWER(e.employee_id) = LOWER($1))
+             AND COALESCE(e.is_deleted, 0) = 0
+           LIMIT 1`,
+          [cleanLogin],
+        );
+        emp = result.rows[0] || null;
+      } catch {
+        // Master DB may not have employees table
+      }
+    }
+
+    if (!emp) {
+      // Check if credentials belong to a Customer Supervisor
+      let sup: any = null;
+      for (const company of companies) {
+        const tenantPool = await openCompanyPool(company.id);
+        if (!tenantPool) continue;
+        try {
+          const resSup = await tenantPool.query(
+            `SELECT s.*, c.name AS customer_name
+             FROM customer_supervisors s
+             LEFT JOIN customers c ON c.id = s.customer_id
+             WHERE (LOWER(s.username) = LOWER($1) OR LOWER(s.email) = LOWER($1))
+             LIMIT 1`,
+            [cleanLogin],
+          );
+          if (resSup.rows[0]) {
+            sup = {
+              ...resSup.rows[0],
+              company_id: resSup.rows[0].company_id || company.id,
+              company_name: company.name,
+            };
+            break;
+          }
+        } catch {
+          // Ignore missing table
+        }
+      }
+
+      if (sup && sup.password_hash) {
+        const supMatches = await bcrypt.compare(String(password), sup.password_hash);
+        if (supMatches) {
+          req.session.userId = sup.id;
+          (req.session as any).supervisorId = sup.id;
+          (req.session as any).customerId = sup.customer_id;
+          req.session.companyId = sup.company_id;
+          (req.session as any).isSupervisor = true;
+          req.session.userRole = "supervisor";
+
+          res.json({
+            success: true,
+            role: "supervisor",
+            message: "Supervisor login successful",
+            token: req.sessionID,
+            supervisor: {
+              id: sup.id,
+              name: sup.name,
+              username: sup.username,
+              email: sup.email,
+              phone: sup.phone,
+              customerId: sup.customer_id,
+              customerName: sup.customer_name,
+              companyId: sup.company_id,
+              companyName: sup.company_name,
+            },
+          });
+          return;
+        }
+      }
+
+      res.status(401).json({ error: "Invalid username or password" });
+      return;
+    }
+
+    if (emp.attendance_status === "suspended" || emp.status === "terminated") {
+      res.status(403).json({ error: "Account is inactive or suspended. Please contact your company administrator." });
+      return;
+    }
+
+    if (!emp.attendance_password_hash) {
+      res.status(401).json({ error: "Attendance login password has not been generated. Please contact your administrator." });
+      return;
+    }
+
+    const matches = await bcrypt.compare(String(password), emp.attendance_password_hash);
+    if (!matches) {
+      res.status(401).json({ error: "Invalid username or password" });
+      return;
+    }
+
+    await targetPool.query(`UPDATE employees SET attendance_last_login = NOW() WHERE id = $1`, [emp.id]);
+
+    req.session.userId = emp.user_id || emp.id;
+    req.session.employeeId = emp.id;
+    req.session.companyId = emp.company_id;
+    req.session.isEmployee = true;
+    req.session.attendanceUsername = emp.attendance_username;
+
+    res.json({
+      success: true,
+      role: "employee",
+      message: "Login successful",
+      token: req.sessionID,
+      employee: {
+        id: emp.id,
+        employeeId: emp.employee_id,
+        name: emp.name,
+        email: emp.email,
+        phone: emp.phone,
+        department: emp.department,
+        designation: emp.designation,
+        companyId: emp.company_id,
+        companyName: emp.company_name,
+        profilePhoto: emp.profile_photo,
+        attendanceUsername: emp.attendance_username,
+        workType: emp.work_type,
+        status: emp.status,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Login failed" });
+  }
+});
+
+function requireEmployee(req: Request, res: Response): { employeeId: number; companyId: number } | null {
+  const employeeId = req.session?.employeeId;
+  const companyId = req.session?.companyId;
+  if (!employeeId || !companyId) {
+    res.status(401).json({ error: "Authentication required for attendance mobile app" });
+    return null;
+  }
+  return { employeeId, companyId };
+}
+
+router.get("/attendance/me", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  try {
+    const result = await pool.query(
+      `SELECT e.id, e.employee_id, e.name, e.email, e.phone, e.department, e.designation, e.profile_photo, e.attendance_username, e.attendance_last_login, c.name as company_name
+       FROM employees e
+       LEFT JOIN companies c ON c.id = e.company_id
+       WHERE e.id = $1 AND e.company_id = $2 AND COALESCE(e.is_deleted, 0) = 0`,
+      [auth.employeeId, auth.companyId],
+    );
+    const emp = result.rows[0];
+    if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
+    res.json(formatRow(emp));
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to fetch profile" });
+  }
+});
+
+router.get("/attendance/my-records", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  try {
+    const result = await pool.query(
+      `SELECT id, TO_CHAR(attendance_date, 'YYYY-MM-DD') AS attendance_date, check_in_time, check_out_time, status, check_in_location, check_out_location, check_in_notes, check_out_notes, source, created_at
+       FROM employee_attendance
+       WHERE company_id = $1 AND employee_id = $2
+       ORDER BY attendance_date DESC, id DESC
+       LIMIT 100`,
+      [auth.companyId, auth.employeeId],
+    );
+    res.json(result.rows);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to fetch attendance records" });
+  }
+});
+
+router.get("/attendance/today", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  const dateParam = typeof req.query.date === "string" ? req.query.date.trim() : "";
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    const result = dateParam
+      ? await tenantPool.query(
+          `SELECT * FROM employee_attendance
+           WHERE company_id = $1 AND employee_id = $2 AND attendance_date = $3::date
+           ORDER BY id DESC LIMIT 1`,
+          [auth.companyId, auth.employeeId, dateParam],
+        )
+      : await tenantPool.query(
+          `SELECT * FROM employee_attendance
+           WHERE company_id = $1 AND employee_id = $2
+             AND attendance_date >= CURRENT_DATE - INTERVAL '1 day'
+           ORDER BY attendance_date DESC, id DESC LIMIT 1`,
+          [auth.companyId, auth.employeeId],
+        );
+    res.json(result.rows[0] || null);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to fetch today's attendance" });
+  }
+});
+
+router.post("/attendance/clock-in", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  const { location, notes } = req.body || {};
+  try {
+    const existing = await pool.query(
+      `SELECT id, check_in_time FROM employee_attendance
+       WHERE company_id = $1 AND employee_id = $2 AND attendance_date = CURRENT_DATE
+       ORDER BY id DESC LIMIT 1`,
+      [auth.companyId, auth.employeeId],
+    );
+    if (existing.rows[0]?.check_in_time) {
+      res.status(400).json({ error: "You have already clocked in today" });
+      return;
+    }
+    const result = await pool.query(
+      `INSERT INTO employee_attendance
+        (company_id, employee_id, attendance_date, check_in_time, status, check_in_location, check_in_notes, source)
+       VALUES ($1, $2, CURRENT_DATE, NOW(), 'present', $3, $4, 'mobile')
+       RETURNING *`,
+      [auth.companyId, auth.employeeId, location || null, notes || null],
+    );
+    res.status(201).json({ success: true, message: "Clock-in recorded successfully", record: result.rows[0] });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to clock in" });
+  }
+});
+
+router.post("/attendance/clock-out", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  const { location, notes } = req.body || {};
+  try {
+    const existing = await pool.query(
+      `SELECT id, check_in_time, check_out_time FROM employee_attendance
+       WHERE company_id = $1 AND employee_id = $2 AND attendance_date = CURRENT_DATE
+       ORDER BY id DESC LIMIT 1`,
+      [auth.companyId, auth.employeeId],
+    );
+    if (!existing.rows[0]) {
+      res.status(400).json({ error: "You must clock in before clocking out" });
+      return;
+    }
+    if (existing.rows[0].check_out_time) {
+      res.status(400).json({ error: "You have already clocked out today" });
+      return;
+    }
+    const result = await pool.query(
+      `UPDATE employee_attendance
+       SET check_out_time = NOW(), check_out_location = $1, check_out_notes = $2, updated_at = NOW()
+       WHERE id = $3
+       RETURNING *`,
+      [location || null, notes || null, existing.rows[0].id],
+    );
+    res.json({ success: true, message: "Clock-out recorded successfully", record: result.rows[0] });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to clock out" });
   }
 });
 
@@ -2321,6 +3156,567 @@ router.get("/companies/active", async (req, res): Promise<void> => {
     })));
   } catch (err: any) {
     res.status(500).json({ error: err?.message ?? "Failed to fetch companies" });
+  }
+});
+
+// ── EMPLOYEE SUBMISSION & SUPERVISOR APPROVAL WORKFLOW ──────────────────────
+
+async function ensureAttendanceApprovalColumns(tenantPool: any): Promise<void> {
+  const statements = [
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_time TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_time TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS normal_hours NUMERIC(6,2) DEFAULT 0`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS overtime_hours NUMERIC(6,2) DEFAULT 0`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS notes TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approval_status TEXT DEFAULT 'PENDING'`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS customer_id INTEGER`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS supervisor_id INTEGER`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMPTZ`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_by INTEGER`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS rejection_reason TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_from TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_to TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS day_type TEXT DEFAULT 'Normal'`,
+  ];
+  for (const sql of statements) {
+    await tenantPool.query(sql).catch(() => undefined);
+  }
+}
+
+function requireSupervisor(
+  req: Request,
+  res: Response,
+): { supervisorId: number; customerId: number; companyId: number } | null {
+  const s = req.session as any;
+  if (!s?.isSupervisor || !s?.supervisorId || !s?.companyId) {
+    res.status(401).json({ error: "Supervisor authentication required" });
+    return null;
+  }
+  return {
+    supervisorId: Number(s.supervisorId),
+    customerId: Number(s.customerId || 0),
+    companyId: Number(s.companyId),
+  };
+}
+
+router.post("/attendance/submit", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+
+  const { date, clockInTime, clockOutTime, normalHours, overtimeHours, notes, worksite, dayType } =
+    req.body || {};
+  const targetDate = date || new Date().toISOString().split("T")[0];
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    // Resolve assigned customer & supervisor from customer_employees + customer_supervisors
+    let assignedCustomerId: number | null = null;
+    let assignedSupervisorId: number | null = null;
+    let resolvedWorksite: string = worksite || "On-Site";
+
+    const ceRes = await tenantPool.query(
+      `SELECT ce.customer_id, c.name AS customer_name,
+              (SELECT cs.id FROM customer_supervisors cs WHERE cs.customer_id = ce.customer_id AND cs.company_id = ce.company_id ORDER BY cs.id ASC LIMIT 1) AS supervisor_id
+       FROM customer_employees ce
+       LEFT JOIN customers c ON c.id = ce.customer_id
+       WHERE ce.employee_id = $1 AND ce.company_id = $2
+       LIMIT 1`,
+      [auth.employeeId, auth.companyId],
+    );
+    if (ceRes.rows[0]) {
+      assignedCustomerId = ceRes.rows[0].customer_id;
+      assignedSupervisorId = ceRes.rows[0].supervisor_id || null;
+      if (!worksite && ceRes.rows[0].customer_name) {
+        resolvedWorksite = ceRes.rows[0].customer_name;
+      }
+    } else {
+      const fallbackSup = await tenantPool.query(
+        `SELECT cs.id AS supervisor_id, cs.customer_id, c.name AS customer_name
+         FROM customer_supervisors cs
+         LEFT JOIN customers c ON c.id = cs.customer_id
+         WHERE cs.company_id = $1
+         ORDER BY cs.id ASC
+         LIMIT 1`,
+        [auth.companyId],
+      );
+      if (fallbackSup.rows[0]) {
+        assignedCustomerId = fallbackSup.rows[0].customer_id || null;
+        assignedSupervisorId = fallbackSup.rows[0].supervisor_id || null;
+        if (!worksite && fallbackSup.rows[0].customer_name) {
+          resolvedWorksite = fallbackSup.rows[0].customer_name;
+        }
+      }
+    }
+
+    const existing = await tenantPool.query(
+      `SELECT id, approval_status FROM employee_attendance
+       WHERE company_id = $1 AND employee_id = $2 AND attendance_date = $3::date
+       LIMIT 1`,
+      [auth.companyId, auth.employeeId, targetDate],
+    );
+
+    let record;
+    if (existing.rows[0]) {
+      if (existing.rows[0].approval_status === "APPROVED") {
+        res.status(400).json({ error: "Attendance for this date is already approved." });
+        return;
+      }
+      const upd = await tenantPool.query(
+        `UPDATE employee_attendance
+         SET clock_in_time = COALESCE($1, clock_in_time),
+             clock_out_time = COALESCE($2, clock_out_time),
+             normal_hours = COALESCE($3, normal_hours),
+             overtime_hours = COALESCE($4, overtime_hours),
+             notes = COALESCE($5, notes),
+             worksite = COALESCE($6, worksite),
+             customer_id = COALESCE($7, customer_id),
+             supervisor_id = COALESCE($8, supervisor_id),
+             day_type = COALESCE($9, day_type),
+             approval_status = 'PENDING',
+             submitted_at = NOW()
+         WHERE id = $10
+         RETURNING *`,
+        [
+          clockInTime || null,
+          clockOutTime || null,
+          normalHours ?? null,
+          overtimeHours ?? null,
+          notes || null,
+          resolvedWorksite,
+          assignedCustomerId,
+          assignedSupervisorId,
+          dayType || "Normal Day",
+          existing.rows[0].id,
+        ],
+      );
+      record = upd.rows[0];
+    } else {
+      const ins = await tenantPool.query(
+        `INSERT INTO employee_attendance
+         (company_id, employee_id, attendance_date, status, clock_in_time, clock_out_time, normal_hours, overtime_hours, notes, worksite, customer_id, supervisor_id, day_type, approval_status, submitted_at)
+         VALUES ($1, $2, $3::date, 'present', $4, $5, $6, $7, $8, $9, $10, $11, $12, 'PENDING', NOW())
+         RETURNING *`,
+        [
+          auth.companyId,
+          auth.employeeId,
+          targetDate,
+          clockInTime || null,
+          clockOutTime || null,
+          normalHours ?? 0,
+          overtimeHours ?? 0,
+          notes || null,
+          resolvedWorksite,
+          assignedCustomerId,
+          assignedSupervisorId,
+          dayType || "Normal Day",
+        ],
+      );
+      record = ins.rows[0];
+    }
+
+    res.json({ success: true, message: "Attendance submitted for supervisor approval", record });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to submit attendance" });
+  }
+});
+
+router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
+  const sup = requireSupervisor(req, res);
+  if (!sup) return;
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(sup.companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    const empRes = await tenantPool.query(
+      `SELECT DISTINCT ON (e.id)
+              e.id, e.employee_id, e.name, e.department, e.designation, e.email, e.profile_photo,
+              COALESCE(c.name, ea.worksite, 'Assigned Site') AS customer_name,
+              ea.id AS attendance_id, ea.attendance_date, ea.status AS attendance_status,
+              ea.clock_in_time, ea.clock_out_time, ea.normal_hours, ea.overtime_hours,
+              COALESCE(ea.approval_status, 'PENDING') AS approval_status
+       FROM employees e
+       LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = e.company_id
+       LEFT JOIN customers c ON c.id = COALESCE(ce.customer_id, $2)
+       LEFT JOIN employee_attendance ea
+         ON ea.employee_id = e.id AND ea.company_id = e.company_id AND ea.attendance_date >= CURRENT_DATE - INTERVAL '1 day'
+       WHERE e.company_id = $1
+         AND COALESCE(e.is_deleted, 0) = 0
+         AND (
+           ce.customer_id = $2
+           OR ea.customer_id = $2
+           OR ea.supervisor_id = $3
+         )
+       ORDER BY e.id, e.name ASC`,
+      [sup.companyId, sup.customerId, sup.supervisorId],
+    );
+
+    const employees = empRes.rows;
+    const totalAssigned = employees.length;
+    const presentCount = employees.filter((r) => r.clock_in_time || r.attendance_status === "present").length;
+    const absentCount = Math.max(0, totalAssigned - presentCount);
+
+    const countsRes = await tenantPool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE COALESCE(ea.approval_status, 'PENDING') = 'PENDING') AS pending_count,
+         COUNT(*) FILTER (WHERE ea.approval_status = 'APPROVED') AS approved_count,
+         COUNT(*) FILTER (WHERE ea.approval_status = 'REJECTED') AS rejected_count
+       FROM employee_attendance ea
+       INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
+       LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = ea.company_id
+       WHERE ea.company_id = $1
+         AND (
+           ce.customer_id = $2
+           OR ea.customer_id = $2
+           OR ea.supervisor_id = $3
+         )`,
+      [sup.companyId, sup.customerId, sup.supervisorId],
+    );
+    const counts = countsRes.rows[0] || {};
+
+    res.json({
+      summary: {
+        totalAssigned,
+        presentCount,
+        absentCount,
+        pendingApprovals: Number(counts.pending_count || 0),
+        approvedTimesheets: Number(counts.approved_count || 0),
+        rejectedTimesheets: Number(counts.rejected_count || 0),
+      },
+      employees: employees.map((r) => ({
+        id: r.id,
+        employeeCode: r.employee_id,
+        name: r.name,
+        department: r.department,
+        designation: r.designation,
+        customerName: r.customer_name,
+        attendanceId: r.attendance_id,
+        attendanceStatus: r.attendance_status || "Not Marked",
+        clockInTime: r.clock_in_time,
+        clockOutTime: r.clock_out_time,
+        totalHours: Number(r.normal_hours || 0) + Number(r.overtime_hours || 0),
+        approvalStatus: r.attendance_id ? r.approval_status : "NOT_SUBMITTED",
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to load supervisor dashboard" });
+  }
+});
+
+router.get("/supervisor/timesheets", async (req, res): Promise<void> => {
+  const sup = requireSupervisor(req, res);
+  if (!sup) return;
+
+  const { status, employeeId, date } = req.query as {
+    status?: string;
+    employeeId?: string;
+    date?: string;
+  };
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(sup.companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    const params: any[] = [sup.companyId, sup.customerId, sup.supervisorId];
+    let whereExtra = "";
+    if (status && status !== "ALL") {
+      params.push(status.toUpperCase());
+      whereExtra += ` AND COALESCE(ea.approval_status, 'PENDING') = $${params.length}`;
+    }
+    if (employeeId) {
+      params.push(Number(employeeId));
+      whereExtra += ` AND ea.employee_id = $${params.length}`;
+    }
+    if (date) {
+      params.push(date);
+      whereExtra += ` AND ea.attendance_date = $${params.length}::date`;
+    }
+
+    const result = await tenantPool.query(
+      `SELECT ea.id AS attendance_id, ea.attendance_date, ea.clock_in_time, ea.clock_out_time,
+              COALESCE(ea.normal_hours, 0) AS normal_hours,
+              COALESCE(ea.overtime_hours, 0) AS overtime_hours,
+              COALESCE(ea.approval_status, 'PENDING') AS approval_status,
+              ea.rejection_reason,
+              COALESCE(ea.work_from, ea.attendance_date::text) AS work_from,
+              COALESCE(ea.work_to, ea.attendance_date::text) AS work_to,
+              COALESCE(ea.worksite, c.name, 'On-Site') AS worksite,
+              COALESCE(ea.day_type, 'Normal') AS day_type,
+              e.id AS employee_id, e.employee_id AS employee_code, e.name AS employee_name
+       FROM employee_attendance ea
+       INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
+       LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = ea.company_id
+       LEFT JOIN customers c ON c.id = COALESCE(ce.customer_id, ea.customer_id, $2)
+       WHERE ea.company_id = $1
+         AND (
+           ce.customer_id = $2
+           OR ea.customer_id = $2
+           OR ea.supervisor_id = $3
+         ) ${whereExtra}
+       ORDER BY ea.attendance_date DESC, ea.id DESC
+       LIMIT 100`,
+      params,
+    );
+
+    const records = result.rows.map((r) => {
+      const normalDay = Number(r.normal_hours || 0);
+      const otDay = Number(r.overtime_hours || 0);
+      const days = r.clock_in_time ? 1 : 0;
+      const normalTotal = normalDay * days;
+      const otTotal = otDay * days;
+      const totalHours = normalTotal + otTotal;
+
+      return {
+        attendanceId: r.attendance_id,
+        employeeId: r.employee_id,
+        employeeCode: r.employee_code,
+        approvalStatus: r.approval_status,
+        rejectionReason: r.rejection_reason,
+        // 13 Required Timesheet Management Columns
+        employee: r.employee_name,
+        workFrom: r.work_from,
+        workTo: r.work_to,
+        worksite: r.worksite,
+        timeIn: r.clock_in_time || "--:--",
+        timeOut: r.clock_out_time || "--:--",
+        days,
+        normalPerDay: normalDay,
+        otPerDay: otDay,
+        normalTotal,
+        otTotal,
+        dayType: r.day_type,
+        totalHours,
+      };
+    });
+
+    res.json({ records });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to load supervisor timesheets" });
+  }
+});
+
+router.post("/supervisor/attendance/:id/approve", async (req, res): Promise<void> => {
+  const sup = requireSupervisor(req, res);
+  if (!sup) return;
+
+  const attendanceId = Number(req.params.id);
+  if (!attendanceId) {
+    res.status(400).json({ error: "Invalid attendance ID" });
+    return;
+  }
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(sup.companyId)) || pool;
+    const client = await tenantPool.connect();
+
+    try {
+      await client.query("BEGIN");
+
+      const check = await client.query(
+        `SELECT ea.*
+         FROM employee_attendance ea
+         INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
+         LEFT JOIN customer_employees ce ON ce.employee_id = ea.employee_id AND ce.company_id = ea.company_id
+         WHERE ea.id = $1 AND ea.company_id = $2
+           AND (
+             ce.customer_id = $3
+             OR ea.customer_id = $3
+             OR ea.supervisor_id = $4
+           )
+         FOR UPDATE OF ea`,
+        [attendanceId, sup.companyId, sup.customerId, sup.supervisorId],
+      );
+
+      const row = check.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        res.status(404).json({ error: "Attendance record not found for your assigned employees" });
+        return;
+      }
+
+      if (row.approval_status === "APPROVED") {
+        await client.query("ROLLBACK");
+        res.status(400).json({ error: "Attendance record is already approved" });
+        return;
+      }
+
+      const updated = await client.query(
+        `UPDATE employee_attendance
+         SET approval_status = 'APPROVED',
+             approved_by = $1,
+             approved_at = NOW(),
+             supervisor_id = $1,
+             customer_id = COALESCE(customer_id, $2),
+             rejection_reason = NULL
+         WHERE id = $3
+         RETURNING *`,
+        [sup.supervisorId, sup.customerId || null, attendanceId],
+      );
+
+      // Ensure employee-customer link exists so Timesheet Management auto-populates Customer & Supervisor
+      if (sup.customerId && row.employee_id) {
+        await client.query(
+          `INSERT INTO customer_employees (company_id, customer_id, employee_id)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (company_id, customer_id, employee_id) DO NOTHING`,
+          [sup.companyId, sup.customerId, row.employee_id],
+        ).catch(() => undefined);
+      }
+
+      await client.query("COMMIT");
+      res.json({
+        success: true,
+        message: "Attendance approved and synced to Timesheet Management",
+        record: updated.rows[0],
+      });
+    } catch (txErr) {
+      await client.query("ROLLBACK");
+      throw txErr;
+    } finally {
+      client.release();
+    }
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to approve attendance" });
+  }
+});
+
+router.post("/supervisor/attendance/:id/reject", async (req, res): Promise<void> => {
+  const sup = requireSupervisor(req, res);
+  if (!sup) return;
+
+  const attendanceId = Number(req.params.id);
+  const rejectionReason = String(req.body?.rejectionReason || "").trim();
+  if (!attendanceId) {
+    res.status(400).json({ error: "Invalid attendance ID" });
+    return;
+  }
+  if (!rejectionReason) {
+    res.status(400).json({ error: "Rejection reason is required" });
+    return;
+  }
+
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(sup.companyId)) || pool;
+
+    const check = await tenantPool.query(
+      `SELECT ea.id
+       FROM employee_attendance ea
+       INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
+       LEFT JOIN customer_employees ce ON ce.employee_id = ea.employee_id AND ce.company_id = ea.company_id
+       WHERE ea.id = $1 AND ea.company_id = $2
+         AND (
+           ce.customer_id = $3
+           OR ea.customer_id = $3
+           OR ea.supervisor_id = $4
+         )`,
+      [attendanceId, sup.companyId, sup.customerId, sup.supervisorId],
+    );
+
+    if (!check.rows[0]) {
+      res.status(404).json({ error: "Attendance record not found for your assigned employees" });
+      return;
+    }
+
+    const updated = await tenantPool.query(
+      `UPDATE employee_attendance
+       SET approval_status = 'REJECTED',
+           rejection_reason = $1,
+           supervisor_id = $2
+       WHERE id = $3
+       RETURNING *`,
+      [rejectionReason, sup.supervisorId, attendanceId],
+    );
+
+    res.json({
+      success: true,
+      message: "Attendance rejected",
+      record: updated.rows[0],
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to reject attendance" });
+  }
+});
+
+router.get("/timesheets/approved-attendance", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  try {
+    const companyId = req.session.companyId!;
+    const employeeIdParam = req.query.employeeId ? Number(req.query.employeeId) : null;
+    const params: any[] = [companyId];
+    let empFilter = "";
+    if (employeeIdParam && Number.isFinite(employeeIdParam)) {
+      params.push(employeeIdParam);
+      empFilter = `AND ea.employee_id = $${params.length}`;
+    }
+
+    const result = await pool.query(
+      `SELECT
+         ea.id,
+         ea.employee_id,
+         e.employee_id AS employee_code,
+         e.name AS employee_name,
+         COALESCE(ea.customer_id, ce.customer_id) AS customer_id,
+         c.name AS customer_name,
+         ea.supervisor_id AS supervisor_id,
+         cs.name AS supervisor_name,
+         ea.attendance_date,
+         ea.clock_in_time,
+         ea.clock_out_time,
+         ea.normal_hours,
+         ea.overtime_hours,
+         ea.worksite,
+         ea.day_type,
+         ea.notes,
+         ea.approved_at
+       FROM employee_attendance ea
+       INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
+       LEFT JOIN customer_employees ce ON ce.employee_id = ea.employee_id AND ce.company_id = ea.company_id
+       LEFT JOIN customers c ON c.id = COALESCE(ea.customer_id, ce.customer_id) AND c.company_id = ea.company_id
+       LEFT JOIN customer_supervisors cs ON cs.id = ea.supervisor_id AND cs.company_id = ea.company_id
+       WHERE ea.company_id = $1
+         AND ea.approval_status = 'APPROVED'
+         ${empFilter}
+       ORDER BY ea.attendance_date DESC, ea.id DESC`,
+      params,
+    );
+
+    const records = result.rows.map((r: any) => {
+      const normalHours = Number(r.normal_hours ?? 0);
+      const otHours = Number(r.overtime_hours ?? 0);
+      return {
+        id: Number(r.id),
+        employeeId: Number(r.employee_id),
+        employeeCode: r.employee_code || "",
+        employeeName: r.employee_name || "",
+        customerId: r.customer_id ? Number(r.customer_id) : null,
+        customerName: r.customer_name || "",
+        supervisorId: r.supervisor_id ? Number(r.supervisor_id) : null,
+        supervisorName: r.supervisor_name || "",
+        attendanceDate: r.attendance_date ? String(r.attendance_date).slice(0, 10) : "",
+        clockInTime: r.clock_in_time || null,
+        clockOutTime: r.clock_out_time || null,
+        normalHours,
+        otHours,
+        worksite: r.worksite || "",
+        dayType: r.day_type || "Normal",
+        notes: r.notes || "",
+        approvedAt: r.approved_at || null,
+      };
+    });
+
+    res.json({ records });
+  } catch (err: any) {
+    console.error("[timesheets] approved-attendance failed:", err);
+    res.status(500).json({ error: err?.message ?? "Failed to fetch approved attendance" });
   }
 });
 

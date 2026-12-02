@@ -72,8 +72,9 @@ async function fetchEntries(type: "vendor" | "customer", usage: "general" | "man
   const res = await fetch(url, { credentials: "include" });
   if (!res.ok) return [];
   const all: DirectoryEntry[] = await res.json();
+  const active = all.filter(e => e.isActive !== false && e.name?.trim());
   const matches = usage === "manpower" ? isManpowerParty : isGeneralParty;
-  return all.filter(e => e.isActive && matches(e));
+  return active.sort((a, b) => Number(matches(b)) - Number(matches(a)));
 }
 
 function buildFullAddress(entry: { address?: string | null; country?: string | null; postalCode?: string | null }): string {
@@ -171,9 +172,15 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
   }
 
   function handlePick(entry: DirectoryEntry) {
-    onSelect(toPickedEntry(entry));
+    const picked = toPickedEntry(entry);
+    onSelect(picked);
     setSearch("");
     setOpen(false);
+    window.dispatchEvent(
+      new CustomEvent("veda:directory-entry-selected", {
+        detail: { type, entry: picked, raw: entry },
+      })
+    );
   }
 
   function handleOpenCreate() {
@@ -197,7 +204,13 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
     perHourAmount?: string | number | null;
     assignedEmployees?: { id: number; name?: string | null }[];
   }) {
-    onSelect(toPickedEntry(entry));
+    const picked = toPickedEntry(entry);
+    onSelect(picked);
+    window.dispatchEvent(
+      new CustomEvent("veda:directory-entry-selected", {
+        detail: { type, entry: picked, raw: entry },
+      })
+    );
   }
 
   const Icon = type === "vendor" ? Building2 : Users2;

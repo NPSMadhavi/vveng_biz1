@@ -1,7 +1,10 @@
 import { Router } from "express";
-import { db, customersTable, pool } from "@workspace/db";
+import crypto from "node:crypto";
+import bcrypt from "bcryptjs";
+import { db, masterDb, customersTable, settingsTable, companiesTable, pool } from "@workspace/db";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { softDeleteById } from "../lib/soft-delete.js";
+import { resolveSmtpSettings, createMailTransporter } from "../lib/smtp.js";
 
 const router = Router();
 
@@ -11,6 +14,294 @@ function pgDetail(err: unknown): string {
 }
 
 type AssignedEmployee = { id: number; employeeId: string; name: string };
+type CustomerSupervisor = {
+  id?: number;
+  name: string;
+  mobile: string;
+  email: string;
+  worksite?: string;
+  profilePhoto?: string | null;
+  username?: string | null;
+  password?: string | null;
+  hasPassword?: boolean;
+};
+type GeneratedSupervisorCredential = {
+  id: number;
+  name: string;
+  username: string;
+  temporaryPassword: string;
+};
+
+async function ensureCustomerSupervisorsTable(): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS customer_supervisors (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL,
+    customer_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    mobile TEXT,
+    email TEXT,
+    username TEXT,
+    password_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS username TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS password TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS worksite TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS profile_photo TEXT`);
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS customer_supervisors_company_customer_idx
+     ON customer_supervisors (company_id, customer_id)`,
+  );
+  await pool.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS customer_supervisors_company_username_idx
+     ON customer_supervisors (company_id, username) WHERE username IS NOT NULL`,
+  );
+}
+
+function generateSecureSupervisorPassword(length = 10): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%";
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += chars.charAt(crypto.randomInt(0, chars.length));
+  }
+  return out;
+}
+
+async function generateUniqueSupervisorUsername(companyId: number, name: string): Promise<string> {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 20) || "supervisor";
+  const base = `sup_${slug}`;
+  let candidate = base;
+  let counter = 1;
+  while (true) {
+    const existing = await pool.query(
+      `SELECT 1 FROM customer_supervisors WHERE company_id = $1 AND username = $2 LIMIT 1`,
+      [companyId, candidate],
+    );
+    if (existing.rows.length === 0) return candidate;
+    candidate = `${base}_${counter}`;
+    counter += 1;
+  }
+}
+
+function parseSupervisors(value: unknown): CustomerSupervisor[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .map((item: any) => ({
+      id: item?.id != null && Number.isFinite(Number(item.id)) ? Number(item.id) : undefined,
+      name: String(item?.name ?? "").trim(),
+      mobile: String(item?.mobile ?? "").trim(),
+      email: String(item?.email ?? "").trim(),
+      worksite: String(item?.worksite ?? "").trim(),
+      profilePhoto: item?.profilePhoto ? String(item.profilePhoto) : null,
+    }))
+    .filter((s) => s.name.length > 0);
+}
+
+async function loadCustomerSupervisors(companyId: number): Promise<Map<number, CustomerSupervisor[]>> {
+  const grouped = new Map<number, CustomerSupervisor[]>();
+  try {
+    await ensureCustomerSupervisorsTable();
+    const result = await pool.query(
+      `SELECT id, customer_id, name, mobile, email, worksite, profile_photo, username, password, (password_hash IS NOT NULL) AS has_password
+       FROM customer_supervisors
+       WHERE company_id = $1
+       ORDER BY id ASC`,
+      [companyId],
+    );
+    for (const row of result.rows) {
+      const customerId = Number(row.customer_id);
+      const list = grouped.get(customerId) ?? [];
+      list.push({
+        id: Number(row.id),
+        name: String(row.name ?? ""),
+        mobile: row.mobile == null ? "" : String(row.mobile),
+        email: row.email == null ? "" : String(row.email),
+        worksite: row.worksite == null ? "" : String(row.worksite),
+        profilePhoto: row.profile_photo == null ? null : String(row.profile_photo),
+        username: row.username == null ? null : String(row.username),
+        password: row.password == null ? null : String(row.password),
+        hasPassword: Boolean(row.has_password),
+      });
+      grouped.set(customerId, list);
+    }
+  } catch (err) {
+    console.error("[customers] load supervisors failed:", err);
+  }
+  return grouped;
+}
+
+async function sendSupervisorCredentialsEmail(opts: {
+  companyId: number;
+  customerName?: string;
+  supervisorName: string;
+  toEmail: string;
+  username: string;
+  password: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  if (!opts.toEmail || !opts.toEmail.includes("@")) {
+    return { sent: false, reason: "No valid email address on supervisor record" };
+  }
+  try {
+    const [settingsRow] = await db.select().from(settingsTable).where(eq(settingsTable.companyId, opts.companyId)).limit(1);
+    const settings = resolveSmtpSettings(settingsRow);
+    if (!settings) {
+      return { sent: false, reason: "Company SMTP settings not configured" };
+    }
+    let companyName = "BizOne Singapore";
+    try {
+      const [comp] = await masterDb.select().from(companiesTable).where(eq(companiesTable.id, opts.companyId)).limit(1);
+      if (comp?.name) companyName = comp.name;
+    } catch { /* fallback */ }
+
+    const transporter = createMailTransporter(settings);
+    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const htmlBody = `
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
+    <div style="background:linear-gradient(135deg,#d97706 0%,#b45309 100%);padding:24px 28px;color:#fff;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#fde68a;margin-bottom:4px;">${esc(companyName)} • SUPERVISOR PORTAL</div>
+      <h1 style="margin:0;font-size:20px;font-weight:700;">Supervisor Login Credentials</h1>
+    </div>
+    <div style="padding:28px;">
+      <p style="margin:0 0 14px;font-size:14px;">Dear <strong>${esc(opts.supervisorName)}</strong>,</p>
+      <p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">
+        Your supervisor account${opts.customerName ? ` for <strong>${esc(opts.customerName)}</strong>` : ""} has been set up in <strong>${esc(companyName)}</strong>.
+      </p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;margin:18px 0;">
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+          <tr>
+            <td style="padding:6px 0;color:#64748b;width:38%;">Username:</td>
+            <td style="padding:6px 0;font-family:monospace;font-weight:700;color:#1d4ed8;">${esc(opts.username)}</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 0;color:#64748b;">Password:</td>
+            <td style="padding:6px 0;font-family:monospace;font-weight:700;color:#0f172a;">${esc(opts.password)}</td>
+          </tr>
+        </table>
+      </div>
+      <p style="margin:16px 0 0;font-size:12px;color:#64748b;">Best regards,<br/><strong>${esc(companyName)}</strong></p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    await transporter.sendMail({
+      from: `"${companyName}" <${settings.smtpFrom || settings.smtpUser}>`,
+      to: opts.toEmail,
+      subject: `[${companyName}] Your Supervisor Login Credentials`,
+      html: htmlBody,
+    });
+    return { sent: true };
+  } catch (err: any) {
+    console.error("[supervisor-email] Error sending credentials email:", err?.message || err);
+    return { sent: false, reason: err?.message || "Failed to send email" };
+  }
+}
+
+async function replaceCustomerSupervisors(
+  companyId: number,
+  customerId: number,
+  supervisors: CustomerSupervisor[],
+  customerName?: string,
+): Promise<GeneratedSupervisorCredential[]> {
+  await ensureCustomerSupervisorsTable();
+  const existingRes = await pool.query(
+    `SELECT id, username, password_hash FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2`,
+    [companyId, customerId],
+  );
+  const existingById = new Map<number, { username: string | null; password_hash: string | null }>();
+  for (const r of existingRes.rows) {
+    existingById.set(Number(r.id), {
+      username: r.username ?? null,
+      password_hash: r.password_hash ?? null,
+    });
+  }
+
+  const keepIds = supervisors.map((s) => s.id).filter((id): id is number => id != null && existingById.has(id));
+  if (keepIds.length > 0) {
+    await pool.query(
+      `DELETE FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2 AND id <> ALL($3::int[])`,
+      [companyId, customerId, keepIds],
+    );
+  } else {
+    await pool.query(
+      `DELETE FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2`,
+      [companyId, customerId],
+    );
+  }
+
+  const generatedCredentials: GeneratedSupervisorCredential[] = [];
+
+  for (const sup of supervisors) {
+    if (sup.id != null && existingById.has(sup.id)) {
+      const prev = existingById.get(sup.id)!;
+      if (!prev.username || !prev.password_hash) {
+        const username = prev.username || (await generateUniqueSupervisorUsername(companyId, sup.name));
+        const tempPassword = generateSecureSupervisorPassword();
+        const hash = await bcrypt.hash(tempPassword, 10);
+        await pool.query(
+          `UPDATE customer_supervisors
+           SET name = $1, mobile = $2, email = $3, worksite = $4, profile_photo = $5, username = $6, password = $7, password_hash = $8
+           WHERE id = $9 AND company_id = $10 AND customer_id = $11`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, username, tempPassword, hash, sup.id, companyId, customerId],
+        );
+        generatedCredentials.push({ id: sup.id, name: sup.name, username, temporaryPassword: tempPassword });
+        if (sup.email && sup.email.includes("@")) {
+          await sendSupervisorCredentialsEmail({
+            companyId,
+            customerName,
+            supervisorName: sup.name,
+            toEmail: sup.email,
+            username,
+            password: tempPassword,
+          });
+        }
+      } else {
+        await pool.query(
+          `UPDATE customer_supervisors
+           SET name = $1, mobile = $2, email = $3, worksite = $4, profile_photo = $5
+           WHERE id = $6 AND company_id = $7 AND customer_id = $8`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, sup.id, companyId, customerId],
+        );
+      }
+    } else {
+      const username = await generateUniqueSupervisorUsername(companyId, sup.name);
+      const tempPassword = generateSecureSupervisorPassword();
+      const hash = await bcrypt.hash(tempPassword, 10);
+      const inserted = await pool.query(
+        `INSERT INTO customer_supervisors (company_id, customer_id, name, mobile, email, worksite, profile_photo, username, password, password_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id`,
+        [companyId, customerId, sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, username, tempPassword, hash],
+      );
+      generatedCredentials.push({
+        id: Number(inserted.rows[0].id),
+        name: sup.name,
+        username,
+        temporaryPassword: tempPassword,
+      });
+      if (sup.email && sup.email.includes("@")) {
+        await sendSupervisorCredentialsEmail({
+          companyId,
+          customerName,
+          supervisorName: sup.name,
+          toEmail: sup.email,
+          username,
+          password: tempPassword,
+        });
+      }
+    }
+  }
+
+  return generatedCredentials;
+}
 
 async function ensureCustomerEmployeesTable(): Promise<void> {
   await pool.query(`CREATE TABLE IF NOT EXISTS customer_employees (
@@ -119,9 +410,11 @@ router.get("/customers", async (req, res) => {
       ))
       .orderBy(desc(customersTable.createdAt), desc(customersTable.id));
     const assigned = await loadAssignedEmployees(companyId);
+    const supervisorsMap = await loadCustomerSupervisors(companyId);
     return res.json(customers.map((customer) => ({
       ...customer,
       assignedEmployees: assigned.get(customer.id) ?? [],
+      supervisors: supervisorsMap.get(customer.id) ?? [],
     })));
   } catch (e: any) {
     console.error("[customers] list failed:", e?.message || e);
@@ -173,8 +466,18 @@ router.post("/customers", async (req, res) => {
     customer = inserted[0];
     const employeeIds = parseEmployeeIds(req.body.employeeIds);
     if (employeeIds) await replaceCustomerEmployees(companyId, customer.id, employeeIds);
+    const supervisors = parseSupervisors(req.body.supervisors);
+    const generatedSupervisorCredentials = supervisors
+      ? await replaceCustomerSupervisors(companyId, customer.id, supervisors, customer.name)
+      : [];
     const assigned = employeeIds ? (await loadAssignedEmployees(companyId)).get(customer.id) ?? [] : [];
-    return res.status(201).json({ ...customer, assignedEmployees: assigned });
+    const savedSupervisors = supervisors ? (await loadCustomerSupervisors(companyId)).get(customer.id) ?? [] : [];
+    return res.status(201).json({
+      ...customer,
+      assignedEmployees: assigned,
+      supervisors: savedSupervisors,
+      generatedSupervisorCredentials,
+    });
   } catch (e: any) {
     if (customer) {
       console.error("[customers] assign employees failed:", e?.message || e);
@@ -264,11 +567,169 @@ router.put("/customers/:id", async (req, res) => {
     if (!customer) return res.status(404).json({ error: "Customer not found" });
     const employeeIds = parseEmployeeIds(req.body.employeeIds);
     if (employeeIds) await replaceCustomerEmployees(companyId, customer.id, employeeIds);
+    const supervisors = parseSupervisors(req.body.supervisors);
+    const generatedSupervisorCredentials =
+      supervisors !== undefined
+        ? await replaceCustomerSupervisors(companyId, customer.id, supervisors, customer.name)
+        : [];
     const assigned = (await loadAssignedEmployees(companyId)).get(customer.id) ?? [];
-    return res.json({ ...customer, assignedEmployees: assigned });
+    const savedSupervisors = (await loadCustomerSupervisors(companyId)).get(customer.id) ?? [];
+    return res.json({
+      ...customer,
+      assignedEmployees: assigned,
+      supervisors: savedSupervisors,
+      generatedSupervisorCredentials,
+    });
   } catch (e: any) {
     console.error("[customers] update failed:", e?.message || e);
     return res.status(500).json({ error: e?.message || "Failed to update customer" });
+  }
+});
+
+router.post("/customers/:customerId/supervisors/:supervisorId/reset-password", async (req, res) => {
+  if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
+  const companyId = (req.session as any).companyId;
+  if (!companyId) return res.status(400).json({ error: "No company selected" });
+
+  const customerId = parseInt(req.params.customerId, 10);
+  const supervisorId = parseInt(req.params.supervisorId, 10);
+  if (!Number.isFinite(customerId) || !Number.isFinite(supervisorId)) {
+    return res.status(400).json({ error: "Invalid customer or supervisor ID" });
+  }
+
+  try {
+    await ensureCustomerSupervisorsTable();
+    const existing = await pool.query(
+      `SELECT id, name, username FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
+      [supervisorId, customerId, companyId],
+    );
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: "Supervisor not found" });
+    }
+    const row = existing.rows[0];
+    const username = row.username || (await generateUniqueSupervisorUsername(companyId, String(row.name || "supervisor")));
+    const tempPassword = generateSecureSupervisorPassword();
+    const hash = await bcrypt.hash(tempPassword, 10);
+
+    await pool.query(
+      `UPDATE customer_supervisors SET username = $1, password = $2, password_hash = $3 WHERE id = $4 AND company_id = $5`,
+      [username, tempPassword, hash, supervisorId, companyId],
+    );
+
+    return res.json({
+      id: Number(row.id),
+      name: String(row.name),
+      username,
+      temporaryPassword: tempPassword,
+    });
+  } catch (e: any) {
+    console.error("[customers] reset supervisor password failed:", e?.message || e);
+    return res.status(500).json({ error: "Failed to reset supervisor password" });
+  }
+});
+
+router.put("/customers/:customerId/supervisors/:supervisorId/credentials", async (req, res) => {
+  if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
+  const companyId = (req.session as any).companyId;
+  if (!companyId) return res.status(400).json({ error: "No company selected" });
+
+  const customerId = parseInt(req.params.customerId, 10);
+  const supervisorId = parseInt(req.params.supervisorId, 10);
+  if (!Number.isFinite(customerId) || !Number.isFinite(supervisorId)) {
+    return res.status(400).json({ error: "Invalid customer or supervisor ID" });
+  }
+
+  const username = String(req.body?.username ?? "").trim();
+  const password = String(req.body?.password ?? "").trim();
+  if (!username) return res.status(400).json({ error: "Username is required" });
+  if (!password) return res.status(400).json({ error: "Password is required" });
+
+  try {
+    await ensureCustomerSupervisorsTable();
+    const existing = await pool.query(
+      `SELECT id FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
+      [supervisorId, customerId, companyId],
+    );
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: "Supervisor not found" });
+    }
+
+    const dup = await pool.query(
+      `SELECT id FROM customer_supervisors WHERE company_id = $1 AND username = $2 AND id <> $3 LIMIT 1`,
+      [companyId, username, supervisorId],
+    );
+    if (dup.rows.length > 0) {
+      return res.status(409).json({ error: "Username is already in use by another supervisor" });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    const supRes = await pool.query(
+      `UPDATE customer_supervisors SET username = $1, password = $2, password_hash = $3 WHERE id = $4 AND company_id = $5 RETURNING name, email`,
+      [username, password, hash, supervisorId, companyId],
+    );
+
+    let emailSent = false;
+    if (req.body?.sendEmail && supRes.rows[0]?.email) {
+      const custRes = await pool.query(`SELECT name FROM customers WHERE id = $1 AND company_id = $2 LIMIT 1`, [customerId, companyId]);
+      const emailRes = await sendSupervisorCredentialsEmail({
+        companyId,
+        customerName: custRes.rows[0]?.name,
+        supervisorName: String(supRes.rows[0].name || ""),
+        toEmail: String(supRes.rows[0].email).trim(),
+        username,
+        password,
+      });
+      emailSent = emailRes.sent;
+    }
+
+    return res.json({ id: supervisorId, username, password, emailSent });
+  } catch (e: any) {
+    console.error("[customers] update supervisor credentials failed:", e?.message || e);
+    return res.status(500).json({ error: "Failed to update supervisor credentials" });
+  }
+});
+
+router.post("/customers/:customerId/supervisors/:supervisorId/send-email", async (req, res) => {
+  if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
+  const companyId = (req.session as any).companyId;
+  if (!companyId) return res.status(400).json({ error: "No company selected" });
+
+  const customerId = parseInt(req.params.customerId, 10);
+  const supervisorId = parseInt(req.params.supervisorId, 10);
+  if (!Number.isFinite(customerId) || !Number.isFinite(supervisorId)) {
+    return res.status(400).json({ error: "Invalid customer or supervisor ID" });
+  }
+
+  try {
+    await ensureCustomerSupervisorsTable();
+    const existing = await pool.query(
+      `SELECT id, name, email, username, password FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
+      [supervisorId, customerId, companyId],
+    );
+    if (existing.rows.length === 0) return res.status(404).json({ error: "Supervisor not found" });
+    const sup = existing.rows[0];
+    if (!sup.email || !String(sup.email).includes("@")) {
+      return res.status(400).json({ error: "Supervisor does not have a valid email address" });
+    }
+    if (!sup.username || !sup.password) {
+      return res.status(400).json({ error: "Credentials not yet generated. Click Save & Send Email first." });
+    }
+    const custRes = await pool.query(`SELECT name FROM customers WHERE id = $1 AND company_id = $2 LIMIT 1`, [customerId, companyId]);
+    const emailRes = await sendSupervisorCredentialsEmail({
+      companyId,
+      customerName: custRes.rows[0]?.name,
+      supervisorName: String(sup.name || ""),
+      toEmail: String(sup.email).trim(),
+      username: String(sup.username),
+      password: String(sup.password),
+    });
+    if (!emailRes.sent) {
+      return res.status(500).json({ error: emailRes.reason || "Failed to send email" });
+    }
+    return res.json({ success: true, message: `Credentials emailed to ${sup.email}` });
+  } catch (e: any) {
+    console.error("[customers] send supervisor email failed:", e?.message || e);
+    return res.status(500).json({ error: "Failed to send email" });
   }
 });
 

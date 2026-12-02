@@ -16,6 +16,24 @@ function parseLooseDate(answer: string): string | null {
   const t = answer.trim();
   if (!t) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+  if (/^today$/i.test(t)) return new Date().toISOString().slice(0, 10);
+  if (/^tomorrow$/i.test(t)) {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+  const daysMatch = t.match(/^(?:in\s+)?(\d+)\s*days?$/i);
+  if (daysMatch) {
+    const d = new Date();
+    d.setDate(d.getDate() + Number(daysMatch[1]));
+    return d.toISOString().slice(0, 10);
+  }
+  const monthMatch = t.match(/^(?:in\s+)?(\d+)\s*months?$/i);
+  if (monthMatch) {
+    const d = new Date();
+    d.setMonth(d.getMonth() + Number(monthMatch[1]));
+    return d.toISOString().slice(0, 10);
+  }
   const d = new Date(t);
   if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
   const m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
@@ -50,7 +68,60 @@ function asHtmlDescription(a: string): string {
   return `<p>${t}</p>`;
 }
 
-function customerFields(): GuidedDocField[] {
+function customerFields(path: string = ""): GuidedDocField[] {
+  const isQuotation = /\/quotations\//.test(path);
+  if (isQuotation) {
+    return [
+      { key: "customerName", ask: "Customer name?" },
+      {
+        key: "customerAddress",
+        ask: "Address?",
+        optional: true,
+        when: (f) => !String(f.customerAddress || "").trim(),
+      },
+      {
+        key: "validUntil",
+        ask: "Quotation Valid Upto?",
+        transform: (a) => parseLooseDate(a) ?? a,
+      },
+      {
+        key: "currency",
+        ask: "Currency?",
+        transform: mapCurrency,
+        optional: true,
+        when: (f) => !String(f.currency || "").trim(),
+      },
+      {
+        key: "paymentTerms",
+        ask: "Payment terms?",
+        optional: true,
+        when: (f) => !String(f.paymentTerms || "").trim(),
+      },
+      {
+        key: "items.0.description",
+        ask: "Item description?",
+        transform: asHtmlDescription,
+      },
+      {
+        key: "items.0.qty",
+        ask: "Quantity?",
+        transform: (a) => {
+          const n = parseFloat(a.replace(/[^\d.]/g, ""));
+          return Number.isFinite(n) && n > 0 ? n : 1;
+        },
+      },
+      {
+        key: "items.0.unitPrice",
+        ask: "Unit price?",
+        transform: (a) => {
+          const n = parseFloat(a.replace(/[^\d.]/g, ""));
+          return Number.isFinite(n) ? n : 0;
+        },
+      },
+      { key: "notes", ask: "Notes?", optional: true },
+    ];
+  }
+
   return [
     { key: "customerName", ask: "Customer name?" },
     {
@@ -63,8 +134,15 @@ function customerFields(): GuidedDocField[] {
       key: "currency",
       ask: "Currency?",
       transform: mapCurrency,
+      optional: true,
+      when: (f) => !String(f.currency || "").trim(),
     },
-    { key: "paymentTerms", ask: "Payment terms?" },
+    {
+      key: "paymentTerms",
+      ask: "Payment terms?",
+      optional: true,
+      when: (f) => !String(f.paymentTerms || "").trim(),
+    },
     {
       key: "deliveryDate",
       ask: "Delivery date?",
@@ -96,7 +174,61 @@ function customerFields(): GuidedDocField[] {
   ];
 }
 
-function vendorFields(): GuidedDocField[] {
+function vendorFields(path: string = ""): GuidedDocField[] {
+  const isPurchaseQuotation = /\/purchase-quotations\//.test(path);
+  if (isPurchaseQuotation) {
+    return [
+      { key: "vendorName", ask: "Vendor name?" },
+      {
+        key: "vendorAddress",
+        ask: "Address?",
+        optional: true,
+        when: (f) => !String(f.vendorAddress || "").trim(),
+      },
+      {
+        key: "deliveryDate",
+        ask: "Delivery date?",
+        optional: true,
+        transform: (a) => parseLooseDate(a) ?? a,
+      },
+      {
+        key: "currency",
+        ask: "Currency?",
+        transform: mapCurrency,
+        optional: true,
+        when: (f) => !String(f.currency || "").trim(),
+      },
+      {
+        key: "paymentTerms",
+        ask: "Payment terms?",
+        optional: true,
+        when: (f) => !String(f.paymentTerms || "").trim(),
+      },
+      {
+        key: "items.0.description",
+        ask: "Item description?",
+        transform: asHtmlDescription,
+      },
+      {
+        key: "items.0.qty",
+        ask: "Quantity?",
+        transform: (a) => {
+          const n = parseFloat(a.replace(/[^\d.]/g, ""));
+          return Number.isFinite(n) && n > 0 ? n : 1;
+        },
+      },
+      {
+        key: "items.0.unitPrice",
+        ask: "Unit price?",
+        transform: (a) => {
+          const n = parseFloat(a.replace(/[^\d.]/g, ""));
+          return Number.isFinite(n) ? n : 0;
+        },
+      },
+      { key: "notes", ask: "Notes?", optional: true },
+    ];
+  }
+
   return [
     { key: "vendorName", ask: "Vendor name?" },
     {
@@ -109,8 +241,15 @@ function vendorFields(): GuidedDocField[] {
       key: "currency",
       ask: "Currency?",
       transform: mapCurrency,
+      optional: true,
+      when: (f) => !String(f.currency || "").trim(),
     },
-    { key: "paymentTerms", ask: "Payment terms?" },
+    {
+      key: "paymentTerms",
+      ask: "Payment terms?",
+      optional: true,
+      when: (f) => !String(f.paymentTerms || "").trim(),
+    },
     {
       key: "deliveryDate",
       ask: "Delivery date?",
@@ -221,11 +360,62 @@ export function createGuidedDocumentSession(path: string): GuidedDocumentSession
   return {
     path,
     party,
-    fields: party === "vendor" ? vendorFields() : customerFields(),
+    fields: party === "vendor" ? vendorFields(path) : customerFields(path),
     index: 0,
     filled: { ...defaults },
     awaitingSave: false,
   };
+}
+
+export function applyPickedPartyToGuidedDocument(
+  session: GuidedDocumentSession,
+  party: {
+    name: string;
+    fullAddress?: string | null;
+    address?: string | null;
+    contactPerson?: string | null;
+    contactEmail?: string | null;
+    currency?: string | null;
+    quotationTerms?: string | null;
+  },
+): string {
+  const isCust = session.party === "customer";
+  const nameKey = isCust ? "customerName" : "vendorName";
+  const addrKey = isCust ? "customerAddress" : "vendorAddress";
+  session.filled[nameKey] = party.name;
+  const addr = (party.fullAddress || party.address || "").trim();
+  if (addr) session.filled[addrKey] = addr;
+  if (party.contactPerson) session.filled[isCust ? "customerContact" : "vendorContact"] = party.contactPerson;
+  if (party.contactEmail) session.filled[isCust ? "customerContactEmail" : "vendorContactEmail"] = party.contactEmail;
+  if (party.currency) session.filled.currency = party.currency;
+  if (party.quotationTerms) session.filled.notes = party.quotationTerms;
+
+  while (session.index < session.fields.length) {
+    const field = session.fields[session.index];
+    if (field.key === "customerName" || field.key === "vendorName") {
+      session.index += 1;
+      continue;
+    }
+    if ((field.key === "customerAddress" || field.key === "vendorAddress") && session.filled[field.key]) {
+      session.index += 1;
+      continue;
+    }
+    if (field.when && !field.when(session.filled)) {
+      session.index += 1;
+      continue;
+    }
+    if (field.key === "currency" && session.filled.currency) {
+      session.index += 1;
+      continue;
+    }
+    if (field.key === "paymentTerms" && session.filled.paymentTerms && session.path.includes("quotation")) {
+      session.index += 1;
+      continue;
+    }
+    break;
+  }
+
+  return currentDocQuestion(session);
 }
 
 export function currentDocField(session: GuidedDocumentSession): GuidedDocField | null {

@@ -623,6 +623,134 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPat
   }
 });
 
+// POST /system-backups/server-directories - list server directories for server-side backup browsing
+router.post("/system-backups/server-directories", async (req, res): Promise<void> => {
+  const companyId = await requireCompanyAuth(req, res);
+  if (!companyId) return;
+
+  try {
+    const isWindows = process.platform === "win32";
+    let targetPath = typeof req.body?.path === "string" ? req.body.path.trim() : "";
+
+    // If no path requested, provide root locations
+    if (!targetPath) {
+      const roots: Array<{ name: string; path: string }> = [];
+      if (isWindows) {
+        const candidateDrives = ["C", "D", "E", "F", "G", "H"];
+        for (const drv of candidateDrives) {
+          const root = `${drv}:\\`;
+          try {
+            if (fs.existsSync(root)) {
+              roots.push({ name: `Local Disk (${drv}:)`, path: root });
+            }
+          } catch {}
+        }
+        if (roots.length === 0) {
+          roots.push({ name: "Local Disk (C:)", path: "C:\\" });
+        }
+      } else {
+        roots.push({ name: "Server Root (/)", path: "/" });
+        if (fs.existsSync("/var/www")) roots.push({ name: "Web Root (/var/www)", path: "/var/www" });
+        if (fs.existsSync("/var/backups")) roots.push({ name: "Server Backups (/var/backups)", path: "/var/backups" });
+        if (fs.existsSync("/home")) roots.push({ name: "Home (/home)", path: "/home" });
+        if (fs.existsSync("/tmp")) roots.push({ name: "Temp (/tmp)", path: "/tmp" });
+      }
+
+      const defaultBizOneDir = isWindows ? "C:\\BizOneBackups" : "/var/backups/bizone";
+      if (!roots.some((r) => r.path.toLowerCase() === defaultBizOneDir.toLowerCase())) {
+        roots.push({ name: "BizOne Backups", path: defaultBizOneDir });
+      }
+
+      res.json({
+        platform: process.platform,
+        currentPath: "",
+        parentPath: null,
+        roots,
+        directories: roots,
+        canCreate: false,
+      });
+      return;
+    }
+
+    targetPath = path.normalize(targetPath);
+    if (!fs.existsSync(targetPath)) {
+      try {
+        fs.mkdirSync(targetPath, { recursive: true });
+      } catch {}
+    }
+
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ error: `Directory does not exist: ${targetPath}` });
+      return;
+    }
+
+    const stat = fs.statSync(targetPath);
+    if (!stat.isDirectory()) {
+      targetPath = path.dirname(targetPath);
+    }
+
+    const parentPath = path.dirname(targetPath) !== targetPath ? path.dirname(targetPath) : null;
+
+    let subdirs: Array<{ name: string; path: string }> = [];
+    try {
+      const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+      subdirs = entries
+        .filter((ent) => {
+          if (!ent.isDirectory()) return false;
+          if (ent.name.startsWith("$") || ent.name.startsWith(".")) return false;
+          if (["System Volume Information", "Recovery", "$Recycle.Bin", "proc", "sys", "dev"].includes(ent.name)) return false;
+          return true;
+        })
+        .map((ent) => ({
+          name: ent.name,
+          path: path.join(targetPath, ent.name),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    } catch (readErr: any) {
+      console.warn(`[system-backups] Unable to read directory ${targetPath}:`, readErr?.message);
+    }
+
+    res.json({
+      platform: process.platform,
+      currentPath: targetPath,
+      parentPath,
+      directories: subdirs,
+      canCreate: true,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to list server directories" });
+  }
+});
+
+// POST /system-backups/server-directories/create - create folder on server
+router.post("/system-backups/server-directories/create", async (req, res): Promise<void> => {
+  const companyId = await requireCompanyAuth(req, res);
+  if (!companyId) return;
+
+  const parentPath = typeof req.body?.parentPath === "string" ? req.body.parentPath.trim() : "";
+  const folderName = typeof req.body?.folderName === "string" ? req.body.folderName.trim() : "";
+
+  if (!parentPath || !folderName) {
+    res.status(400).json({ error: "Parent path and folder name are required" });
+    return;
+  }
+
+  if (folderName.includes("..") || folderName.includes("/") || folderName.includes("\\")) {
+    res.status(400).json({ error: "Invalid folder name" });
+    return;
+  }
+
+  const newPath = path.join(parentPath, folderName);
+  try {
+    if (!fs.existsSync(newPath)) {
+      fs.mkdirSync(newPath, { recursive: true });
+    }
+    res.json({ success: true, path: newPath });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to create folder on server" });
+  }
+});
+
 // POST /system-backups/create - trigger immediate company-scoped backup
 router.post("/system-backups/create", async (req, res): Promise<void> => {
   const companyId = await requireCompanyAuth(req, res);
@@ -640,7 +768,7 @@ router.post("/system-backups/create", async (req, res): Promise<void> => {
   // Register in memory immediately so frontend gets instant real-time progress
   activeBackupOperations.set(backupCode, {
     companyId,
-    companyName: req.session.companyName || "Company",
+    companyName: (req.session as any).companyName || "Company",
     backupCode,
     type: "manual",
     status: "IN_PROGRESS",

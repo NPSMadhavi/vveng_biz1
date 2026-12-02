@@ -44,6 +44,8 @@ export const manpowerDetailsSchema = z.object({
   workers: z.string().optional(),
   hours: z.string().optional(),
   employeeIds: z.array(z.coerce.number()).optional(),
+  supervisorId: z.coerce.number().nullable().optional(),
+  employeeSupervisors: z.record(z.string(), z.coerce.number().nullable()).optional(),
   employeeNames: z.string().optional(),
   workerNames: z.string().optional(),
   extraWorkType: z.string().optional(),
@@ -74,6 +76,8 @@ export const emptyManpowerDetails = {
   workers: "",
   hours: "",
   employeeIds: [] as number[],
+  supervisorId: null as number | null,
+  employeeSupervisors: {} as Record<string, number | null>,
   employeeNames: "",
   workerNames: "",
   extraWorkType: "",
@@ -451,6 +455,52 @@ export function ManpowerRequirementsCard({
   };
 
   const selectedIds = (useWatch({ control, name: "manpowerDetails.employeeIds" }) || []) as number[];
+  const watchedCustomerName = String(useWatch({ control, name: "customerName" }) || "").trim();
+  const watchedSupervisorId = useWatch({ control, name: "manpowerDetails.supervisorId" }) as number | null | undefined;
+  const watchedEmployeeSupervisors = (useWatch({ control, name: "manpowerDetails.employeeSupervisors" }) || {}) as Record<string, number | null>;
+
+  const { data: customersData = [] } = useQuery<Array<{ id: number; name: string; supervisors?: Array<{ id: number; name: string; mobile?: string; email?: string }> }>>({
+    queryKey: ["customers"],
+    queryFn: async () => {
+      const res = await fetch("/api/customers", { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+
+  const selectedCustomer = customersData.find(
+    (c) => c.name.trim().toLowerCase() === watchedCustomerName.toLowerCase(),
+  );
+  const customerSupervisors = selectedCustomer?.supervisors || [];
+
+  useEffect(() => {
+    // Do not clear saved supervisorId while customersData is still loading
+    if (customersData.length === 0) return;
+    if (!selectedCustomer) {
+      if (watchedSupervisorId != null) {
+        setValue("manpowerDetails.supervisorId", null, { shouldDirty: false });
+      }
+      return;
+    }
+    const validIds = new Set(customerSupervisors.map((s) => Number(s.id)));
+    if (watchedSupervisorId != null && !validIds.has(Number(watchedSupervisorId))) {
+      setValue("manpowerDetails.supervisorId", null, { shouldDirty: true });
+    }
+    if (watchedEmployeeSupervisors && Object.keys(watchedEmployeeSupervisors).length > 0) {
+      let changed = false;
+      const nextMap: Record<string, number | null> = {};
+      for (const [empId, supId] of Object.entries(watchedEmployeeSupervisors)) {
+        if (supId != null && validIds.has(Number(supId))) {
+          nextMap[empId] = supId;
+        } else if (supId != null) {
+          changed = true;
+        }
+      }
+      if (changed) {
+        setValue("manpowerDetails.employeeSupervisors", nextMap, { shouldDirty: true });
+      }
+    }
+  }, [selectedCustomer?.id, customerSupervisors, watchedSupervisorId, watchedEmployeeSupervisors, setValue]);
   const watchedDesignation = String(useWatch({ control, name: "manpowerDetails.designation" }) || "").trim();
   const watchedWorkerNames = String(useWatch({ control, name: "manpowerDetails.workerNames" }) || "");
   const lineItems = useWatch({ control, name: "items" }) || [];
@@ -624,6 +674,7 @@ export function ManpowerRequirementsCard({
 
         <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-4">
           {showEmployeePicker ? (
+            <>
             <FormItem>
               <FormLabel>Select Employee</FormLabel>
               <button
@@ -637,6 +688,45 @@ export function ManpowerRequirementsCard({
                 <ChevronDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
               </button>
             </FormItem>
+            <FormItem>
+              <FormLabel>Select Supervisor</FormLabel>
+              <Select
+                key={`sup-${watchedSupervisorId ?? "none"}-${customerSupervisors.length}`}
+                value={watchedSupervisorId ? String(watchedSupervisorId) : undefined}
+                onValueChange={(val) => {
+                  const supId = val ? Number(val) : null;
+                  setValue("manpowerDetails.supervisorId", supId, { shouldDirty: true });
+                  if (selectedIds.length > 0) {
+                    const nextMap = { ...(watchedEmployeeSupervisors || {}) };
+                    for (const empId of selectedIds) {
+                      nextMap[String(empId)] = supId;
+                    }
+                    setValue("manpowerDetails.employeeSupervisors", nextMap, { shouldDirty: true });
+                  }
+                }}
+                disabled={!selectedCustomer || customerSupervisors.length === 0}
+              >
+                <SelectTrigger className="h-10">
+                  <SelectValue
+                    placeholder={
+                      !selectedCustomer
+                        ? "Select customer first"
+                        : customerSupervisors.length === 0
+                        ? "No supervisors"
+                        : "Select supervisor"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {customerSupervisors.map((sup) => (
+                    <SelectItem key={sup.id} value={String(sup.id)}>
+                      {sup.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormItem>
+            </>
           ) : (
             <FormField control={control} name="manpowerDetails.workerNames" render={({ field }) => {
               const currentWorkerNames = String(field.value || watchedWorkerNames || "")
@@ -749,7 +839,9 @@ export function ManpowerRequirementsCard({
               </FormItem>
             );
           }} />
+        </div>
 
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5">
           <FormField control={control} name="manpowerDetails.extraWorkType" render={({ field }) => (
             <FormItem>
               <FormLabel>Extra Work Type</FormLabel>
@@ -765,9 +857,7 @@ export function ManpowerRequirementsCard({
               </Select>
             </FormItem>
           )} />
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
           <FormField control={control} name="manpowerDetails.billingType" render={({ field }) => (
             <FormItem>
               <FormLabel>Billing Type</FormLabel>
@@ -1315,6 +1405,8 @@ export const salesManpowerSchema = z.object({
   workers: z.string().optional(),
   hours: z.string().optional(),
   employeeIds: z.array(z.coerce.number()).optional(),
+  supervisorId: z.coerce.number().nullable().optional(),
+  employeeSupervisors: z.record(z.string(), z.coerce.number().nullable()).optional(),
   employeeNames: z.string().optional(),
   workerNames: z.string().optional(),
   extraWorkType: z.string().optional(),

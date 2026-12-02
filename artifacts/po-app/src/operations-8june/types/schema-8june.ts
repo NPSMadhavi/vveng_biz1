@@ -334,6 +334,11 @@ export const employees = pgTable("employees", {
   nricNumber: text("nric_number"),
   nricExpiry: timestamp("nric_expiry"),
   nricScan: text("nric_scan"),
+  profilePhoto: text("profile_photo"),
+  attendanceUsername: text("attendance_username"),
+  attendancePassword: text("attendance_password"),
+  attendanceStatus: text("attendance_status").default("active"),
+  attendanceLastLogin: timestamp("attendance_last_login"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

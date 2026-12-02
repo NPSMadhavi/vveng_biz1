@@ -27,12 +27,14 @@ import {
 } from "@/lib/veda-guided-employee";
 import {
   applyGuidedSalesOrderAnswer,
+  applyPickedPartyToGuidedSalesOrder,
   createGuidedSalesOrderSession,
   currentSoQuestion,
   type GuidedSalesOrderSession,
 } from "@/lib/veda-guided-sales-order";
 import {
   applyGuidedDocumentAnswer,
+  applyPickedPartyToGuidedDocument,
   createGuidedDocumentSession,
   currentDocQuestion,
   isGuidedDocumentCreatePath,
@@ -2207,6 +2209,58 @@ export function AgentPanel() {
     window.addEventListener("veda:form-action-error", onFormError);
     return () => window.removeEventListener("veda:form-action-error", onFormError);
   }, [appendVoiceTurn]);
+
+  useEffect(() => {
+    const onDirectoryEntryPicked = async (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: "customer" | "vendor"; entry?: any }>).detail;
+      if (!detail?.entry?.name) return;
+      const entry = detail.entry;
+      const path = resolveAgentPath();
+
+      let nextAsk = "";
+      if (/\/sales-orders\/new/.test(path)) {
+        if (!guidedSalesOrderRef.current) {
+          guidedSalesOrderRef.current = createGuidedSalesOrderSession();
+        }
+        nextAsk = applyPickedPartyToGuidedSalesOrder(guidedSalesOrderRef.current, entry);
+      } else if (isGuidedDocumentCreatePath(path)) {
+        if (!guidedDocRef.current) {
+          guidedDocRef.current = createGuidedDocumentSession(path);
+        }
+        nextAsk = applyPickedPartyToGuidedDocument(guidedDocRef.current, entry);
+      }
+
+      if (nextAsk) {
+        const promptText = `Selected ${entry.name}. ${nextAsk}`;
+        const aid = `asst-${Date.now()}`;
+        setMessages(p => [
+          ...p,
+          {
+            id: aid,
+            role: "assistant",
+            content: promptText,
+            complete: true,
+            toolCalls: ["fillCurrentForm"],
+          },
+        ]);
+        setConvText(promptText);
+        ambientHistoryRef.current = [
+          ...ambientHistoryRef.current,
+          { role: "assistant", content: promptText },
+        ].slice(-16);
+        void speakGuidedFast(promptText);
+        if (convActiveRef.current || convState === "listening" || panelListening) {
+          setConvState("speaking");
+          window.setTimeout(() => {
+            setConvState("listening");
+          }, 1200);
+        }
+      }
+    };
+
+    window.addEventListener("veda:directory-entry-selected", onDirectoryEntryPicked);
+    return () => window.removeEventListener("veda:directory-entry-selected", onDirectoryEntryPicked);
+  }, [resolveAgentPath, convState, panelListening]);
 
   const dispatchFill = useCallback((fields: Record<string, any>) => {
     queueVedaFormFill(fields);

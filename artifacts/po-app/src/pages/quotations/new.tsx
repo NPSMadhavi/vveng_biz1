@@ -1,4 +1,4 @@
-﻿import { useDocNav } from "@/lib/doc-nav";
+import { useDocNav } from "@/lib/doc-nav";
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -602,6 +602,21 @@ export default function QuotationNew() {
                             if (c.contact) form.setValue("customerContact", c.contact);
                             if (c.email) form.setValue("customerContactEmail", c.email);
                             if (c.deliveryAddress) form.setValue("deliveryAddress", c.deliveryAddress);
+                            window.dispatchEvent(
+                              new CustomEvent("veda:directory-entry-selected", {
+                                detail: {
+                                  type: "customer",
+                                  entry: {
+                                    name: c.name,
+                                    fullAddress: c.address,
+                                    address: c.address,
+                                    contactPerson: c.contact,
+                                    contactEmail: c.email,
+                                    deliveryAddress: c.deliveryAddress,
+                                  },
+                                },
+                              }),
+                            );
                           }}
                         />
                       </FormControl>

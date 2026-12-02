@@ -26,7 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Edit2, Trash2, MapPin, Globe, Info, Check, Eye } from "lucide-react";
+import { Plus, Edit2, Trash2, MapPin, Globe, Info, Check, Eye, KeyRound } from "lucide-react";
 import {
   ManagementPageHeader,
   ManagementSearchBar,
@@ -44,7 +44,13 @@ import { useAuth } from "@/contexts/auth-context";
 import { CURRENCIES } from "@/lib/currencies";
 import { isInternationalParty } from "@/lib/countries";
 import { usePagination } from "@/hooks/use-pagination";
-import { PartyUsageField } from "@/components/party-usage-field";
+import {
+  CustomerSupervisorsField,
+  SupervisorCredentialsCreatedDialog,
+  CustomerSupervisorsCredentialsModal,
+  type CustomerSupervisorInput,
+  type GeneratedSupervisorCredential,
+} from "@/components/customer-supervisors-field";
 import type { PartyUsage } from "@/lib/party-usage";
 
 interface Customer {
@@ -70,13 +76,15 @@ interface Customer {
   createdAt: string;
   employeeIds?: number[];
   assignedEmployees?: { id: number; employeeId: string; name: string }[];
+  supervisors?: CustomerSupervisorInput[];
 }
 
 const blank = (): Partial<Customer> => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
   contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "",
   creditLimitEnabled: false, creditLimit: "",
-  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "general", isActive: true, employeeIds: [],
+  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "manpower", isActive: true, employeeIds: [],
+  supervisors: [],
 });
 
 function customerToForm(c: Customer | Record<string, any>): Partial<Customer> {
@@ -174,6 +182,7 @@ export default function CustomersPage() {
     queryFn: fetchCustomers,
   });
 
+  const [credsCustomer, setCredsCustomer] = useState<Customer | null>(null);
   const mutation = useMutation({
     mutationFn: (data: Partial<Customer>) => saveCustomer(data, editing?.id),
     onSuccess: () => {
@@ -384,6 +393,9 @@ export default function CustomersPage() {
                         <ManagementIconAction label="View customer" onClick={() => openView(c)}>
                           <Eye className="h-4 w-4" />
                         </ManagementIconAction>
+                        <ManagementIconAction label="Supervisor login credentials" onClick={() => setCredsCustomer(c)}>
+                          <KeyRound className="h-4 w-4 text-amber-600" />
+                        </ManagementIconAction>
                         <ManagementIconAction label="Edit customer" onClick={() => openEdit(c)}>
                           <Edit2 className="h-4 w-4" />
                         </ManagementIconAction>
@@ -532,10 +544,6 @@ export default function CustomersPage() {
                 </Popover>
               </div>
             </div>
-            <PartyUsageField
-              value={form.usageType === "manpower" ? "manpower" : "general"}
-              onChange={(usageType) => setField("usageType", usageType)}
-            />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Contact Person</Label>
@@ -546,6 +554,12 @@ export default function CustomersPage() {
                 <Input type="email" value={form.contactEmail || ""} onChange={e => setField("contactEmail", e.target.value)} />
               </div>
             </div>
+
+            <CustomerSupervisorsField
+              customerId={editing?.id}
+              value={form.supervisors || []}
+              onChange={(supervisors) => setField("supervisors", supervisors)}
+            />
 
 {isInternational ? (
               <div className="border rounded-lg p-4 bg-blue-50 border-blue-200 flex gap-3">
@@ -699,6 +713,11 @@ export default function CustomersPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <CustomerSupervisorsCredentialsModal
+        customer={credsCustomer}
+        onClose={() => setCredsCustomer(null)}
+        onSaved={() => queryClient.invalidateQueries({ queryKey: ["customers"] })}
+      />
     </>
   );
 }

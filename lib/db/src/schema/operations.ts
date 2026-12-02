@@ -16,6 +16,11 @@ export const employeesTable = pgTable("ops_employees", {
   status: text("status").notNull().default("active"),
   salary: text("salary"),
   nationality: text("nationality"),
+  profilePhoto: text("profile_photo"),
+  attendanceUsername: text("attendance_username"),
+  attendancePassword: text("attendance_password"),
+  attendanceStatus: text("attendance_status").default("active"),
+  attendanceLastLogin: timestamp("attendance_last_login", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

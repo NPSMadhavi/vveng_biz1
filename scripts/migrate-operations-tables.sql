@@ -223,6 +223,12 @@ ALTER TABLE employees ADD COLUMN IF NOT EXISTS passport_scan TEXT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS visa_scan TEXT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS nric_scan TEXT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS user_id INTEGER;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS profile_photo TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_username TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_password TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_password_hash TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_status TEXT DEFAULT 'active';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS attendance_last_login TIMESTAMPTZ;
 
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS vendor_id INTEGER;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS invoice_number TEXT;
@@ -286,3 +292,23 @@ CREATE INDEX IF NOT EXISTS assets_company_id_idx ON assets (company_id);
 CREATE INDEX IF NOT EXISTS licenses_company_id_idx ON licenses (company_id);
 CREATE INDEX IF NOT EXISTS service_reports_company_id_idx ON service_reports (company_id);
 CREATE INDEX IF NOT EXISTS employee_documents_company_id_idx ON employee_documents (company_id);
+CREATE INDEX IF NOT EXISTS employee_attendance_company_emp_idx ON employee_attendance (company_id, employee_id);
+CREATE INDEX IF NOT EXISTS employee_attendance_date_idx ON employee_attendance (company_id, attendance_date);
+CREATE INDEX IF NOT EXISTS employees_attendance_username_idx ON employees (company_id, LOWER(attendance_username));
+
+CREATE TABLE IF NOT EXISTS employee_attendance (
+  id SERIAL PRIMARY KEY,
+  company_id INTEGER NOT NULL,
+  employee_id INTEGER NOT NULL,
+  attendance_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  check_in_time TIMESTAMPTZ,
+  check_out_time TIMESTAMPTZ,
+  status TEXT NOT NULL DEFAULT 'present',
+  check_in_location TEXT,
+  check_out_location TEXT,
+  check_in_notes TEXT,
+  check_out_notes TEXT,
+  source TEXT NOT NULL DEFAULT 'mobile',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
