@@ -15,6 +15,7 @@ import { useParams } from "wouter";
 import { Check, AlertTriangle, RefreshCw, Plus, ArrowLeft, Eye, BookOpen } from "lucide-react";
 import { VendorCreateDialog } from "@/components/vendor-create-dialog";
 import { useVoucherAttachment } from "@/components/voucher-document-upload";
+import { isInternationalParty } from "@/lib/countries";
 import { PdfPreviewModal } from "@/components/pdf-preview-modal";
 import { generateVendorInvoice_PDF } from "@/lib/pdf";
 import { Switch } from "@/components/ui/switch";
@@ -120,6 +121,7 @@ export default function VendorInvoiceEdit() {
     enabled: !!id,
   });
   const attachment = useVoucherAttachment({
+    label: "Upload Invoice",
     storedPath: pi?.attachmentPath,
     storedName: pi?.attachmentName,
     viewHref: id ? `/api/vendor-invoices/${id}/attachment` : undefined,
@@ -437,6 +439,9 @@ export default function VendorInvoiceEdit() {
     setVendorSearch(vendor.name);
     setVendorFromPo(false);
     if (vendor.currency) setCurrency(vendor.currency);
+    const vendorHasGst = Boolean(vendor.gstRegistered) && !isInternationalParty(vendor.country, (selectedCompany as any)?.country);
+    setGstTreatment(vendorHasGst ? "standard_rated" : "zero_rated");
+    if (!vendorHasGst) setGstInclusive(false);
     setSelectedPoIds([]);
     setItemsAutoFilled(false);
     setDropdownOpen(false);

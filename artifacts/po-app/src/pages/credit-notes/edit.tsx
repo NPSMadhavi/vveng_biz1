@@ -312,6 +312,7 @@ export default function CreditNoteEdit() {
         Array.isArray(old) ? old.map((d: any) => (d.id === updated.id ? { ...d, ...updated } : d)) : old,
       );
       await invalidateDocumentList(qc, "credit-notes");
+await invalidateDocumentList(qc, "invoices");
       toast({ title: status === "confirmed" ? "Credit note confirmed" : "Draft saved" });
       setShowPreview(true);
     } catch (err: any) {
@@ -329,6 +330,7 @@ export default function CreditNoteEdit() {
         throw new Error(e.error || "Failed to delete credit note");
       }
       await invalidateDocumentList(qc, "credit-notes");
+await invalidateDocumentList(qc, "invoices");
       toast({ title: "Deleted", description: `${doc?.cnNumber || "Credit note"} deleted.` });
       setLocation("/credit-notes");
     } catch (err: any) {

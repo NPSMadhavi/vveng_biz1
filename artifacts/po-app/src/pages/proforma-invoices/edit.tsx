@@ -32,6 +32,7 @@ import { DeliveryDateField } from "@/components/delivery-date-field";
 import { IssueDateField } from "@/components/issue-date-field";
 import { PdfPreviewModal } from "@/components/pdf-preview-modal";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -202,7 +203,7 @@ export default function ProformaInvoiceEdit() {
   });
 
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   useEffect(() => {
     if (isOverseas) form.setValue("tax", 0);
@@ -589,7 +590,7 @@ export default function ProformaInvoiceEdit() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (docSettings?.gstRate ?? 0));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, docSettings));
                       }}
                     />
                   </div>

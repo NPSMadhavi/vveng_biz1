@@ -25,7 +25,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Edit2, Trash2, MapPin, Globe, Info, ChevronsUpDown, Check } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Plus, Edit2, Trash2, MapPin, Globe, Info, ChevronsUpDown, Check, ArrowLeft } from "lucide-react";
 import {
   ManagementPageHeader,
   ManagementSearchBar,
@@ -225,8 +226,15 @@ export default function VendorsPage() {
     return `${companyGstRate}%`;
   };
 
+  const closeForm = () => {
+    setDialogOpen(false);
+    setEditing(null);
+  };
+
   return (
     <>
+      {!dialogOpen ? (
+      <>
       <ManagementPageHeader
         title="Vendors"
         action={
@@ -340,13 +348,24 @@ export default function VendorsPage() {
           />
         )}
       </ManagementTableCard>
-
-      {/* Create / Edit Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{editing ? "Edit Vendor" : "New Vendor"}</DialogTitle>
-          </DialogHeader>
+      </>
+      ) : (
+      <div className="space-y-6 max-w-4xl mx-auto">
+        <div className="flex items-center gap-4">
+          <Button type="button" variant="ghost" size="icon" onClick={closeForm}>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div>
+            <h1 className="text-2xl font-display font-bold tracking-tight">
+              {editing ? "Edit Vendor" : "New Vendor"}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {editing ? "Update vendor information" : "Add a new vendor"}
+            </p>
+          </div>
+        </div>
+        <Card>
+          <CardContent className="pt-6 space-y-4">
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label>Company Name <span className="text-destructive">*</span></Label>
@@ -506,8 +525,8 @@ export default function VendorsPage() {
               </div>
             )}
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+          <div className="pt-4 border-t flex items-center justify-end gap-2">
+            <Button variant="outline" onClick={closeForm}>Cancel</Button>
             <Button
               onClick={() => {
                 const digits = parseSingaporePhoneDigits(form.phone || "");
@@ -520,9 +539,11 @@ export default function VendorsPage() {
             >
               {mutation.isPending ? "Saving…" : editing ? "Update Vendor" : "Create Vendor"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+          </CardContent>
+        </Card>
+      </div>
+      )}
 
       <AlertDialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>

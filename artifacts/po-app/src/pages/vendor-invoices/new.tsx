@@ -14,6 +14,7 @@ import { useSearch } from "wouter";
 import { Check, BookOpen, AlertTriangle, RefreshCw, Plus, ArrowLeft, Eye } from "lucide-react";
 import { VendorCreateDialog } from "@/components/vendor-create-dialog";
 import { useVoucherAttachment } from "@/components/voucher-document-upload";
+import { isInternationalParty } from "@/lib/countries";
 import { PdfPreviewModal } from "@/components/pdf-preview-modal";
 import { generateVendorInvoice_PDF } from "@/lib/pdf";
 import { Switch } from "@/components/ui/switch";
@@ -84,7 +85,7 @@ export default function VendorInvoiceNew() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [currency, setCurrency] = useState(prefillCurrency || (selectedCompany as any)?.currency || "SGD");
   const [lineItems, setLineItems] = useState<VendorInvoiceLineItem[]>([emptyViLineItem()]);
-  const attachment = useVoucherAttachment();
+  const attachment = useVoucherAttachment({ label: "Upload Invoice" });
   const [notes, setNotes] = useState("");
   const [customerNote, setCustomerNote] = useState("");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
@@ -94,7 +95,7 @@ export default function VendorInvoiceNew() {
   const [selectedPoIds, setSelectedPoIds] = useState<number[]>(prefillPoId ? [prefillPoId] : []);
   const [itemsAutoFilled, setItemsAutoFilled] = useState(false);
   const [expenseAccountId, setExpenseAccountId] = useState<string>("none");
-  const [gstTreatment, setGstTreatment] = useState("standard_rated");
+  const [gstTreatment, setGstTreatment] = useState("zero_rated");
   const [gstInclusive, setGstInclusive] = useState(false);
   const [expenseAccountPickerOpen, setExpenseAccountPickerOpen] = useState(false);
   const [poPickerOpen, setPoPickerOpen] = useState(false);
@@ -182,6 +183,9 @@ export default function VendorInvoiceNew() {
         setSelectedVendor(match);
         setVendorSearch(match.name);
         if (match.currency) setCurrency(match.currency);
+        const vendorHasGst = Boolean(match.gstRegistered) && !isInternationalParty(match.country, (selectedCompany as any)?.country);
+        setGstTreatment(vendorHasGst ? "standard_rated" : "zero_rated");
+        if (!vendorHasGst) setGstInclusive(false);
       } else {
         setSelectedVendor(null);
         setVendorSearch(found.partyName);
@@ -384,6 +388,9 @@ export default function VendorInvoiceNew() {
     setVendorSearch(vendor.name);
     setVendorFromPo(false);
     if (vendor.currency) setCurrency(vendor.currency);
+    const vendorHasGst = Boolean(vendor.gstRegistered) && !isInternationalParty(vendor.country, (selectedCompany as any)?.country);
+    setGstTreatment(vendorHasGst ? "standard_rated" : "zero_rated");
+    if (!vendorHasGst) setGstInclusive(false);
     setSelectedPoIds([]);
     setItemsAutoFilled(false);
     setDropdownOpen(false);

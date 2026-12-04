@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate } from "@/lib/gst";
 import { Trash2, Save, Eye, Lock, Plus, Layers, FileInput, Package, ArrowLeft, Pencil } from "lucide-react";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
 import { StockItemPickerDialog, type StockItemSelection } from "@/components/stock-item-picker-dialog";
@@ -144,10 +145,10 @@ export default function CreditNoteNew() {
 
   const { fields, append, remove, replace } = useFieldArray({ control: form.control, name: "items" });
 
-  // Pre-fill GST from settings
+  // Pre-fill GST from settings (0 when company GST is disabled)
   useEffect(() => {
-    if (settings?.gstRate) form.setValue("taxRate", parseFloat(String(settings.gstRate)));
-  }, [settings]);
+    if (settings) form.setValue("taxRate", getEffectiveCompanyGstRate(selectedCompany, settings));
+  }, [settings, selectedCompany]);
 
   const watchItems = form.watch("items");
   const watchTax = form.watch("taxRate");
@@ -263,6 +264,7 @@ export default function CreditNoteNew() {
       );
       qc.setQueryData(["credit-note", String(doc.id)], doc);
       await invalidateDocumentList(qc, "credit-notes");
+      await invalidateDocumentList(qc, "invoices");
       toast({ title: status === "confirmed" ? "Credit note confirmed" : "Draft saved", description: doc.cnNumber });
       if (status === "confirmed") { setShowPreview(true); }
       else { setLocation(`/credit-notes/${doc.id}`); }

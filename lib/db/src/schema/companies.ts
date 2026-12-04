@@ -1,4 +1,4 @@
-import { pgTable, text, serial, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, timestamp, boolean } from "drizzle-orm/pg-core";
 
 export const companiesTable = pgTable("companies", {
   id: serial("id").primaryKey(),
@@ -6,6 +6,7 @@ export const companiesTable = pgTable("companies", {
   country: text("country").notNull(),
   address: text("address"),
   registrationNo: text("registration_no"),
+  gstRegistered: boolean("gst_registered").notNull().default(false),
   gstRegNo: text("gst_reg_no"),
   email: text("email"),
   phone: text("phone"),

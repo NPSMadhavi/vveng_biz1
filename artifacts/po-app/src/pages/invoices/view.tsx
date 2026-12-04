@@ -372,9 +372,11 @@ export default function InvoiceView() {
   const totalViewCols = 3 + (hasPartNo ? 1 : 0) + (showItemDiscount ? 1 : 0) + (hasInvUom ? 1 : 0) + 2;
 
   const payments: any[] = (doc as any).payments || [];
+  const creditNoteAmount: number = (doc as any).creditNoteAmount ?? 0;
+  const netTotal: number = Math.max(0, total - creditNoteAmount);
   const paidAmount: number = (doc as any).paidAmount ?? 0;
-  const balance: number = (doc as any).balance ?? total;
-  const progress = total > 0 ? Math.min(100, (paidAmount / total) * 100) : 0;
+  const balance: number = (doc as any).balance ?? netTotal;
+  const progress = netTotal > 0 ? Math.min(100, (paidAmount / netTotal) * 100) : (creditNoteAmount > 0 ? 100 : 0);
 
   const docStatus = (doc as any).status as string;
   const isVoided = docStatus === "void";
@@ -564,7 +566,7 @@ export default function InvoiceView() {
             {doc.notes && <div><span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Notes</span><div className="mt-1 text-sm prose prose-sm max-w-none [&_p]:my-1 [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:pl-5 [&_ol]:my-1 [&_li]:my-0.5" dangerouslySetInnerHTML={{ __html: (doc as any).notes || "" }} /></div>}
             {(doc as any).termsAndConditions && (
               <div className="border-t pt-2 mt-2">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Terms & Conditions</span>
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Additional Notes</span>
                 <p className="mt-1 text-sm text-foreground whitespace-pre-line">{(doc as any).termsAndConditions}</p>
               </div>
             )}
@@ -648,6 +650,12 @@ export default function InvoiceView() {
           <div className="w-72 space-y-2 text-sm">
             {discountAmt > 0 && <div className="flex justify-between text-red-600"><span>Discount{subtotal > 0 ? ` (${Math.round(discountAmt / subtotal * 1000) / 10}%)` : ""}</span><span>-{fmt(discountAmt)}</span></div>}
             <div className="flex justify-between font-semibold text-base"><span>Total Amount</span><span>{fmt(total)}</span></div>
+            {creditNoteAmount > 0 && (
+              <>
+                <div className="flex justify-between text-red-600"><span>Less: Credit Note</span><span>-{fmt(creditNoteAmount)}</span></div>
+                <div className="flex justify-between font-semibold text-base border-t pt-1"><span>Remaining Amount</span><span>{fmt(netTotal)}</span></div>
+              </>
+            )}
             {creditLimitExceeded && customerCreditLimit != null && (
               <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 mt-2">
                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600" />
@@ -678,11 +686,17 @@ export default function InvoiceView() {
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Summary row */}
-            <div className="grid grid-cols-3 gap-4 text-sm">
+            <div className={cn("grid gap-4 text-sm", creditNoteAmount > 0 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3")}>
               <div className="bg-muted/40 rounded-lg p-3 text-center">
                 <p className="text-xs text-muted-foreground mb-1">Invoice Total</p>
                 <p className="font-semibold">{fmt(total)}</p>
               </div>
+              {creditNoteAmount > 0 && (
+                <div className="bg-red-50 rounded-lg p-3 text-center">
+                  <p className="text-xs text-muted-foreground mb-1">Credit Note</p>
+                  <p className="font-semibold text-red-600">-{fmt(creditNoteAmount)}</p>
+                </div>
+              )}
               <div className="bg-emerald-50 rounded-lg p-3 text-center">
                 <p className="text-xs text-muted-foreground mb-1">Amount Received</p>
                 <p className="font-semibold text-emerald-700">{fmt(paidAmount)}</p>

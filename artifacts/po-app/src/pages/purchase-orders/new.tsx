@@ -115,7 +115,7 @@ export default function PurchaseOrderNew() {
   const [copiedFromPo, setCopiedFromPo] = useState(
     () => Boolean((window as any).__vedaPrefill?.sourcePoNumber),
   );
-  const attachment = useVoucherAttachment();
+  const attachment = useVoucherAttachment({ label: "Upload Purchase Order" });
 
   const { data: urlSourceQt } = useGetQuotation(urlQtIdNum ?? 0, {
     query: { queryKey: getGetQuotationQueryKey(urlQtIdNum ?? 0), enabled: !!urlQtIdNum },
@@ -150,7 +150,7 @@ export default function PurchaseOrderNew() {
       customerId: null,
       customerPoRef: "",
       manpowerDetails: { ...emptySalesManpower, source: "supplier" },
-      tax: 9,
+      tax: 0,
       items: [{ partNumber: "", description: "", qty: 1, unitPrice: 0, isStockItem: false, itemImage: "" }],
     },
   });
@@ -202,7 +202,7 @@ export default function PurchaseOrderNew() {
     const taxable = sub - disc;
     const taxPct = taxable > 0 && taxAmt > 0
       ? Math.round((taxAmt / taxable) * 1000) / 10
-      : (settings?.gstRate ?? 9);
+      : 0;
     const matchedCustomer = customers.find((c) =>
       String(c.name || "").trim().toLowerCase() === String(urlSourceQt.customerName || "").trim().toLowerCase(),
     );
@@ -319,7 +319,7 @@ export default function PurchaseOrderNew() {
       isPrivate: false,
       customerId: matchedCustomer?.id ?? prefill.customerId ?? null,
       customerPoRef: prefill.customerPoRef || "",
-      tax: prefill.tax ?? settings?.gstRate ?? 9,
+      tax: prefill.tax ?? 0,
       manpowerDetails: { ...emptySalesManpower, source: "supplier", ...(prefill.manpowerDetails || {}) },
       items: mappedItems,
     });
@@ -577,12 +577,15 @@ export default function PurchaseOrderNew() {
             <Upload className="h-4 w-4" />
             Import Customer PO
           </Button>
-          {nextPoNumber && (
-            <div className="text-right">
-              <p className="text-xs text-muted-foreground uppercase tracking-wide">PO Number</p>
-              <p className="text-lg font-semibold font-mono">{nextPoNumber}</p>
-            </div>
-          )}
+          <div className="text-right">
+            <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Purchase Order Number</p>
+            <Input
+              className="h-8 w-44 font-mono text-sm text-right"
+              placeholder={nextPoNumber || "Enter PO number"}
+              value={form.watch("poNumber" as any) ?? ""}
+              onChange={(e) => form.setValue("poNumber" as any, e.target.value)}
+            />
+          </div>
         </div>
       </div>
 

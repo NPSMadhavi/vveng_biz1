@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { Plus, Trash2, UserCheck, Edit2, Phone, Mail, KeyRound, Copy, Check, RefreshCw, ShieldCheck, Eye, EyeOff, Send, Camera, MapPin, Upload, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { GoogleMapsLocationPicker, GoogleMapsPreview } from "@/components/google-maps-location-picker";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export interface CustomerSupervisorInput {
   id?: number;
@@ -18,6 +20,11 @@ export interface CustomerSupervisorInput {
   mobile: string;
   email: string;
   worksite?: string;
+  worksiteId?: number | null;
+  siteAddress?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radius?: number;
   profilePhoto?: string | null;
   username?: string | null;
   password?: string | null;
@@ -47,8 +54,13 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
     mobile: "",
     email: "",
     worksite: "",
+    siteAddress: "",
+    latitude: null,
+    longitude: null,
+    radius: 100,
     profilePhoto: null,
   });
+  const [radiusMode, setRadiusMode] = useState<"50" | "100" | "200" | "500" | "custom">("100");
   const [nameError, setNameError] = useState("");
 
   // Key / Reset Password modal state
@@ -59,13 +71,25 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
 
   const openAdd = () => {
     setEditIndex(null);
-    setDraft({ name: "", mobile: "", email: "", worksite: "", profilePhoto: null });
+    setDraft({
+      name: "",
+      mobile: "",
+      email: "",
+      worksite: "",
+      siteAddress: "",
+      latitude: null,
+      longitude: null,
+      radius: 100,
+      profilePhoto: null,
+    });
+    setRadiusMode("100");
     setNameError("");
     setModalOpen(true);
   };
 
   const openEdit = (index: number) => {
     const sup = visibleSupervisors[index];
+    const r = Number(sup.radius) || 100;
     setEditIndex(index);
     setDraft({
       id: sup.id,
@@ -73,10 +97,16 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
       mobile: sup.mobile || "",
       email: sup.email || "",
       worksite: sup.worksite || "",
+      worksiteId: sup.worksiteId ?? null,
+      siteAddress: sup.siteAddress || "",
+      latitude: sup.latitude ?? null,
+      longitude: sup.longitude ?? null,
+      radius: r,
       profilePhoto: sup.profilePhoto || null,
       username: sup.username,
       hasPassword: sup.hasPassword,
     });
+    setRadiusMode(r === 50 || r === 100 || r === 200 || r === 500 ? (String(r) as any) : "custom");
     setNameError("");
     setModalOpen(true);
   };
@@ -93,6 +123,11 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
       mobile: draft.mobile.trim(),
       email: draft.email.trim(),
       worksite: (draft.worksite || "").trim(),
+      worksiteId: draft.worksiteId ?? null,
+      siteAddress: (draft.siteAddress || "").trim(),
+      latitude: typeof draft.latitude === "number" ? draft.latitude : null,
+      longitude: typeof draft.longitude === "number" ? draft.longitude : null,
+      radius: Math.max(10, Number(draft.radius) || 100),
       profilePhoto: draft.profilePhoto || null,
       username: draft.username,
       hasPassword: draft.hasPassword,
@@ -212,7 +247,23 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                     <span className="inline-flex items-center gap-1 truncate">
                       <MapPin className="h-3 w-3" />
                       {sup.worksite}
+                      {sup.radius ? ` (${sup.radius}m)` : ""}
                     </span>
+                  )}
+                  {sup.siteAddress && (
+                    <span className="truncate text-[11px] text-muted-foreground" title={sup.siteAddress}>
+                      {sup.siteAddress}
+                    </span>
+                  )}
+                  {typeof sup.latitude === "number" && typeof sup.longitude === "number" && (
+                    <div className="w-full mt-1.5">
+                      <GoogleMapsPreview
+                        latitude={sup.latitude}
+                        longitude={sup.longitude}
+                        radius={sup.radius || 100}
+                        heightClass="h-24"
+                      />
+                    </div>
                   )}
                   {!sup.mobile && !sup.email && !sup.worksite && <span>No contact details</span>}
                 </div>
@@ -261,13 +312,14 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
 
       {/* Add / Edit Supervisor Dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {editIndex !== null ? "Edit Supervisor" : "Add Supervisor"}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
+            {/* 1. Profile Photo */}
             <div className="flex items-center gap-3.5">
               <div className="h-14 w-14 rounded-full border-2 border-dashed border-slate-300 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center text-slate-400">
                 {draft.profilePhoto ? (
@@ -314,6 +366,51 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                 </div>
               </div>
             </div>
+
+            {/* 2. Site Location */}
+            <div className="space-y-1.5">
+              <Label>Site Location</Label>
+              <GoogleMapsLocationPicker
+                value={{
+                  address: draft.siteAddress || "",
+                  latitude: draft.latitude ?? null,
+                  longitude: draft.longitude ?? null,
+                }}
+                radius={draft.radius || 100}
+                onChange={(loc) =>
+                  setDraft((p) => ({
+                    ...p,
+                    siteAddress: loc.address,
+                    latitude: loc.latitude,
+                    longitude: loc.longitude,
+                  }))
+                }
+              />
+            </div>
+
+            {/* 3. Coordinates (Read-only) */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Latitude</Label>
+                <Input
+                  value={typeof draft.latitude === "number" ? draft.latitude.toFixed(6) : ""}
+                  readOnly
+                  placeholder="Auto-filled from map"
+                  className="bg-muted/40 text-xs font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Longitude</Label>
+                <Input
+                  value={typeof draft.longitude === "number" ? draft.longitude.toFixed(6) : ""}
+                  readOnly
+                  placeholder="Auto-filled from map"
+                  className="bg-muted/40 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {/* 4. Supervisor Name * */}
             <div className="space-y-1.5">
               <Label>Supervisor Name *</Label>
               <Input
@@ -323,12 +420,13 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                   if (nameError) setNameError("");
                 }}
                 placeholder="Enter supervisor full name"
-                autoFocus
               />
               {nameError && (
                 <p className="text-xs text-destructive">{nameError}</p>
               )}
             </div>
+
+            {/* 5. Mobile Number */}
             <div className="space-y-1.5">
               <Label>Mobile Number</Label>
               <Input
@@ -337,6 +435,8 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                 placeholder="Enter mobile number"
               />
             </div>
+
+            {/* 6. Email */}
             <div className="space-y-1.5">
               <Label>Email</Label>
               <Input
@@ -346,13 +446,53 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                 placeholder="Enter email address"
               />
             </div>
+
+            {/* 7. Worksite */}
             <div className="space-y-1.5">
               <Label>Worksite</Label>
               <Input
                 value={draft.worksite || ""}
                 onChange={(e) => setDraft((p) => ({ ...p, worksite: e.target.value }))}
-                placeholder="Enter worksite / location"
+                placeholder="e.g. Singapore Head Office, Warehouse A"
               />
+            </div>
+
+            {/* 8. Allowed Radius */}
+            <div className="space-y-1.5">
+              <Label>Allowed Radius (meters)</Label>
+              <div className="flex items-center gap-2">
+                <Select
+                  value={radiusMode}
+                  onValueChange={(v: any) => {
+                    setRadiusMode(v);
+                    if (v !== "custom") {
+                      setDraft((p) => ({ ...p, radius: Number(v) }));
+                    }
+                  }}
+                >
+                  <SelectTrigger className="flex-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="50">50 meters</SelectItem>
+                    <SelectItem value="100">100 meters</SelectItem>
+                    <SelectItem value="200">200 meters</SelectItem>
+                    <SelectItem value="500">500 meters</SelectItem>
+                    <SelectItem value="custom">Custom radius</SelectItem>
+                  </SelectContent>
+                </Select>
+                {radiusMode === "custom" && (
+                  <Input
+                    type="number"
+                    min={10}
+                    max={50000}
+                    className="w-28"
+                    value={draft.radius || ""}
+                    onChange={(e) => setDraft((p) => ({ ...p, radius: Number(e.target.value) || 100 }))}
+                    placeholder="Meters"
+                  />
+                )}
+              </div>
             </div>
           </div>
           <DialogFooter>

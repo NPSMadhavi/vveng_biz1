@@ -87,7 +87,6 @@ const PAGES: PageEntry[] = [
 
   { label: "Vendors", href: "/vendors", keywords: ["supplier"], category: "Directory", path: ["Vendors"], module: "vendors" },
   { label: "Customers", href: "/customers", keywords: ["client", "buyer"], category: "Directory", path: ["Customers"], module: "customers" },
-  { label: "Sales Person", href: "/sales-persons", keywords: ["salesperson", "sales persons"], category: "Directory", path: ["Sales Person"], module: "customers" },
   { label: "Address Book", href: "/address-book", keywords: ["contacts", "email"], category: "Directory", path: ["Address Book"], module: "address_book" },
 
   { label: "Projects", href: "/projects", keywords: ["project"], category: "Projects", path: ["Projects"], module: "projects" },

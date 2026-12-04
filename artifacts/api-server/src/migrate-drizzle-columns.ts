@@ -560,6 +560,10 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE vendor_invoices ADD COLUMN IF NOT EXISTS attachment_name text`,
   `ALTER TABLE debit_notes ADD COLUMN IF NOT EXISTS attachment_path text`,
   `ALTER TABLE debit_notes ADD COLUMN IF NOT EXISTS attachment_name text`,
+  `ALTER TABLE purchase_quotations ADD COLUMN IF NOT EXISTS attachment_path text`,
+  `ALTER TABLE purchase_quotations ADD COLUMN IF NOT EXISTS attachment_name text`,
+  `ALTER TABLE quotations ADD COLUMN IF NOT EXISTS attachment_path text`,
+  `ALTER TABLE quotations ADD COLUMN IF NOT EXISTS attachment_name text`,
 
   // ── invoices ──────────────────────────────────────────────────────────────
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS so_id integer`,
@@ -717,6 +721,7 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
 
   // ── customers ─────────────────────────────────────────────────────────────
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS quotation_terms text`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS invoice_terms text`,
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ship_to_address text`,
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS gst_registered boolean NOT NULL DEFAULT false`,
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS gst_no text`,
@@ -730,6 +735,7 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
 
   // ── companies ─────────────────────────────────────────────────────────────
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_reg_no text`,
+  `ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_registered boolean NOT NULL DEFAULT false`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_url text`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS domain text`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS slug text`,
@@ -938,6 +944,10 @@ export const SALES_POS_SCHEMA_SQL: string[] = [
   `ALTER TABLE vendor_invoices ADD COLUMN IF NOT EXISTS attachment_name text`,
   `ALTER TABLE debit_notes ADD COLUMN IF NOT EXISTS attachment_path text`,
   `ALTER TABLE debit_notes ADD COLUMN IF NOT EXISTS attachment_name text`,
+  `ALTER TABLE purchase_quotations ADD COLUMN IF NOT EXISTS attachment_path text`,
+  `ALTER TABLE purchase_quotations ADD COLUMN IF NOT EXISTS attachment_name text`,
+  `ALTER TABLE quotations ADD COLUMN IF NOT EXISTS attachment_path text`,
+  `ALTER TABLE quotations ADD COLUMN IF NOT EXISTS attachment_name text`,
 ];
 
 export async function applySalesPosSchema(
@@ -996,6 +1006,7 @@ async function masterIsLeanDirectory(): Promise<boolean> {
 /** Directory-only migrations for lean master (no business document tables). */
 const MASTER_DIRECTORY_MIGRATIONS: string[] = [
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_reg_no text`,
+  `ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_registered boolean NOT NULL DEFAULT false`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_url text`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS domain text`,
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS slug text`,

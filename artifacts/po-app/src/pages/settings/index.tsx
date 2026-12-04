@@ -91,6 +91,7 @@ export default function Settings() {
         phone: getCompanyField(company.id, "phone", company.phone || ""),
         email: getCompanyField(company.id, "email", company.email || ""),
         registrationNo: getCompanyField(company.id, "registrationNo", company.registrationNo || ""),
+        gstRegistered: companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo),
         gstRegNo: getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || ""),
         logoUrl: getCompanyField(company.id, "logoUrl", (company as any).logoUrl || ""),
       };
@@ -194,6 +195,7 @@ export default function Settings() {
   const [rnFA, setRnFA] = useState<RunningNumberConfig>({ prefix: "FA", counter: "0", suffix: "" });
   const [rnED, setRnED] = useState<RunningNumberConfig>({ prefix: "DEP", counter: "0", suffix: "" });
   const [rnTS, setRnTS] = useState<RunningNumberConfig>({ prefix: "TS", counter: "0", suffix: "" });
+  const [rnEMP, setRnEMP] = useState<RunningNumberConfig>({ prefix: "EMP", counter: "0", suffix: "" });
   const [rnBC, setRnBC] = useState<RunningNumberConfig>({ prefix: "BC", counter: "0", suffix: "" });
   const [rnEditing, setRnEditing] = useState(false);
   const [bcEditing, setBcEditing] = useState(false);
@@ -282,6 +284,7 @@ export default function Settings() {
       setRnFA({ prefix: (settings as any).faPrefix ?? "FA", counter: String((settings as any).faCounter ?? 0), suffix: (settings as any).faSuffix ?? "" });
       setRnED({ prefix: (settings as any).depPrefix ?? "DEP", counter: String((settings as any).depCounter ?? 0), suffix: (settings as any).depSuffix ?? "" });
       setRnTS({ prefix: (settings as any).tsPrefix ?? "TS", counter: String((settings as any).tsCounter ?? 0), suffix: (settings as any).tsSuffix ?? "" });
+      setRnEMP({ prefix: (settings as any).empPrefix ?? "EMP", counter: String((settings as any).empCounter ?? 0), suffix: (settings as any).empSuffix ?? "" });
     }
     if (settings && !bcEditing) {
       setRnBC({ prefix: (settings as any).bcPrefix ?? "BC", counter: String((settings as any).bcCounter ?? 0), suffix: (settings as any).bcSuffix ?? "" });
@@ -290,6 +293,12 @@ export default function Settings() {
       setBankDetails((settings as any).bankDetails ?? "");
       setTermsAndConditions((settings as any).termsAndConditions ?? "");
       setQuotationTerms((settings as any).quotationTerms ?? "");
+    }
+    if (settings && !lettersEditing) {
+      setDemobLetterTemplate((settings as any).demobLetterTemplate ?? "");
+      setDemobLetterName((settings as any).demobLetterName ?? "");
+      setWorkContractTemplate((settings as any).workContractTemplate ?? "");
+      setWorkContractName((settings as any).workContractName ?? "");
     }
   }, [settings]);
 
@@ -389,6 +398,7 @@ export default function Settings() {
           faPrefix: rnFA.prefix, faCounter: parseInt(rnFA.counter) || 0, faSuffix: rnFA.suffix,
           depPrefix: rnED.prefix, depCounter: parseInt(rnED.counter) || 0, depSuffix: rnED.suffix,
           tsPrefix: rnTS.prefix, tsCounter: parseInt(rnTS.counter) || 0, tsSuffix: rnTS.suffix,
+          empPrefix: rnEMP.prefix, empCounter: parseInt(rnEMP.counter) || 0, empSuffix: rnEMP.suffix,
         } as any,
       },
       {
@@ -401,6 +411,35 @@ export default function Settings() {
           toast({ title: "Error", description: "Failed to update running numbers.", variant: "destructive" });
         },
       }
+    );
+  };
+
+  const [demobLetterTemplate, setDemobLetterTemplate] = useState("");
+  const [demobLetterName, setDemobLetterName] = useState("");
+  const [workContractTemplate, setWorkContractTemplate] = useState("");
+  const [workContractName, setWorkContractName] = useState("");
+  const [lettersEditing, setLettersEditing] = useState(false);
+
+  const handleSaveLetters = () => {
+    updateSettings.mutate(
+      {
+        data: {
+          demobLetterTemplate,
+          demobLetterName,
+          workContractTemplate,
+          workContractName,
+        } as any,
+      },
+      {
+        onSuccess: () => {
+          setLettersEditing(false);
+          queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() });
+          toast({ title: "Saved", description: "Demobilization letter template saved successfully." });
+        },
+        onError: () => {
+          toast({ title: "Error", description: "Failed to save letter template.", variant: "destructive" });
+        },
+      },
     );
   };
 
@@ -551,11 +590,11 @@ export default function Settings() {
             </TabsTrigger>
           )}
           <TabsTrigger
-            value="barcode-number"
+            value="letters"
             className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-4 pb-3 pt-1 text-sm font-medium gap-2"
           >
-            <Barcode className="h-4 w-4" />
-            Barcode Number
+            <FileText className="h-4 w-4" />
+            Letters
           </TabsTrigger>
         </TabsList>
 
@@ -638,20 +677,21 @@ export default function Settings() {
                     { label: "Purchase Order", state: rnPO, setter: setRnPO },
                     { label: "Quotation", state: rnQT, setter: setRnQT },
                     { label: "Invoice (Tax Invoice)", state: rnINV, setter: setRnINV },
-                    { label: "Delivery Order", state: rnDO, setter: setRnDO },
-                    { label: "Goods Receipt Note (PO GRN)", state: rnGRN, setter: setRnGRN },
-                    { label: "Credit Note", state: rnCN, setter: setRnCN },
-                    { label: "Debit Note", state: rnDN, setter: setRnDN },
-                    { label: "Proforma Invoice / Vendor PI", state: rnPI, setter: setRnPI },
-                    { label: "Vendor Proforma Invoice", state: rnVPI, setter: setRnVPI },
+                    // Hidden running numbers:
+                    // { label: "Delivery Order", state: rnDO, setter: setRnDO },
+                    // { label: "Goods Receipt Note (PO GRN)", state: rnGRN, setter: setRnGRN },
+                    // { label: "Credit Note", state: rnCN, setter: setRnCN },
+                    // { label: "Debit Note", state: rnDN, setter: setRnDN },
+                    // { label: "Proforma Invoice / Vendor PI", state: rnPI, setter: setRnPI },
+                    // { label: "Vendor Proforma Invoice", state: rnVPI, setter: setRnVPI },
                     { label: "Payment / Project Voucher", state: rnPV, setter: setRnPV },
-                    { label: "Inventory Goods Receipt (IGR)", state: rnIGR, setter: setRnIGR },
-                    { label: "Goods Issue Note (GIN)", state: rnGIN, setter: setRnGIN },
-                    { label: "Stock Adjustment", state: rnSA, setter: setRnSA },
-                    { label: "Stock Item Code", state: rnSI, setter: setRnSI },
+                    // { label: "Inventory Goods Receipt (IGR)", state: rnIGR, setter: setRnIGR },
+                    // { label: "Goods Issue Note (GIN)", state: rnGIN, setter: setRnGIN },
+                    // { label: "Stock Adjustment", state: rnSA, setter: setRnSA },
+                    // { label: "Stock Item Code", state: rnSI, setter: setRnSI },
                     { label: "Fixed Asset Tag", state: rnFA, setter: setRnFA },
-                    { label: "Employee Deployment", state: rnED, setter: setRnED },
                     { label: "Timesheet", state: rnTS, setter: setRnTS },
+                    { label: "Employee ID", state: rnEMP, setter: setRnEMP },
                   ] as { label: string; state: RunningNumberConfig; setter: (v: RunningNumberConfig) => void }[]).map(({ label, state, setter }) => (
                     <div key={label} className="rounded-lg border p-4 space-y-3">
                       <div className="flex items-center justify-between">
@@ -961,17 +1001,17 @@ export default function Settings() {
                         <Label>GST Registered</Label>
                         <div className="flex items-center gap-3 pt-1">
                           <Switch
-                            checked={companyGstOn[company.id] ?? !!(company as any).gstRegNo}
+                            checked={companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)}
                             onCheckedChange={val => {
                               setCompanyGstOn(prev => ({ ...prev, [company.id]: val }));
                               if (!val) setCompanyField(company.id, "gstRegNo", "");
                             }}
                           />
                           <span className="text-sm text-muted-foreground">
-                            {(companyGstOn[company.id] ?? !!(company as any).gstRegNo) ? "Yes — GST registered" : "No GST"}
+                            {(companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)) ? "Yes — GST registered" : "No GST"}
                           </span>
                         </div>
-                        {(companyGstOn[company.id] ?? !!(company as any).gstRegNo) && (
+                        {(companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)) && (
                           <Input
                             className="mt-2"
                             value={getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || "")}
@@ -1434,16 +1474,16 @@ export default function Settings() {
           </TabsContent>
         )}
 
-        {/* BARCODE NUMBER */}
-        <TabsContent value="barcode-number">
+        {/* LETTERS */}
+        <TabsContent value="letters">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Barcode className="h-5 w-5 text-primary" />
-                Barcode Number
+                <FileText className="h-5 w-5 text-primary" />
+                Letters
               </CardTitle>
               <CardDescription>
-                Configure the prefix, last-used counter, and suffix for Item Master barcodes. Next barcode = PREFIX + (counter + 1) + SUFFIX. New stock items get this number automatically.
+                Upload your company&apos;s Employee Demobilization Letter template (.docx). This exact format will be auto-filled with employee details when generating demobilization letters.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -1453,56 +1493,75 @@ export default function Settings() {
                 <>
                   <div className="rounded-lg border p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-sm">Item Master Barcode</span>
-                      <span className="text-xs bg-muted text-muted-foreground px-2 py-1 rounded font-mono">
-                        Next: <strong>{nextPreview(rnBC)}</strong>
-                      </span>
+                      <span className="font-medium text-sm">Demobilization Letter Template</span>
+                      {demobLetterName && (
+                        <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded font-medium">
+                          {demobLetterName}
+                        </span>
+                      )}
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Prefix</Label>
-                        <Input
-                          value={rnBC.prefix}
-                          onChange={e => { setRnBC({ ...rnBC, prefix: e.target.value }); setBcEditing(true); }}
-                          disabled={!isAdmin}
-                          placeholder="e.g. BC"
-                          className="font-mono"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Last Counter</Label>
-                        <Input
-                          type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          value={rnBC.counter}
-                          onChange={e => { const v = e.target.value.replace(/[^0-9]/g, ""); setRnBC({ ...rnBC, counter: v }); setBcEditing(true); }}
-                          disabled={!isAdmin}
-                          placeholder="e.g. 0"
-                          className="font-mono w-full"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Suffix</Label>
-                        <Input
-                          value={rnBC.suffix}
-                          onChange={e => { setRnBC({ ...rnBC, suffix: e.target.value }); setBcEditing(true); }}
-                          disabled={!isAdmin}
-                          placeholder="optional"
-                          className="font-mono"
-                        />
-                      </div>
+                    <Input
+                      type="file"
+                      accept=".docx,.doc,.html,.txt"
+                      disabled={!isAdmin}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === "string") {
+                            setDemobLetterTemplate(reader.result);
+                            setDemobLetterName(file.name);
+                            setLettersEditing(true);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Supported placeholders in .docx: [COMPANY NAME], [Company Address], [Contact Number], [Email Address], [DD/MM/YYYY], [Employee Full Name], [Employee Name], [Employee ID], [FIN / Work Pass Number], [Job Designation], [Last Working Date].
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-sm">Employee Work Contract</span>
+                      {workContractName && (
+                        <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded font-medium">
+                          {workContractName}
+                        </span>
+                      )}
                     </div>
+                    <Input
+                      type="file"
+                      accept=".docx,.doc,.html,.txt"
+                      disabled={!isAdmin}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === "string") {
+                            setWorkContractTemplate(reader.result);
+                            setWorkContractName(file.name);
+                            setLettersEditing(true);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Upload Employee Work Contract template (.docx). It will be auto-filled with employee details and available for download in the Employee page.
+                    </p>
                   </div>
                   <div className="flex items-center gap-3">
                     {isAdmin && (
-                      <Button onClick={handleSaveBarcodeNumber} disabled={updateSettings.isPending} className="gap-2">
+                      <Button onClick={handleSaveLetters} disabled={updateSettings.isPending || (!demobLetterTemplate && !workContractTemplate)} className="gap-2">
                         <Save className="h-4 w-4" />
-                        {updateSettings.isPending ? "Saving..." : "Save Barcode Number"}
+                        {updateSettings.isPending ? "Saving..." : "Save Letter Template"}
                       </Button>
                     )}
                     {!isAdmin && (
-                      <p className="text-xs text-muted-foreground">Only administrators can change barcode numbers.</p>
+                      <p className="text-xs text-muted-foreground">Only administrators can update letter templates.</p>
                     )}
                   </div>
                 </>

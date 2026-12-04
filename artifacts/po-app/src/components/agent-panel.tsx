@@ -578,6 +578,42 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
         "Which page would you like to open?",
     };
   }
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?(?:directory|director)(?:\s+(?:folder|menu|section))?$/.test(t)) {
+    return {
+      path: "/customers",
+      folderReply:
+        "Opened Directory. Here are the available pages in Directory: " +
+        "Customers, Vendors, Employees, Sales Persons, Address Book, and Projects. " +
+        "Which page would you like to open?",
+    };
+  }
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?payroll(?:\s+(?:folder|menu|section))?$/.test(t)) {
+    return {
+      path: "/payroll",
+      folderReply:
+        "Opened Payroll. Here are the available pages in Payroll: " +
+        "Payroll Runs, Payroll Config, IR8A / AIS, AIS Submission, and Employers (IR8A). " +
+        "Which page would you like to open?",
+    };
+  }
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?manpower(?:\s+supply)?(?:\s+(?:folder|menu|section))?$/.test(t)) {
+    return {
+      path: "/manpower/suppliers/timesheets",
+      folderReply:
+        "Opened Manpower Supply. Here are the available pages in Manpower Supply: " +
+        "Time Sheet Management, Manpower Quotations, Manpower Purchase Orders, and Manpower Vendor Invoices. " +
+        "Which page would you like to open?",
+    };
+  }
+  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?transactions?(?:\s+(?:folder|menu|section))?$/.test(t)) {
+    return {
+      path: "/quotations",
+      folderReply:
+        "Opened Transactions. Here are the available pages in Transactions: " +
+        "Quotations, Sales Orders, Delivery Orders, Tax Invoices, Proforma Invoices, Credit Notes, Debit Notes, Purchase Quotations, Purchase Orders, Goods Receipt Notes, Vendor Invoices, and Vendor Proforma Invoices. " +
+        "Which page would you like to open?",
+    };
+  }
   if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?(?:accounting(?:\s+(?:folder|menu|section))?|main\s+folder)$/.test(t)) {
     return {
       path: "/accounting/chart-of-accounts",
@@ -2747,7 +2783,11 @@ export function AgentPanel() {
             continue;
           }
 
-          const navMsg = partyHint ? `Opening ${label} for ${partyHint}` : `Opening ${label}`;
+          const navMsg = (quick as any).folderReply
+            ? (quick as any).folderReply
+            : partyHint
+            ? `Opening ${label} for ${partyHint}`
+            : `Opening ${label}`;
           setConvText(navMsg);
           appendVoiceTurn(command, navMsg, ["navigateTo"]);
           setConvState("speaking");
@@ -3144,7 +3184,7 @@ export function AgentPanel() {
           { id: aid, role: "assistant", content: res.message, complete: true },
         ]);
         setInput("");
-        if (fromVoice) void speak(res.message);
+        if (fromVoice) await speak(res.message);
         return;
       }
       guidedEmployeeRef.current = null;
@@ -3163,7 +3203,7 @@ export function AgentPanel() {
         { id: aid, role: "assistant", content: actionMsg, complete: true, toolCalls: [explicitAction === "save" ? "submitCurrentForm" : explicitAction === "preview" ? "previewCurrentDocument" : explicitAction === "download" ? "downloadCurrentDocument" : explicitAction === "browseFolder" ? "browseFolder" : "formAction"] },
       ]);
       setInput("");
-      if (fromVoice) void speak(actionMsg);
+      if (fromVoice) await speak(actionMsg);
       return;
     }
 
@@ -3178,7 +3218,7 @@ export function AgentPanel() {
         { id: aid, role: "assistant", content: clickMsg, complete: true, toolCalls: clicked.ok ? ["clickUiControl"] : [] },
       ]);
       setInput("");
-      if (fromVoice) void speak(clickMsg);
+      if (fromVoice) await speak(clickMsg);
       return;
     }
 
@@ -3227,7 +3267,9 @@ export function AgentPanel() {
         firstAsk = currentDocQuestion(session);
       }
 
-      const msg = partyHint
+      const msg = (quick as any).folderReply
+        ? (quick as any).folderReply
+        : partyHint
         ? `Opening ${label} for ${partyHint}.${firstAsk ? ` ${firstAsk}` : ""}`
         : `Opening ${label}.${firstAsk ? ` ${firstAsk}` : ""}`;
       setMessages(p => [...p,
@@ -3291,7 +3333,7 @@ export function AgentPanel() {
           if (e.name !== "AbortError") {
             const recovery = planSoftRecovery(text.trim());
             setMessages(p => p.map(m => m.id === gid ? { ...m, complete: true, content: recovery.message } : m));
-            if (fromVoice) void speak(recovery.message);
+            if (fromVoice) await speak(recovery.message);
           }
         } finally {
           setThinking(false);
@@ -3314,7 +3356,7 @@ export function AgentPanel() {
         { id: aid, role: "assistant", content: navMsg, complete: true, toolCalls: ["navigateTo"], navigated: { path: docViewEdit.path, label: docViewEdit.label } },
       ]);
       setInput("");
-      if (fromVoice) void speak(navMsg);
+      if (fromVoice) await speak(navMsg);
       return;
     }
 
@@ -3343,7 +3385,7 @@ export function AgentPanel() {
         queueVedaFormAction("save");
         guidedEmployeeRef.current = null;
       }
-      if (fromVoice) void speak(result.nextAsk);
+      if (fromVoice) await speak(result.nextAsk);
       return;
     }
 
@@ -3363,7 +3405,7 @@ export function AgentPanel() {
         queueVedaFormAction("preview");
         guidedSalesOrderRef.current = null;
       }
-      if (fromVoice) void speak(result.nextAsk);
+      if (fromVoice) await speak(result.nextAsk);
       return;
     }
 
@@ -3383,7 +3425,7 @@ export function AgentPanel() {
         dispatchVedaFormAction("save");
         guidedDocRef.current = null;
       }
-      if (fromVoice) void speak(result.nextAsk);
+      if (fromVoice) await speak(result.nextAsk);
       return;
     }
 
@@ -3552,6 +3594,7 @@ export function AgentPanel() {
         setConvState("processing");
         await send(trimmed, true);
         if (ctrl.signal.aborted) break;
+        setConvState("speaking");
         await speak("What would you like to do next?");
       }
     } catch {

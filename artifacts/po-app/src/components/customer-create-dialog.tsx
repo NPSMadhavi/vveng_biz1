@@ -41,6 +41,7 @@ interface Customer {
   creditLimit: string | null;
   shipToAddress: string | null;
   quotationTerms: string | null;
+  invoiceTerms: string | null;
   perHourAmount?: string | null;
   supervisors?: CustomerSupervisorInput[];
   isActive: boolean;
@@ -50,7 +51,7 @@ const blank = () => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
   contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "",
   creditLimitEnabled: false, creditLimit: "",
-  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "manpower" as const, isActive: true, employeeIds: [] as number[],
+  shipToAddress: "", quotationTerms: "", invoiceTerms: "", perHourAmount: "", usageType: "manpower" as const, isActive: true, employeeIds: [] as number[],
   supervisors: [] as CustomerSupervisorInput[],
 });
 
@@ -249,7 +250,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
             </div>
           )}
 
-          <div className="border rounded-lg p-4 space-y-3 bg-muted/30">
+          {false && (<div className="border rounded-lg p-4 space-y-3 bg-muted/30">
             <div className="flex items-center justify-between">
               <div>
                 <Label className="text-sm font-semibold">Credit Limit</Label>
@@ -276,6 +277,24 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
                 />
               </div>
             )}
+          </div>)}
+          <div className="space-y-1.5">
+            <Label>Quotation Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+            <Textarea
+              value={form.quotationTerms || ""}
+              onChange={e => setField("quotationTerms", e.target.value)}
+              className="resize-none text-sm"
+              rows={3}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Invoice Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+            <Textarea
+              value={form.invoiceTerms || ""}
+              onChange={e => setField("invoiceTerms", e.target.value)}
+              className="resize-none text-sm"
+              rows={3}
+            />
           </div>
         </div>
         <DialogFooter>

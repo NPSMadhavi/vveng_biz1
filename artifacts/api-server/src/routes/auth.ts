@@ -113,6 +113,7 @@ export async function getUserCompanies(userId: number) {
 
   const companies = rows.map(r => ({
     ...r.company,
+    gstRegistered: Boolean(r.company.gstRegistered) || Boolean(String(r.company.gstRegNo || "").trim()),
     // Strict: never invent modules (esp. Directory) when DB value is missing
     modules: Array.isArray(r.uc.modules) ? (r.uc.modules as string[]) : [],
   }));
@@ -122,6 +123,7 @@ export async function getUserCompanies(userId: number) {
     if (own) {
       companies.unshift({
         ...own,
+        gstRegistered: Boolean(own.gstRegistered) || Boolean(String(own.gstRegNo || "").trim()),
         modules: user.role === "admin" ? ALL_MODULES : [],
       });
     }
@@ -595,6 +597,24 @@ router.post("/auth/select-company", async (req, res): Promise<void> => {
   }
 
   res.json({ success: true });
+});
+
+router.post("/auth/verify-password", async (req, res): Promise<void> => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!password) {
+    res.status(400).json({ error: "Password is required" });
+    return;
+  }
+  const valid = await loginPasswordMatches(req.session.userId, password);
+  if (!valid) {
+    res.status(401).json({ error: "Invalid password" });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 export default router;

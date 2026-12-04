@@ -421,7 +421,12 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
   });
   const { data: allEmployees = [] } = useQuery({
     queryKey: ["timesheet-employees"],
-    queryFn: () => fetchJson<{ id: number; name?: string | null; employeeId?: string | null; designation?: string | null }>("/api/employees"),
+    queryFn: async () => {
+      const list = await fetchJson<any[]>("/api/employees");
+      return Array.isArray(list)
+        ? list.filter((e: any) => !e.demobilizationDate && e.status !== "resigned" && e.status !== "terminated")
+        : [];
+    },
   });
 
   const allPos = useMemo(
@@ -800,7 +805,19 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
   }
 
   const [quickEmployeeId, setQuickEmployeeId] = useState("");
+  const [selectedSupervisorId, setSelectedSupervisorId] = useState("");
   const [loadingApproved, setLoadingApproved] = useState(false);
+
+  const { data: supervisorWorksites = [] } = useQuery<any[]>({
+    queryKey: ["/api/supervisors/worksites"],
+    enabled: side === "customer",
+    queryFn: () => fetchJson<any>("/api/supervisors/worksites"),
+  });
+
+  const customerSupervisors = useMemo(() => {
+    if (!partyId) return supervisorWorksites;
+    return supervisorWorksites.filter((s: any) => !s.customerId || String(s.customerId) === String(partyId));
+  }, [supervisorWorksites, partyId]);
 
   async function handleQuickEmployeeSelect(empId: string) {
     setQuickEmployeeId(empId);
@@ -841,22 +858,29 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         ? (empObj.employeeId ? `${empObj.employeeId} — ${empObj.name}` : empObj.name)
         : first.employeeName || `Employee #${empId}`;
 
-      const mappedEntries: TimesheetEntry[] = recs.map((r) => ({
-        id: `att-${r.id}`,
-        employeeId: String(r.employeeId),
+      const sortedDates = recs.map((r) => String(r.attendanceDate || "")).filter(Boolean).sort();
+      const workFromDate = sortedDates[0] || "";
+      const workToDate = sortedDates[sortedDates.length - 1] || workFromDate;
+      const totalNorm = recs.reduce((sum, r) => sum + (Number(r.normalHours) || 0), 0);
+      const totalOt = recs.reduce((sum, r) => sum + (Number(r.otHours) || 0), 0);
+      const dayCount = Math.max(1, recs.length);
+
+      const mappedEntries: TimesheetEntry[] = [{
+        id: `att-emp-${empId}`,
+        employeeId: String(empId),
         employeeLabel: empLabel,
-        workLocation: "",
-        workDate: r.attendanceDate || "",
-        workFrom: r.attendanceDate || "",
-        workTo: r.attendanceDate || "",
-        timeIn: r.clockInTime ? String(r.clockInTime).slice(11, 16) : "",
-        timeOut: r.clockOutTime ? String(r.clockOutTime).slice(11, 16) : "",
+        workLocation: first.worksite || "",
+        workDate: workFromDate,
+        workFrom: workFromDate,
+        workTo: workToDate,
+        timeIn: first.clockInTime ? String(first.clockInTime).slice(11, 16) : "",
+        timeOut: first.clockOutTime ? String(first.clockOutTime).slice(11, 16) : "",
         breakHours: "0",
-        normalHours: String(r.normalHours ?? 0),
-        overtimeHours: String(r.otHours ?? 0),
+        normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
+        overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
         dayType: "Normal",
-        remarks: r.notes || (r.supervisorName ? `Approved by ${r.supervisorName}` : "Supervisor Approved"),
-      }));
+        remarks: first.notes || (first.supervisorName ? `Approved by ${first.supervisorName}` : "Supervisor Approved"),
+      }];
 
       setEntries(mappedEntries);
       toast({
@@ -874,8 +898,92 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     }
   }
 
+  async function handleSupervisorSelect(supId: string) {
+    setSelectedSupervisorId(supId);
+    if (!supId) return;
+    const sup = supervisorWorksites.find((s: any) => String(s.supervisorId) === String(supId));
+    if (sup?.supervisorName) setApprovedBy(String(sup.supervisorName));
+    if (sup?.worksiteName || sup?.siteAddress) {
+      setWorkLocation(String(sup.worksiteName || sup.siteAddress));
+    }
+
+    const supEmployees = allEmployees.filter((e: any) => String(e.supervisorId || "") === String(supId));
+    if (supEmployees.length === 0) {
+      toast({
+        title: "No Employees Assigned",
+        description: "No employees are currently assigned to this supervisor.",
+      });
+      return;
+    }
+
+    setLoadingApproved(true);
+    try {
+      const consolidated: TimesheetEntry[] = [];
+      for (const emp of supEmployees) {
+        const res = await fetch(`/api/timesheets/approved-attendance?employeeId=${encodeURIComponent(String(emp.id))}`, {
+          credentials: "include",
+        });
+        const data = await res.json();
+        const recs: any[] = Array.isArray(data?.records) ? data.records : [];
+        const empLabel = emp.employeeId ? `${emp.employeeId} — ${emp.name}` : emp.name;
+        if (recs.length > 0) {
+          const first = recs[0];
+          const sortedDates = recs.map((r) => String(r.attendanceDate || "")).filter(Boolean).sort();
+          const workFromDate = sortedDates[0] || "";
+          const workToDate = sortedDates[sortedDates.length - 1] || workFromDate;
+          const totalNorm = recs.reduce((sum, r) => sum + (Number(r.normalHours) || 0), 0);
+          const totalOt = recs.reduce((sum, r) => sum + (Number(r.otHours) || 0), 0);
+          const dayCount = Math.max(1, recs.length);
+          consolidated.push({
+            id: `att-emp-${emp.id}`,
+            employeeId: String(emp.id),
+            employeeLabel: empLabel,
+            workLocation: first.worksite || sup?.worksiteName || "",
+            workDate: workFromDate,
+            workFrom: workFromDate,
+            workTo: workToDate,
+            timeIn: first.clockInTime ? String(first.clockInTime).slice(11, 16) : "",
+            timeOut: first.clockOutTime ? String(first.clockOutTime).slice(11, 16) : "",
+            breakHours: "0",
+            normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
+            overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
+            dayType: "Normal",
+            remarks: first.notes || (sup?.supervisorName ? `Approved by ${sup.supervisorName}` : "Supervisor Approved"),
+          });
+        } else {
+          consolidated.push({
+            id: `sup-emp-${emp.id}`,
+            employeeId: String(emp.id),
+            employeeLabel: empLabel,
+            workLocation: sup?.worksiteName || "",
+            workDate: workFrom || "",
+            workFrom: workFrom || "",
+            workTo: workTo || workFrom || "",
+            timeIn: timeIn || "08:00",
+            timeOut: timeOut || "17:00",
+            breakHours: breakHours || "0",
+            normalHours: normalHours || "8",
+            overtimeHours: overtimeHours || "0",
+            dayType: dayType || "Normal",
+            remarks: sup?.supervisorName ? `Supervisor: ${sup.supervisorName}` : "",
+          });
+        }
+      }
+      setEntries(consolidated);
+      toast({
+        title: "Supervisor Employees Loaded",
+        description: `Loaded ${consolidated.length} employee(s) under ${sup?.supervisorName || "supervisor"} into Saved Employees.`,
+      });
+    } catch {
+      toast({ title: "Error", description: "Failed to load supervisor employees.", variant: "destructive" });
+    } finally {
+      setLoadingApproved(false);
+    }
+  }
+
   function onPartyChange(value: string) {
     setPartyId(value);
+    setSelectedSupervisorId("");
     setPoId("");
     setEntries([]);
     setProject("");
@@ -1180,24 +1288,6 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             <ModalSectionHeader title="Daily Timesheet" />
             <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
               <Readonly label="Timesheet No." value={shownNo} mono />
-              {side === "customer" && (
-                <Field label="Employee">
-                  <Select value={quickEmployeeId || undefined} onValueChange={handleQuickEmployeeSelect} disabled={readOnly || loadingApproved}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder={loadingApproved ? "Loading..." : "Select employee"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {allEmployees.length === 0 ? (
-                        <SelectItem value="__none" disabled>No employees found</SelectItem>
-                      ) : allEmployees.map((emp) => (
-                        <SelectItem key={emp.id} value={String(emp.id)}>
-                          {emp.employeeId ? `${emp.employeeId} — ${emp.name}` : emp.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )}
               <Field label={partyNoun}>
                 <Select value={partyId || undefined} onValueChange={onPartyChange} disabled={readOnly}>
                   <SelectTrigger className="w-full">
@@ -1215,7 +1305,38 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
               {side === "customer" && (
                 <>
                   <Field label="Supervisor">
-                    <Input value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} readOnly={readOnly} placeholder="Supervisor" />
+                    <Select value={selectedSupervisorId || undefined} onValueChange={handleSupervisorSelect} disabled={readOnly || loadingApproved}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Select supervisor" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {customerSupervisors.length === 0 ? (
+                          <SelectItem value="__none_sup" disabled>No supervisors found</SelectItem>
+                        ) : customerSupervisors.map((s: any) => (
+                          <SelectItem key={s.supervisorId} value={String(s.supervisorId)}>
+                            {s.supervisorName}{s.worksiteName ? ` — ${s.worksiteName}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Employee">
+                    <Select value={quickEmployeeId || undefined} onValueChange={handleQuickEmployeeSelect} disabled={readOnly || loadingApproved}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder={loadingApproved ? "Loading..." : "Select employee"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {allEmployees.length === 0 ? (
+                          <SelectItem value="__none" disabled>No employees found</SelectItem>
+                        ) : allEmployees
+                          .filter((emp) => !selectedSupervisorId || String((emp as any).supervisorId || "") === String(selectedSupervisorId))
+                          .map((emp) => (
+                            <SelectItem key={emp.id} value={String(emp.id)}>
+                              {emp.employeeId ? `${emp.employeeId} — ${emp.name}` : emp.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
                   </Field>
                   <Field label="Worksite">
                     <Input value={workLocation} onChange={(e) => setWorkLocation(e.target.value)} readOnly={readOnly} placeholder="Worksite" />

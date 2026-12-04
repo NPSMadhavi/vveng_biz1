@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, masterDb, companyDbContext, companiesTable, userCompaniesTable, usersTable, financialYearsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getUserCompanies } from "./auth";
 import { loginPasswordMatches } from "../lib/login-password.js";
 import { openCompanyPool } from "../lib/company-database.js";
@@ -131,16 +131,24 @@ router.put("/companies/:id", async (req, res): Promise<void> => {
     return;
   }
 
-  const { name, address, phone, email, registrationNo, gstRegNo, logoUrl } = req.body;
+  const { name, address, phone, email, registrationNo, gstRegistered, gstRegNo, logoUrl } = req.body;
   const updateData: Record<string, any> = {};
   if (name !== undefined) updateData.name = name;
   if (address !== undefined) updateData.address = address;
   if (phone !== undefined) updateData.phone = phone;
   if (email !== undefined) updateData.email = email;
   if (registrationNo !== undefined) updateData.registrationNo = registrationNo;
-  if (gstRegNo !== undefined) updateData.gstRegNo = gstRegNo || null;
+  if (gstRegistered !== undefined) {
+    updateData.gstRegistered = Boolean(gstRegistered);
+    if (!gstRegistered) updateData.gstRegNo = null;
+  }
+  if (gstRegNo !== undefined) {
+    updateData.gstRegNo = gstRegNo || null;
+    if (gstRegistered === undefined) updateData.gstRegistered = Boolean(String(gstRegNo || "").trim());
+  }
   if (logoUrl !== undefined) updateData.logoUrl = logoUrl || null;
 
+  await masterDb.execute(sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_registered boolean NOT NULL DEFAULT false`).catch(() => undefined);
   const [updated] = await masterDb.update(companiesTable).set(updateData).where(eq(companiesTable.id, id)).returning();
   if (!updated) { res.status(404).json({ error: "Company not found" }); return; }
 

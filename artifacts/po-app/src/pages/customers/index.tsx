@@ -26,7 +26,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Edit2, Trash2, MapPin, Globe, Info, Check, Eye, KeyRound } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Plus, Edit2, Trash2, MapPin, Globe, Info, Check, Eye, KeyRound, ArrowLeft } from "lucide-react";
 import {
   ManagementPageHeader,
   ManagementSearchBar,
@@ -70,6 +71,7 @@ interface Customer {
   creditLimit: string | null;
   shipToAddress: string | null;
   quotationTerms: string | null;
+  invoiceTerms: string | null;
   perHourAmount?: string | null;
   usageType?: PartyUsage;
   isActive: boolean;
@@ -83,7 +85,7 @@ const blank = (): Partial<Customer> => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
   contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "",
   creditLimitEnabled: false, creditLimit: "",
-  shipToAddress: "", quotationTerms: "", perHourAmount: "", usageType: "manpower", isActive: true, employeeIds: [],
+  shipToAddress: "", quotationTerms: "", invoiceTerms: "", perHourAmount: "", usageType: "manpower", isActive: true, employeeIds: [],
   supervisors: [],
 });
 
@@ -111,6 +113,7 @@ function customerToForm(c: Customer | Record<string, any>): Partial<Customer> {
     creditLimitEnabled,
     creditLimit: rawLimit != null && rawLimit !== "" ? String(rawLimit) : "",
     quotationTerms: c.quotationTerms ?? (c as any).quotation_terms ?? "",
+    invoiceTerms: c.invoiceTerms ?? (c as any).invoice_terms ?? "",
     shipToAddress: c.shipToAddress ?? (c as any).ship_to_address ?? "",
     perHourAmount: c.perHourAmount != null && c.perHourAmount !== ""
       ? String(c.perHourAmount)
@@ -315,8 +318,16 @@ export default function CustomersPage() {
     return `${companyGstRate}%`;
   };
 
+  const closeForm = () => {
+    setDialogOpen(false);
+    setEditing(null);
+    setDialogMode("create");
+  };
+
   return (
     <>
+      {!dialogOpen ? (
+      <>
       <ManagementPageHeader
         title="Customers"
         action={
@@ -427,32 +438,24 @@ export default function CustomersPage() {
           />
         )}
       </ManagementTableCard>
-
-      {/* Create / Edit / View Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={(open) => {
-        setDialogOpen(open);
-        if (!open) {
-          setEditing(null);
-          setDialogMode("create");
-        }
-      }}>
-        <DialogContent
-          className="max-w-lg max-h-[90vh] overflow-y-auto"
-          onPointerDownOutside={(event) => {
-            if (document.body.hasAttribute("data-employee-picker-open")) event.preventDefault();
-          }}
-          onInteractOutside={(event) => {
-            if (document.body.hasAttribute("data-employee-picker-open")) event.preventDefault();
-          }}
-          onFocusOutside={(event) => {
-            if (document.body.hasAttribute("data-employee-picker-open")) event.preventDefault();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
+      </>
+      ) : (
+      <div className="space-y-6 max-w-4xl mx-auto">
+        <div className="flex items-center gap-4">
+          <Button type="button" variant="ghost" size="icon" onClick={closeForm}>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div>
+            <h1 className="text-2xl font-display font-bold tracking-tight">
               {dialogMode === "view" ? "View Customer" : editing ? "Edit Customer" : "New Customer"}
-            </DialogTitle>
-          </DialogHeader>
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {dialogMode === "view" ? "Customer details" : editing ? "Update customer information" : "Add a new customer"}
+            </p>
+          </div>
+        </div>
+        <Card>
+          <CardContent className="pt-6 space-y-4">
           <div className={`space-y-4 py-2 ${isView ? "pointer-events-none select-none" : ""}`}>
             <div className="space-y-1.5">
               <Label>Company / Customer Name <span className="text-destructive">*</span></Label>
@@ -603,47 +606,31 @@ export default function CustomersPage() {
               </div>
             )}
 
-            <div className="border rounded-lg p-4 space-y-3 bg-muted/30">
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label className="text-sm font-semibold">Credit Limit</Label>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Toggle on to set a credit limit for this customer. Tax invoices that exceed the limit will show a warning.
-                  </p>
-                </div>
-                <Switch
-                  checked={!!form.creditLimitEnabled}
-                  onCheckedChange={v => setField("creditLimitEnabled", v)}
-                  disabled={isView}
-                />
-              </div>
-              {!!form.creditLimitEnabled && (
-                <div className="space-y-1.5">
-                  <Label>Credit Limit</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    inputMode="decimal"
-                    placeholder=""
-                    value={form.creditLimit ?? ""}
-                    onChange={e => setField("creditLimit", e.target.value)}
-                    readOnly={isView}
-                  />
-                </div>
-              )}
-            </div>
-
             <div className="space-y-1.5">
               <Label>Quotation Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
               <Textarea
                 value={form.quotationTerms || ""}
                 onChange={e => setField("quotationTerms", e.target.value)}
                 className="resize-none text-sm"
-                rows={5}
+                rows={4}
+                readOnly={isView}
               />
               <p className="text-[11px] text-muted-foreground">
-                When this customer is selected in a quotation, these T&C will auto-fill the Notes field. If left blank, the default from Settings → Documents is used.
+                When this customer is selected in a quotation, these T&amp;C will be printed instead of Settings → Documents.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Invoice Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+              <Textarea
+                value={form.invoiceTerms || ""}
+                onChange={e => setField("invoiceTerms", e.target.value)}
+                className="resize-none text-sm"
+                rows={4}
+                readOnly={isView}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                When this customer is selected in a tax invoice, these T&amp;C will be printed instead of Settings → Documents.
               </p>
             </div>
 
@@ -654,7 +641,7 @@ export default function CustomersPage() {
               </div>
             )}
           </div>
-          <DialogFooter className={dialogMode === "edit" && canManage ? "sm:justify-between sm:space-x-0" : undefined}>
+          <div className={`pt-4 border-t flex items-center ${dialogMode === "edit" && canManage ? "justify-between" : "justify-end"}`}>
             {dialogMode === "edit" && canManage && editing && (
               <Button
                 type="button"
@@ -670,12 +657,12 @@ export default function CustomersPage() {
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:space-x-2">
               {isView ? (
                 <>
-                  <Button variant="outline" onClick={() => setDialogOpen(false)}>Close</Button>
+                  <Button variant="outline" onClick={closeForm}>Close</Button>
                   <Button onClick={() => { if (editing) openEdit(editing); }}>Edit</Button>
                 </>
               ) : (
                 <>
-                  <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+                  <Button variant="outline" onClick={closeForm}>Cancel</Button>
                   <Button
                     onClick={() => {
                       const digits = parseSingaporePhoneDigits(form.phone || "");
@@ -695,9 +682,11 @@ export default function CustomersPage() {
                 </>
               )}
             </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+          </CardContent>
+        </Card>
+      </div>
+      )}
 
       <AlertDialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>

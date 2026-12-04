@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useRef, Fragment } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import { invalidateDocumentList } from "@/lib/invalidate-document-lists";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { DocumentAdditionalInfoFields } from "@/components/document-additional-info-fields";
+import { useVoucherAttachment } from "@/components/voucher-document-upload";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ import { blankManpowerLine, emptyManpowerDetails, manpowerDetailsSchema, Manpowe
 import { CurrencyMismatchDialog } from "@/components/currency-mismatch-dialog";
 import { generateQuotation_PDF } from "@/lib/pdf";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSalesPersons } from "@/hooks/use-sales-persons";
 import { CURRENCIES, normalizeCurrency, formatCurrency as formatCurrencySafe } from "@/lib/currencies";
@@ -104,6 +106,12 @@ export default function QuotationEdit() {
 
   const { data: doc } = useGetQuotation(id, {
     query: { queryKey: getGetQuotationQueryKey(id), enabled: !!id },
+  });
+  const attachment = useVoucherAttachment({
+    label: "Upload Sales Quotation",
+    storedPath: (doc as any)?.attachmentPath,
+    storedName: (doc as any)?.attachmentName,
+    viewHref: id ? `/api/quotations/${id}/attachment` : undefined,
   });
 
   const { data: docSettings } = useGetSettings({
@@ -181,15 +189,20 @@ export default function QuotationEdit() {
   const { fields, append, remove, insert, update } = useFieldArray({ control: form.control, name: "items" });
   const updateMutation = useUpdateQuotation();
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   useEffect(() => {
     if (isOverseas) {
       form.setValue("tax", 0);
       return;
     }
-    const current = Number(form.getValues("tax") ?? 0);
-    if (!current) form.setValue("tax", (Number(docSettings?.gstRate ?? 9) || 9));
+    const effective = getEffectiveCompanyGstRate(selectedCompany, docSettings);
+    if (effective === 0) {
+      form.setValue("tax", 0);
+    } else {
+      const current = Number(form.getValues("tax") ?? 0);
+      if (!current) form.setValue("tax", effective);
+    }
   }, [isOverseas]);
 
   const appendLock = useRef(false);
@@ -307,7 +320,7 @@ export default function QuotationEdit() {
         : openPreview
           ? "confirmed"
           : values.status;
-    const payload: any = { ...values, status: newStatus, discountAmount: values.discountAmount, items: itemsWithAmount };
+    const payload: any = { ...values, status: newStatus, discountAmount: values.discountAmount, items: itemsWithAmount, ...attachment.payload };
     payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
     updateMutation.mutate({ id, data: payload }, {
       onSuccess: async (saved: any) => {
@@ -642,20 +655,7 @@ export default function QuotationEdit() {
               </CardContent>
             </Card>
 
-            {isManpower && (
-              <ManpowerRequirementsCard
-                control={form.control}
-                onAddLine={(line) => {
-                  const current = form.getValues("items") || [];
-                  const onlyBlank = current.length === 1
-                    && (current[0] as any)?.type !== "section"
-                    && !String(current[0]?.description || "").trim()
-                    && !String(current[0]?.partNumber || "").trim();
-                  if (onlyBlank) update(0, { ...current[0], ...line });
-                  else append(line);
-                }}
-              />
-            )}
+
             {isManpower && (
               <ManpowerCustomerBillingRatesCard control={form.control} />
             )}
@@ -689,7 +689,7 @@ export default function QuotationEdit() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (Number(docSettings?.gstRate ?? 9) || 9));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, docSettings));
                       }}
                     />
                   </div>
@@ -928,6 +928,8 @@ export default function QuotationEdit() {
               <DocumentAdditionalInfoFields control={form.control} />
             </CardContent>
           </Card>
+
+          {attachment.node}
 
           <FormStickyActions>
             <Button type="button" variant="outline" onClick={() => setLocation(`/quotations/${id}`)}>Cancel</Button>

@@ -23,8 +23,6 @@ import {
   authMobilePasswordInputClass,
 } from "@/components/auth/AuthMobileShell";
 import { ForgotPasswordForm } from "@/components/auth/ForgotPasswordForm";
-import keyTypeUrl from "@/assets/sounds/key-type.wav";
-import signInDoorUrl from "@/assets/sounds/sign-in-door.wav";
 import loginOfficeBg from "@/assets/login-office-bg.jpg";
 import bizoneLogo from "@assets/bizone_logo_optimized.webp";
 
@@ -76,18 +74,6 @@ function SignInDoor({ phase, snap = false }: { phase: DoorPhase; snap?: boolean 
   );
 }
 
-function playKeyClick() {
-  const audio = new Audio(keyTypeUrl);
-  audio.volume = 0.85;
-  void audio.play().catch(() => {});
-}
-
-function isTypingKey(event: React.KeyboardEvent<HTMLInputElement>) {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return false;
-  if (event.key === "Backspace" || event.key === "Delete") return true;
-  return event.key.length === 1;
-}
-
 function useAuthPageFont() {
   useEffect(() => {
     document.documentElement.classList.add("auth-page");
@@ -122,20 +108,12 @@ export default function Login() {
   const holdRedirect = useRef(false);
   const doorDone = useRef<Promise<void> | null>(null);
   const doorTimers = useRef<number[]>([]);
-  const doorAudio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     if (!isLoading && user && !holdRedirect.current) {
       setLocation("/");
     }
   }, [isLoading, user, setLocation]);
-
-  function stopDoorSound() {
-    const audio = doorAudio.current;
-    if (!audio) return;
-    audio.pause();
-    audio.currentTime = 0;
-  }
 
   function clearDoorTimers() {
     doorTimers.current.forEach((id) => window.clearTimeout(id));
@@ -144,14 +122,7 @@ export default function Login() {
 
   function startDoor() {
     clearDoorTimers();
-    stopDoorSound();
     setDoor("opening");
-
-    const audio = doorAudio.current ?? new Audio(signInDoorUrl);
-    doorAudio.current = audio;
-    audio.volume = 1;
-    audio.currentTime = 0;
-    void audio.play().catch(() => {});
 
     const later = (ms: number, fn: () => void) => {
       doorTimers.current.push(window.setTimeout(fn, ms));
@@ -238,7 +209,6 @@ export default function Login() {
         },
         onError: (error: Error & { message?: string }) => {
           clearDoorTimers();
-          stopDoorSound();
           setDoorSnap(true);
           setDoor("closed");
           doorDone.current = null;
@@ -300,9 +270,6 @@ export default function Login() {
             placeholder="Enter your email address"
             value={form.email}
             onChange={handleChange}
-            onKeyDown={(event) => {
-              if (isTypingKey(event)) playKeyClick();
-            }}
             autoComplete="email"
             data-allow-autofill="true"
             aria-invalid={Boolean(fieldErrors.email)}
@@ -324,9 +291,6 @@ export default function Login() {
               placeholder="Enter your password"
               value={form.password}
               onChange={handleChange}
-              onKeyDown={(event) => {
-                if (isTypingKey(event)) playKeyClick();
-              }}
               autoComplete="current-password"
               data-allow-autofill="true"
               aria-invalid={Boolean(fieldErrors.password)}

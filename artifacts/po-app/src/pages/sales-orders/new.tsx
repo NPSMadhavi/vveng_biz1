@@ -34,6 +34,7 @@ import { PdfPreviewModal } from "@/components/pdf-preview-modal";
 import { DirectoryPickerButton } from "@/components/directory-picker-button";
 import { CurrencyMismatchDialog } from "@/components/currency-mismatch-dialog";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { ItemImageField } from "@/components/item-image-field";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
 import { ImportFromQuotationDialog } from "@/components/import-from-quotation-dialog";
@@ -112,7 +113,7 @@ export default function SalesOrderNew() {
   const lastLoadedQtRef = useRef<string>("");
   const [discountPct, setDiscountPct] = useState(0);
   const submittingRef = useRef(false);
-  const attachment = useVoucherAttachment();
+  const attachment = useVoucherAttachment({ label: "Upload Sales Order" });
 
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
 
@@ -128,7 +129,7 @@ export default function SalesOrderNew() {
       issueDate: getToday(), qtNumber: "", deliveryDate: "", paymentTerms: "30 Days Net", notes: "",
       termsAndConditions: "", deliveryInstructions: "", customerNote: "", authorisedSignature: "",
       currency: "SGD",
-      tax: 9,
+      tax: 0,
       discountAmount: 0,
       isPrivate: false,
       manpowerDetails: { ...emptySalesManpower },
@@ -141,13 +142,15 @@ export default function SalesOrderNew() {
   useEffect(() => {
     if (!settings || appliedDefaultGst.current) return;
     appliedDefaultGst.current = true;
-    if (isOverseas || form.getValues("tax") === 0) return;
-    form.setValue("tax", settings.gstRate ?? 9);
-  }, [settings, isOverseas]);
+    if (isOverseas) return;
+    form.setValue("tax", getEffectiveCompanyGstRate(selectedCompany, settings));
+  }, [settings, isOverseas, selectedCompany]);
 
   useEffect(() => {
-    if (isOverseas) form.setValue("tax", 0);
-  }, [isOverseas]);
+    if (isOverseas || !isCompanyGstRegistered(selectedCompany)) {
+      form.setValue("tax", 0);
+    }
+  }, [isOverseas, selectedCompany]);
 
   const prefillFromQuotation = (qt: any) => {
     const qtItems = (qt.items as any[]) ?? [];
@@ -155,7 +158,7 @@ export default function SalesOrderNew() {
     const disc = Number(qt.discountAmount) || 0;
     const taxAmt = Number(qt.tax) || 0;
     const taxable = sub - disc;
-    const taxPct = taxable > 0 && taxAmt > 0 ? Math.round((taxAmt / taxable) * 1000) / 10 : (settings?.gstRate ?? 9);
+    const taxPct = !isCompanyGstRegistered(selectedCompany) ? 0 : (taxable > 0 && taxAmt > 0 ? Math.round((taxAmt / taxable) * 1000) / 10 : getEffectiveCompanyGstRate(selectedCompany, settings));
     form.reset({
       customerName: qt.customerName || "",
       customerAddress: qt.customerAddress || "",
@@ -310,7 +313,7 @@ export default function SalesOrderNew() {
       authorisedSignature: prefill.authorisedSignature || "",
       issueDate: getToday(),
       deliveryDate: prefill.deliveryDate || "",
-      tax: prefill.tax ?? settings?.gstRate ?? 9,
+      tax: isCompanyGstRegistered(selectedCompany) ? (prefill.tax ?? getEffectiveCompanyGstRate(selectedCompany, settings)) : 0,
       discountAmount: prefill.discountAmount ?? 0,
       isPrivate: false,
       items: mappedItems,
@@ -340,7 +343,7 @@ export default function SalesOrderNew() {
   })();
 
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   const appendLock = useRef(false);
   useEffect(() => {
@@ -758,21 +761,7 @@ export default function SalesOrderNew() {
           </div>
 
           
-          {isManpower && (
-              <ManpowerRequirementsCard
-                control={form.control}
-                hideSource
-                onAddLine={(line) => {
-                  const current = form.getValues("items") || [];
-                  const onlyBlank = current.length === 1
-                    && (current[0] as any)?.type !== "section"
-                    && !String(current[0]?.description || "").trim()
-                    && !String(current[0]?.partNumber || "").trim();
-                  if (onlyBlank) update(0, { ...current[0], ...line });
-                  else append(line);
-                }}
-              />
-            )}
+
             {isManpower && (
               <ManpowerCustomerBillingRatesCard control={form.control} />
             )}
@@ -805,7 +794,7 @@ export default function SalesOrderNew() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (Number(settings?.gstRate ?? 9) || 9));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, settings));
                       }}
                     />
                   </div>

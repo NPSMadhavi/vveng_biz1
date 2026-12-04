@@ -124,6 +124,7 @@ export default function PurchaseOrderEdit() {
     },
   });
   const attachment = useVoucherAttachment({
+    label: "Upload Purchase Order",
     storedPath: (po as any)?.attachmentPath,
     storedName: (po as any)?.attachmentName,
     viewHref: id ? `/api/purchase-orders/${id}/attachment` : undefined,

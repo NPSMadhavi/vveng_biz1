@@ -5,6 +5,7 @@ import { nextDocNumber } from "../lib/running-numbers.js";
 import { logAudit } from "../lib/audit.js";
 import { reverseCreditNoteStock, syncCreditNoteStock } from "../lib/credit-note-stock.js";
 import { softDeleteById } from "../lib/soft-delete.js";
+import { syncInvoiceStatusByRefInvNumber } from "../lib/invoice-credits.js";
 
 declare module "express-session" {
   interface SessionData {
@@ -169,6 +170,9 @@ router.post("/credit-notes", async (req, res): Promise<void> => {
     }
   }
 
+  if (doc.status === "confirmed") {
+    await syncInvoiceStatusByRefInvNumber(companyId, doc.refInvNumber).catch(() => undefined);
+  }
   logAudit({ req, action: "create", entityType: "credit_note", entityId: doc.id, entityLabel: doc.cnNumber });
   const [fresh] = await db.select().from(creditNotesTable).where(eq(creditNotesTable.id, doc.id));
   res.status(201).json(parseDoc(fresh || doc));
@@ -256,6 +260,10 @@ router.put("/credit-notes/:id", async (req, res): Promise<void> => {
     }
   }
 
+  await syncInvoiceStatusByRefInvNumber(companyId, existing.refInvNumber).catch(() => undefined);
+  if (doc.refInvNumber && doc.refInvNumber !== existing.refInvNumber) {
+    await syncInvoiceStatusByRefInvNumber(companyId, doc.refInvNumber).catch(() => undefined);
+  }
   logAudit({ req, action: "update", entityType: "credit_note", entityId: doc.id, entityLabel: doc.cnNumber });
   res.json(parseDoc(doc));
 });
@@ -285,6 +293,7 @@ router.post("/credit-notes/:id/confirm", async (req, res): Promise<void> => {
   }
 
   const [doc] = await db.update(creditNotesTable).set({ status: "confirmed" }).where(eq(creditNotesTable.id, id)).returning();
+  await syncInvoiceStatusByRefInvNumber(existing.companyId, doc.refInvNumber).catch(() => undefined);
   logAudit({ req, action: "update", entityType: "credit_note", entityId: doc.id, entityLabel: `${doc.cnNumber} confirmed` });
   res.json(parseDoc(doc));
 });
@@ -319,6 +328,7 @@ router.post("/credit-notes/:id/void", async (req, res): Promise<void> => {
 
   const { reason } = req.body;
   const [doc] = await db.update(creditNotesTable).set({ status: "void", voidReason: reason || null }).where(eq(creditNotesTable.id, id)).returning();
+  await syncInvoiceStatusByRefInvNumber(existing.companyId, existing.refInvNumber).catch(() => undefined);
   logAudit({ req, action: "update", entityType: "credit_note", entityId: doc.id, entityLabel: `${doc.cnNumber} voided` });
   res.json(parseDoc(doc));
 });
@@ -350,6 +360,7 @@ router.delete("/credit-notes/:id", async (req, res): Promise<void> => {
 
   const ok = await softDeleteById(pool, "credit_notes", { id, companyId: existing.companyId });
   if (!ok) { res.status(404).json({ error: "Credit note not found" }); return; }
+  await syncInvoiceStatusByRefInvNumber(existing.companyId, existing.refInvNumber).catch(() => undefined);
   logAudit({ req, action: "delete", entityType: "credit_note", entityId: id, entityLabel: existing.cnNumber });
   res.json({ ok: true });
 });

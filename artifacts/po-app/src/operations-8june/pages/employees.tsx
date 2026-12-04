@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment, useMemo } from "react";
+import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import {
   ManagementPageHeader,
@@ -23,7 +23,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Employee } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
 import { usePagination } from "@/hooks/use-pagination";
@@ -31,6 +31,8 @@ import { format } from "date-fns";
 import {
   exportEmployeesToExcel,
   exportEmployeesToPdf,
+  downloadEmployeeImportTemplate,
+  parseEmployeeImportExcel,
 } from "@/operations-8june/lib/employee-export";
 import { apiRequest } from "@/operations-8june/lib/queryClient";
 
@@ -41,6 +43,7 @@ import {
   EyeOff,
   Edit2,
   Download,
+  Upload,
   ChevronDown,
   KeyRound,
   Copy,
@@ -55,6 +58,9 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -172,13 +178,173 @@ export default function EmployeesPage() {
       });
     }
   };
+
+  const queryClient = useQueryClient();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState("");
+  const [importPreviewRows, setImportPreviewRows] = useState<Record<string, any>[]>([]);
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const rows = await parseEmployeeImportExcel(file);
+      if (rows.length === 0) {
+        toast({
+          title: "No rows found",
+          description: "The selected Excel file has no valid employee rows.",
+          variant: "destructive",
+        });
+        return;
+      }
+      setImportFileName(file.name);
+      setImportPreviewRows(rows);
+      setImportModalOpen(true);
+    } catch {
+      toast({
+        title: "Import failed",
+        description: "Unable to read the Excel file. Please use the provided template.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const confirmImport = async () => {
+    if (importPreviewRows.length === 0) return;
+    setImporting(true);
+    try {
+      let successCount = 0;
+      let failCount = 0;
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < importPreviewRows.length; i += BATCH_SIZE) {
+        const batch = importPreviewRows.slice(i, i + BATCH_SIZE);
+        const results = await Promise.allSettled(
+          batch.map((row) => apiRequest("POST", "/api/employees", row)),
+        );
+        for (const r of results) {
+          if (r.status === "fulfilled") successCount++;
+          else failCount++;
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      setImportModalOpen(false);
+      setImportPreviewRows([]);
+      toast({
+        title: "Import complete",
+        description: `${successCount} employee(s) imported${failCount > 0 ? `, ${failCount} failed` : ""}.`,
+        variant: failCount > 0 && successCount === 0 ? "destructive" : "default",
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
   
   return (
     <>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={handleImportFile}
+      />
+      <Dialog open={importModalOpen} onOpenChange={(open) => { if (!importing) setImportModalOpen(open); }}>
+        <DialogContent className="max-w-4xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>
+              Import Employees Preview {importFileName ? `— ${importFileName}` : ""} ({importPreviewRows.length})
+            </DialogTitle>
+          </DialogHeader>
+          <div className="flex-1 overflow-auto border rounded-md">
+            <Table>
+              <TableHeader className="bg-muted/50 sticky top-0">
+                <TableRow>
+                  <TableHead className="w-10">#</TableHead>
+                  <TableHead>Employee ID</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Department</TableHead>
+                  <TableHead>Designation</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Phone</TableHead>
+                  <TableHead>Nationality</TableHead>
+                  <TableHead>Join Date</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {importPreviewRows.map((row, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell className="text-muted-foreground">{idx + 1}</TableCell>
+                    <TableCell className="font-mono text-xs">{row.employeeId || "—"}</TableCell>
+                    <TableCell className="font-medium">{row.name || "—"}</TableCell>
+                    <TableCell>{row.department || "—"}</TableCell>
+                    <TableCell>{row.designation || "—"}</TableCell>
+                    <TableCell>{row.email || "—"}</TableCell>
+                    <TableCell>{row.phone || "—"}</TableCell>
+                    <TableCell>{row.nationality || "—"}</TableCell>
+                    <TableCell>{row.joinDate ? format(new Date(row.joinDate), "dd MMM yyyy") : "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={importing}
+              onClick={() => setImportModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
+              disabled={importing || importPreviewRows.length === 0}
+              onClick={confirmImport}
+            >
+              <Upload className="mr-2 h-4 w-4" />
+              {importing ? "Importing..." : `Import (${importPreviewRows.length})`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <ManagementPageHeader
         title="Employees"
         action={
           <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+              onClick={() => downloadEmployeeImportTemplate()}
+            >
+              <Download className="h-4 w-4" />
+              Download Template
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+                  disabled={importing}
+                >
+                  <Upload className="h-4 w-4" />
+                  {importing ? "Importing..." : "Import"}
+                  <ChevronDown className="h-4 w-4 opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[140px] p-0.5">
+                <DropdownMenuItem
+                  onClick={() => importInputRef.current?.click()}
+                  className="cursor-pointer px-2.5 py-1.5 text-sm"
+                >
+                  Excel
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button

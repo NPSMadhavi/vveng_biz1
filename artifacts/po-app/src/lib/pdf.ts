@@ -1815,7 +1815,9 @@ export async function generateQuotation_PDF(qt: Quotation, company?: Company | n
   if ((qt as any).customerNote?.trim()) qtBlocks.push({ title: "Customer Note:", content: (qt as any).customerNote });
   if ((qt as any).deliveryInstructions?.trim()) qtBlocks.push({ title: "Delivery Instructions:", content: (qt as any).deliveryInstructions });
   if (settings?.bankDetails) qtBlocks.push({ title: "Bank Details:", content: settings.bankDetails, shaded: true });
-  if (((qt as any).customerQuotationTerms || (qt as any).termsAndConditions || (qtSettings as any)?.termsAndConditions)?.trim()) qtBlocks.push({ title: "Terms & Conditions:", content: ((qt as any).customerQuotationTerms || (qt as any).termsAndConditions || (qtSettings as any)?.termsAndConditions) });
+  const qtTerms = ((qt as any).customerQuotationTerms || (qtSettings as any)?.termsAndConditions || "").trim();
+  if ((qt as any).termsAndConditions?.trim()) qtBlocks.push({ title: "Additional Notes:", content: (qt as any).termsAndConditions });
+  if (qtTerms) qtBlocks.push({ title: "Terms & Conditions:", content: qtTerms });
   const qtBankBlockH = calcBlockHeight(doc, qtBlocks, 125);
 
   if (!qtIsManpower) {
@@ -2036,7 +2038,9 @@ export async function generateInvoice_PDF(inv: Invoice, company?: Company | null
   if ((inv as any).customerNote?.trim()) invBlocks.push({ title: "Customer Note:", content: (inv as any).customerNote });
   if ((inv as any).deliveryInstructions?.trim()) invBlocks.push({ title: "Delivery Instructions:", content: (inv as any).deliveryInstructions });
   if (settings?.bankDetails) invBlocks.push({ title: "Bank Details:", content: settings.bankDetails, shaded: true });
-  if (((inv as any).termsAndConditions || settings?.termsAndConditions)?.trim()) invBlocks.push({ title: "Terms & Conditions:", content: ((inv as any).termsAndConditions || settings?.termsAndConditions) });
+  const invTerms = ((inv as any).customerInvoiceTerms || settings?.termsAndConditions || "").trim();
+  if ((inv as any).termsAndConditions?.trim()) invBlocks.push({ title: "Additional Notes:", content: (inv as any).termsAndConditions });
+  if (invTerms) invBlocks.push({ title: "Terms & Conditions:", content: invTerms });
   const invBankBlockH = calcBlockHeight(doc, invBlocks, 125);
 
   // Strip trailing/empty item rows that have no description and no part number

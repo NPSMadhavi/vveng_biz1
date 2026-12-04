@@ -496,7 +496,7 @@ export default function VendorInvoiceView() {
               )}
               {(pi as any).termsAndConditions && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Terms & Conditions</p>
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Additional Notes</p>
                   <p className="text-sm whitespace-pre-line">{(pi as any).termsAndConditions}</p>
                 </div>
               )}

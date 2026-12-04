@@ -90,6 +90,7 @@ const STANDARD_PAYMENT_METHODS: {
 ];
 
 import { useAuth } from "@/contexts/auth-context";
+import { isCompanyGstRegistered } from "@/lib/gst";
 import {
   loginSalesPerson,
   updateSalesPersonAccount,
@@ -433,7 +434,9 @@ export default function PointOfSalePage() {
   }, [posChannel, user?.id]);
 
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
-  const gstRate = Number((settings as any)?.gstRate ?? GST_FALLBACK) || GST_FALLBACK;
+  const gstRate = isCompanyGstRegistered(selectedCompany)
+    ? (Number((settings as any)?.gstRate ?? GST_FALLBACK) || GST_FALLBACK)
+    : 0;
 
   const stockParams = { type: "product" } as any;
   const { data: stockItems = [], isLoading } = useListStockItems(stockParams, {

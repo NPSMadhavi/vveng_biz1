@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { db, masterDb, customersTable, settingsTable, companiesTable, pool } from "@workspace/db";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { softDeleteById } from "../lib/soft-delete.js";
+import { ensureWorksitesSchema } from "./worksites.js";
 import { resolveSmtpSettings, createMailTransporter } from "../lib/smtp.js";
 
 const router = Router();
@@ -20,6 +21,11 @@ type CustomerSupervisor = {
   mobile: string;
   email: string;
   worksite?: string;
+  worksiteId?: number | null;
+  siteAddress?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radius?: number;
   profilePhoto?: string | null;
   username?: string | null;
   password?: string | null;
@@ -48,6 +54,10 @@ async function ensureCustomerSupervisorsTable(): Promise<void> {
   await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS password TEXT`);
   await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS password_hash TEXT`);
   await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS worksite TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS worksite_address TEXT`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION`);
+  await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS allowed_radius DOUBLE PRECISION DEFAULT 200`);
   await pool.query(`ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS profile_photo TEXT`);
   await pool.query(
     `CREATE INDEX IF NOT EXISTS customer_supervisors_company_customer_idx
@@ -97,6 +107,11 @@ function parseSupervisors(value: unknown): CustomerSupervisor[] | undefined {
       mobile: String(item?.mobile ?? "").trim(),
       email: String(item?.email ?? "").trim(),
       worksite: String(item?.worksite ?? "").trim(),
+      worksiteId: item?.worksiteId ? Number(item.worksiteId) : null,
+      siteAddress: String(item?.siteAddress ?? "").trim(),
+      latitude: typeof item?.latitude === "number" && Number.isFinite(item.latitude) ? item.latitude : null,
+      longitude: typeof item?.longitude === "number" && Number.isFinite(item.longitude) ? item.longitude : null,
+      radius: Math.max(10, Number(item?.radius) || 100),
       profilePhoto: item?.profilePhoto ? String(item.profilePhoto) : null,
     }))
     .filter((s) => s.name.length > 0);
@@ -106,11 +121,9 @@ async function loadCustomerSupervisors(companyId: number): Promise<Map<number, C
   const grouped = new Map<number, CustomerSupervisor[]>();
   try {
     await ensureCustomerSupervisorsTable();
+  await ensureWorksitesSchema();
     const result = await pool.query(
-      `SELECT id, customer_id, name, mobile, email, worksite, profile_photo, username, password, (password_hash IS NOT NULL) AS has_password
-       FROM customer_supervisors
-       WHERE company_id = $1
-       ORDER BY id ASC`,
+      `SELECT cs.id, cs.customer_id, cs.name, cs.mobile, cs.email, cs.worksite, cs.worksite_id, cs.profile_photo, cs.username, cs.password, (cs.password_hash IS NOT NULL) AS has_password, w.address AS site_address, w.latitude, w.longitude, w.radius FROM customer_supervisors cs LEFT JOIN worksites w ON w.id = cs.worksite_id AND w.company_id = cs.company_id WHERE cs.company_id = $1 ORDER BY cs.id ASC`,
       [companyId],
     );
     for (const row of result.rows) {
@@ -122,6 +135,11 @@ async function loadCustomerSupervisors(companyId: number): Promise<Map<number, C
         mobile: row.mobile == null ? "" : String(row.mobile),
         email: row.email == null ? "" : String(row.email),
         worksite: row.worksite == null ? "" : String(row.worksite),
+      worksiteId: row.worksite_id == null ? null : Number(row.worksite_id),
+      siteAddress: row.site_address == null ? "" : String(row.site_address),
+      latitude: row.latitude == null ? null : Number(row.latitude),
+      longitude: row.longitude == null ? null : Number(row.longitude),
+      radius: row.radius == null ? 100 : Number(row.radius),
         profilePhoto: row.profile_photo == null ? null : String(row.profile_photo),
         username: row.username == null ? null : String(row.username),
         password: row.password == null ? null : String(row.password),
@@ -212,6 +230,7 @@ async function replaceCustomerSupervisors(
   customerName?: string,
 ): Promise<GeneratedSupervisorCredential[]> {
   await ensureCustomerSupervisorsTable();
+  await ensureWorksitesSchema();
   const existingRes = await pool.query(
     `SELECT id, username, password_hash FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2`,
     [companyId, customerId],
@@ -240,6 +259,37 @@ async function replaceCustomerSupervisors(
   const generatedCredentials: GeneratedSupervisorCredential[] = [];
 
   for (const sup of supervisors) {
+    let resolvedWorksiteId: number | null = (sup as any).worksiteId ?? null;
+    const prevRow = sup.id != null ? existingById.get(sup.id) : undefined;
+    if (!resolvedWorksiteId && prevRow && (prevRow as any).worksite_id != null) {
+      resolvedWorksiteId = Number((prevRow as any).worksite_id);
+    }
+    const siteAddress = (sup as any).siteAddress ?? null;
+    const latitude = (sup as any).latitude != null ? Number((sup as any).latitude) : null;
+    const longitude = (sup as any).longitude != null ? Number((sup as any).longitude) : null;
+    const radius = (sup as any).radius != null ? Number((sup as any).radius) : 100;
+    const hasWorksiteData = Boolean(siteAddress || latitude != null || longitude != null || sup.worksite);
+
+    if (hasWorksiteData) {
+      const wsName = (sup.worksite || siteAddress || "Worksite").trim();
+      if (resolvedWorksiteId) {
+        await pool.query(
+          `UPDATE worksites
+           SET name = $1, address = COALESCE($2, address), latitude = COALESCE($3, latitude), longitude = COALESCE($4, longitude), radius = $5, customer_id = $6, updated_at = NOW()
+           WHERE id = $7 AND company_id = $8`,
+          [wsName, siteAddress, latitude, longitude, radius, customerId, resolvedWorksiteId, companyId],
+        );
+      } else {
+        const wsIns = await pool.query(
+          `INSERT INTO worksites (company_id, customer_id, name, address, latitude, longitude, radius)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id`,
+          [companyId, customerId, wsName, siteAddress ?? "", latitude, longitude, radius],
+        );
+        resolvedWorksiteId = Number(wsIns.rows[0].id);
+      }
+    }
+
     if (sup.id != null && existingById.has(sup.id)) {
       const prev = existingById.get(sup.id)!;
       if (!prev.username || !prev.password_hash) {
@@ -248,9 +298,9 @@ async function replaceCustomerSupervisors(
         const hash = await bcrypt.hash(tempPassword, 10);
         await pool.query(
           `UPDATE customer_supervisors
-           SET name = $1, mobile = $2, email = $3, worksite = $4, profile_photo = $5, username = $6, password = $7, password_hash = $8
-           WHERE id = $9 AND company_id = $10 AND customer_id = $11`,
-          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, username, tempPassword, hash, sup.id, companyId, customerId],
+           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6, username = $7, password = $8, password_hash = $9
+           WHERE id = $10 AND company_id = $11 AND customer_id = $12`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash, sup.id, companyId, customerId],
         );
         generatedCredentials.push({ id: sup.id, name: sup.name, username, temporaryPassword: tempPassword });
         if (sup.email && sup.email.includes("@")) {
@@ -266,9 +316,9 @@ async function replaceCustomerSupervisors(
       } else {
         await pool.query(
           `UPDATE customer_supervisors
-           SET name = $1, mobile = $2, email = $3, worksite = $4, profile_photo = $5
-           WHERE id = $6 AND company_id = $7 AND customer_id = $8`,
-          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, sup.id, companyId, customerId],
+           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6
+           WHERE id = $7 AND company_id = $8 AND customer_id = $9`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, sup.id, companyId, customerId],
         );
       }
     } else {
@@ -276,10 +326,10 @@ async function replaceCustomerSupervisors(
       const tempPassword = generateSecureSupervisorPassword();
       const hash = await bcrypt.hash(tempPassword, 10);
       const inserted = await pool.query(
-        `INSERT INTO customer_supervisors (company_id, customer_id, name, mobile, email, worksite, profile_photo, username, password, password_hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `INSERT INTO customer_supervisors (company_id, customer_id, name, mobile, email, worksite, worksite_id, profile_photo, username, password, password_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id`,
-        [companyId, customerId, sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, sup.profilePhoto || null, username, tempPassword, hash],
+        [companyId, customerId, sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash],
       );
       generatedCredentials.push({
         id: Number(inserted.rows[0].id),
@@ -427,7 +477,7 @@ router.post("/customers", async (req, res) => {
   const companyId = (req.session as any).companyId;
   if (!companyId) return res.status(400).json({ error: "No company selected" });
 
-  const { name, address, postalCode, country, contactPerson, contactEmail, phone, gstRegistered, gstNo, currency, shipToAddress, quotationTerms, creditLimitEnabled, creditLimit } = req.body;
+  const { name, address, postalCode, country, contactPerson, contactEmail, phone, gstRegistered, gstNo, currency, shipToAddress, quotationTerms, invoiceTerms, creditLimitEnabled, creditLimit } = req.body;
   if (!name) return res.status(400).json({ error: "Name is required" });
 
   const limitEnabled = creditLimitEnabled === true || creditLimitEnabled === "true" || creditLimitEnabled === 1 || creditLimitEnabled === "1";
@@ -455,6 +505,7 @@ router.post("/customers", async (req, res) => {
     creditLimit: creditLimitValue,
     shipToAddress: shipToAddress ? String(shipToAddress).trim() || null : null,
     quotationTerms: quotationTerms ? String(quotationTerms).trim() || null : null,
+    invoiceTerms: invoiceTerms ? String(invoiceTerms).trim() || null : null,
     perHourAmount: parsePerHourAmount(req.body.perHourAmount),
     usageType: parseUsageType(req.body.usageType),
   };
@@ -531,7 +582,7 @@ router.put("/customers/:id", async (req, res) => {
   if (!companyId) return res.status(400).json({ error: "No company selected" });
 
   const id = parseInt(req.params.id);
-  const { name, address, postalCode, country, contactPerson, contactEmail, phone, gstRegistered, gstNo, isActive, currency, shipToAddress, quotationTerms, creditLimitEnabled, creditLimit } = req.body;
+  const { name, address, postalCode, country, contactPerson, contactEmail, phone, gstRegistered, gstNo, isActive, currency, shipToAddress, quotationTerms, invoiceTerms, creditLimitEnabled, creditLimit } = req.body;
 
   const limitEnabled = creditLimitEnabled === true || creditLimitEnabled === "true" || creditLimitEnabled === 1 || creditLimitEnabled === "1";
   const gstOn = gstRegistered === true || gstRegistered === "true" || gstRegistered === 1 || gstRegistered === "1";
@@ -559,6 +610,7 @@ router.put("/customers/:id", async (req, res) => {
       creditLimit: creditLimitValue,
       shipToAddress: shipToAddress || null,
       quotationTerms: quotationTerms !== undefined ? (quotationTerms || null) : undefined,
+      invoiceTerms: invoiceTerms !== undefined ? (invoiceTerms || null) : undefined,
       perHourAmount: parsePerHourAmount(req.body.perHourAmount),
       usageType: req.body.usageType === undefined ? undefined : parseUsageType(req.body.usageType),
       isActive: isActive !== undefined ? Boolean(isActive) : undefined,
@@ -599,6 +651,7 @@ router.post("/customers/:customerId/supervisors/:supervisorId/reset-password", a
 
   try {
     await ensureCustomerSupervisorsTable();
+  await ensureWorksitesSchema();
     const existing = await pool.query(
       `SELECT id, name, username FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
       [supervisorId, customerId, companyId],
@@ -646,6 +699,7 @@ router.put("/customers/:customerId/supervisors/:supervisorId/credentials", async
 
   try {
     await ensureCustomerSupervisorsTable();
+  await ensureWorksitesSchema();
     const existing = await pool.query(
       `SELECT id FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
       [supervisorId, customerId, companyId],
@@ -702,6 +756,7 @@ router.post("/customers/:customerId/supervisors/:supervisorId/send-email", async
 
   try {
     await ensureCustomerSupervisorsTable();
+  await ensureWorksitesSchema();
     const existing = await pool.query(
       `SELECT id, name, email, username, password FROM customer_supervisors WHERE id = $1 AND customer_id = $2 AND company_id = $3 LIMIT 1`,
       [supervisorId, customerId, companyId],

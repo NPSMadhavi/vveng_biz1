@@ -13,6 +13,7 @@ import { useGetSettings } from "@workspace/api-client-react";
 import { VendorCreateDialog } from "@/components/vendor-create-dialog";
 import { CustomerCreateDialog } from "@/components/customer-create-dialog";
 import { isInternationalParty, isSameCountry } from "@/lib/countries";
+import { isCompanyGstRegistered } from "@/lib/gst";
 import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
 import { cn } from "@/lib/utils";
 
@@ -118,6 +119,14 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
   );
 
   function computeEffectiveGst(entry: { country?: string | null; gstRegistered?: boolean }): number {
+    if (type === "vendor") {
+      // Vendor transactions: calculate GST only when the supplier itself is GST-registered (and domestic)
+      if (!entry.gstRegistered) return 0;
+      if (isInternationalParty(entry.country, companyCountry)) return 0;
+      return Number(companyGstRate) || 9;
+    }
+    // Sales/Customer transactions: calculate GST only when the company itself is GST-registered
+    if (!isCompanyGstRegistered(selectedCompany)) return 0;
     // Overseas / export customer → 0% GST (zero-rated)
     if (isInternationalParty(entry.country, companyCountry)) return 0;
     // Domestic (same country or country not set) → company GST rate

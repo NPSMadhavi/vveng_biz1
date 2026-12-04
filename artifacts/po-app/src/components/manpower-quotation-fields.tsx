@@ -1137,7 +1137,9 @@ async function fetchQuotationEmployees(): Promise<QuotationEmployeeOption[]> {
   const res = await fetch("/api/employees", { credentials: "include" });
   if (!res.ok) throw new Error("Failed to load employees");
   const data = await res.json();
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(data)
+    ? data.filter((e: any) => !e.demobilizationDate && e.status !== "resigned" && e.status !== "terminated")
+    : [];
 }
 
 export function ManpowerCustomerBillingRatesViewCard({
@@ -1245,6 +1247,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
   const watchedRows = (useWatch({ control, name: "manpowerDetails.customerBillingRates" }) || []) as Array<{
     designation?: string;
     workers?: string;
+    hours?: string;
     rate?: string;
   }>;
 
@@ -1258,7 +1261,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
             variant="outline"
             size="sm"
             className="h-7 gap-1.5 text-xs"
-            onClick={() => append({ designation: "", workers: "1", rate: "" })}
+            onClick={() => append({ designation: "", workers: "1", hours: "1", rate: "" })}
           >
             + Add Line
           </Button>
@@ -1272,6 +1275,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
                 <th className="w-14 px-4 py-2.5 font-semibold text-[#1E3A5F]">S.No</th>
                 <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Designation</th>
                 <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Workers</th>
+                <th className="w-32 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Hours</th>
                 <th className="w-44 px-4 py-2.5 font-semibold text-[#1E3A5F]">Rate per Hour</th>
                 <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">Total</th>
                 <th className="w-10" />
@@ -1280,14 +1284,15 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
             <tbody>
               {fields.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-6 text-center text-xs text-muted-foreground">
                     Select employees above or click &quot;+ Add Line&quot; to add designation billing rates.
                   </td>
                 </tr>
               ) : fields.map((row, index) => {
                 const w = Number(watchedRows[index]?.workers || 0);
+                const h = watchedRows[index]?.hours !== undefined && watchedRows[index]?.hours !== "" ? Number(watchedRows[index]?.hours) : 1;
                 const r = Number(watchedRows[index]?.rate || 0);
-                const total = (Number.isFinite(w) && Number.isFinite(r) ? w * r : 0).toFixed(2);
+                const total = (Number.isFinite(w) && Number.isFinite(h) && Number.isFinite(r) ? w * h * r : 0).toFixed(2);
                 return (
                 <tr key={row.id} className="border-b border-[#E5E7EB] bg-white last:border-0">
                   <td className="px-4 py-2 text-xs font-medium text-slate-600">{index + 1}</td>
@@ -1312,6 +1317,25 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
                             onChange={(e) => {
                               const v = e.target.value;
                               if (v !== "" && !/^\d*$/.test(v)) return;
+                              field.onChange(v);
+                            }}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )} />
+                  </td>
+                  <td className="px-4 py-2">
+                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.hours`} render={({ field }) => (
+                      <FormItem className="space-y-0">
+                        <FormControl>
+                          <Input
+                            inputMode="decimal"
+                            className="h-9"
+                            placeholder="0"
+                            value={field.value || ""}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
                               field.onChange(v);
                             }}
                           />

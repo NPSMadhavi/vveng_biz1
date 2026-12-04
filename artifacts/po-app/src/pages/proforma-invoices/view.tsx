@@ -273,7 +273,7 @@ export default function ProformaInvoiceView() {
             )}
             {(doc as any).termsAndConditions && (
               <div className="border-t pt-2 mt-2">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Terms & Conditions</span>
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Additional Notes</span>
                 <p className="mt-1 text-sm text-foreground whitespace-pre-line">{(doc as any).termsAndConditions}</p>
               </div>
             )}

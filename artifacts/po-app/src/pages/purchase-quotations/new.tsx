@@ -12,6 +12,7 @@ import { ContactAutocomplete } from "@/components/contact-autocomplete";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { DocumentAdditionalInfoFields } from "@/components/document-additional-info-fields";
+import { useVoucherAttachment } from "@/components/voucher-document-upload";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -88,6 +89,7 @@ export default function PurchaseQuotationNew() {
   const [stockPickerIndex, setStockPickerIndex] = useState<number | null>(null);
 
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
+  const attachment = useVoucherAttachment({ label: "Upload Quotation" });
 
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
@@ -95,7 +97,7 @@ export default function PurchaseQuotationNew() {
       vendorName: "", vendorAddress: "", vendorContact: "", vendorContactEmail: "",
       issueDate: getToday(), deliveryDate: "", paymentTerms: "30 Days Net", notes: "",
       currency: "SGD",
-      tax: 9,
+      tax: 0,
       discountAmount: 0,
       isPrivate: false,
       manpowerDetails: { ...emptyManpowerDetails, source: "supplier" },
@@ -133,14 +135,6 @@ export default function PurchaseQuotationNew() {
   }, [stockPickerIndex]);
 
 
-  const appliedDefaultGst = useRef(false);
-  useEffect(() => {
-    if (!settings || appliedDefaultGst.current) return;
-    appliedDefaultGst.current = true;
-    if (isOverseas || form.getValues("tax") === 0) return;
-    form.setValue("tax", settings.gstRate ?? 9);
-  }, [settings, isOverseas]);
-
   useEffect(() => {
     if (isOverseas) form.setValue("tax", 0);
   }, [isOverseas]);
@@ -161,7 +155,7 @@ export default function PurchaseQuotationNew() {
       notes: prefill.notes || "",
       issueDate: getToday(),
       deliveryDate: "",
-      tax: settings?.gstRate ?? 9,
+      tax: prefill.tax ?? 0,
       discountAmount: prefill.discountAmount ?? 0,
       isPrivate: false,
       items: prefill.items?.length
@@ -268,7 +262,7 @@ export default function PurchaseQuotationNew() {
       const disc = Number(i.discount) || 0;
       return { ...i, discount: disc, isFoc: !!(i as any).isFoc, amount: quotationLineAmount({ ...i, discount: disc }).toFixed(2) };
     });
-    const payload: any = { ...values, status: openPreview ? "confirmed" : "draft", discountAmount: values.discountAmount, items: itemsWithAmount };
+    const payload: any = { ...values, status: openPreview ? "confirmed" : "draft", discountAmount: values.discountAmount, items: itemsWithAmount, ...attachment.payload };
     payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
       if (isManpower && payload.manpowerDetails && typeof payload.manpowerDetails === "object") {
         payload.manpowerDetails.source = payload.manpowerDetails.source || "supplier";
@@ -338,12 +332,15 @@ export default function PurchaseQuotationNew() {
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          {nextPqNumber && (
-            <div className="text-right">
-              <p className="text-xs text-muted-foreground uppercase tracking-wide">Purchase Quotation Number</p>
-              <p className="text-lg font-semibold font-mono">{nextPqNumber}</p>
-            </div>
-          )}
+          <div className="text-right">
+            <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Quotation Number</p>
+            <Input
+              className="h-8 w-44 font-mono text-sm text-right"
+              placeholder={nextPqNumber || "Enter quotation no."}
+              value={form.watch("pqNumber" as any) ?? ""}
+              onChange={(e) => form.setValue("pqNumber" as any, e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
@@ -795,6 +792,8 @@ export default function PurchaseQuotationNew() {
               <DocumentAdditionalInfoFields control={form.control} />
             </CardContent>
           </Card>
+
+          {attachment.node}
 
           <FormStickyActions>
             <Button type="button" variant="outline" onClick={() => setLocation("/purchase-quotations")}>Cancel</Button>

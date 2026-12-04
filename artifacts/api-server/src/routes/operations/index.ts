@@ -598,8 +598,20 @@ const EMPLOYEE_COLUMNS = [
   "pr_status", "date_of_birth", "passport_number", "passport_expiry", "visa_number",
   "visa_expiry", "visa_type", "visa_remarks", "nric_number", "nric_expiry",
   "passport_scan", "visa_scan", "nric_scan", "bank_account", "bank_name",
+  "demobilization_date", "demob_letter_name",
   "profile_photo", "attendance_username", "attendance_password", "attendance_password_hash", "attendance_status", "attendance_last_login",
 ];
+
+let _empDemobColsPromise: Promise<void> | null = null;
+async function ensureEmployeeDemobColumns() {
+  if (!_empDemobColsPromise) {
+    _empDemobColsPromise = (async () => {
+      await pool.query(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS demobilization_date timestamptz`).catch(() => {});
+      await pool.query(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS demob_letter_name text`).catch(() => {});
+    })();
+  }
+  await _empDemobColsPromise;
+}
 
 const DEPENDENT_COLUMNS = [
   "employee_id", "name", "relationship", "passport_number", "passport_expiry",
@@ -1520,15 +1532,31 @@ async function sendEmployeeCredentialsEmail(opts: {
 router.post("/employees", async (req, res): Promise<void> => {
   if (!requireAuth(req, res) || !requireCompany(req, res)) return;
   try {
+    await ensureEmployeeDemobColumns();
     const companyId = req.session.companyId!;
     const { dependents, companyId: _ignoredCompanyId, ...rawBody } = req.body;
     const body: Record<string, unknown> = { ...rawBody };
+    if (body.demobilizationDate) {
+      body.status = "resigned";
+      body.attendanceStatus = "inactive";
+    }
     // Empty optional strings -> null (avoids enum/text quirks); omit blank scan payloads
     for (const key of Object.keys(body)) {
       if (body[key] === "") body[key] = null;
     }
+    const sRes = await pool.query(
+      `SELECT COALESCE(emp_prefix, 'EMP') AS emp_prefix, COALESCE(emp_counter, 0) AS emp_counter, COALESCE(emp_suffix, '') AS emp_suffix FROM settings WHERE company_id = $1 LIMIT 1`,
+      [companyId],
+    ).catch(() => ({ rows: [] as any[] }));
+    const sRow = sRes.rows[0] || { emp_prefix: "EMP", emp_counter: 0, emp_suffix: "" };
+    const nextNum = Number(sRow.emp_counter || 0) + 1;
+    const expectedAutoId = `${sRow.emp_prefix ?? "EMP"}${nextNum}${sRow.emp_suffix ?? ""}`;
+    let shouldBumpEmpCounter = false;
     if (!body.employeeId) {
-      body.employeeId = await nextEmployeeCode(companyId);
+      body.employeeId = expectedAutoId;
+      shouldBumpEmpCounter = true;
+    } else if (String(body.employeeId).trim() === expectedAutoId) {
+      shouldBumpEmpCounter = true;
     }
     await persistEmployeeScanUploads(body, false);
 
@@ -1557,6 +1585,12 @@ router.post("/employees", async (req, res): Promise<void> => {
     const { sql, values } = buildInsert("employees", companyId, body, EMPLOYEE_COLUMNS);
     const result = await pool.query(sql, values);
     const employee = formatRow(result.rows[0]);
+    if (shouldBumpEmpCounter) {
+      await pool.query(
+        `UPDATE settings SET emp_counter = $1 WHERE company_id = $2`,
+        [nextNum, companyId],
+      ).catch(() => {});
+    }
     await insertDependents(companyId, employee.id as number, dependents);
     try {
       await syncPayrollConfigFromEmployee(pool, companyId, result.rows[0]);
@@ -1600,8 +1634,13 @@ router.put("/employees/:id", async (req, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) { res.status(400).json({ error: "Invalid id" }); return; }
   try {
+    await ensureEmployeeDemobColumns();
     const companyId = req.session.companyId!;
     const { dependents, ...body } = req.body;
+    if (body.demobilizationDate) {
+      body.status = "resigned";
+      body.attendanceStatus = "inactive";
+    }
     await persistEmployeeScanUploads(body, true);
     const built = buildUpdate("employees", id, companyId, body, EMPLOYEE_COLUMNS);
     if (!built) { res.status(400).json({ error: "No fields to update" }); return; }
@@ -2165,8 +2204,14 @@ router.get("/attendance/my-records", async (req, res): Promise<void> => {
   const auth = requireEmployee(req, res);
   if (!auth) return;
   try {
-    const result = await pool.query(
-      `SELECT id, TO_CHAR(attendance_date, 'YYYY-MM-DD') AS attendance_date, check_in_time, check_out_time, status, check_in_location, check_out_location, check_in_notes, check_out_notes, source, created_at
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    const result = await tenantPool.query(
+      `SELECT id, TO_CHAR(attendance_date, 'YYYY-MM-DD') AS attendance_date,
+              clock_in_time, clock_out_time, check_in_time, check_out_time,
+              normal_hours, overtime_hours, status, approval_status,
+              worksite_name, location_status, clock_in_distance, clock_out_distance,
+              clock_in_verified, clock_out_verified, created_at
        FROM employee_attendance
        WHERE company_id = $1 AND employee_id = $2
        ORDER BY attendance_date DESC, id DESC
@@ -2206,29 +2251,213 @@ router.get("/attendance/today", async (req, res): Promise<void> => {
   }
 });
 
+const MAX_GPS_ACCURACY_METERS = Number(process.env.MAX_GPS_ACCURACY_METERS || 150);
+const MAX_GPS_AGE_MS = Number(process.env.MAX_GPS_AGE_MS || 5 * 60 * 1000);
+
+function haversineDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function validateGpsPayload(body: any):
+  | { ok: true; lat: number; lng: number; accuracy: number; timestamp: number }
+  | { ok: false; status: number; code: string; error: string } {
+  const lat = Number(body?.latitude);
+  const lng = Number(body?.longitude);
+  const accuracy = Number(body?.accuracy);
+  const timestamp = Number(body?.timestamp);
+
+  if (body?.isMocked === true) {
+    return {
+      ok: false,
+      status: 403,
+      code: "MOCK_LOCATION",
+      error: "Mocked GPS location is not permitted for attendance.",
+    };
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_COORDINATES",
+      error: "Valid GPS coordinates are required.",
+    };
+  }
+  if (!Number.isFinite(accuracy) || accuracy <= 0 || accuracy > MAX_GPS_ACCURACY_METERS) {
+    return {
+      ok: false,
+      status: 400,
+      code: "POOR_ACCURACY",
+      error: "Unable to verify your exact location. Please move to an open area and retry.",
+    };
+  }
+  if (Number.isFinite(timestamp) && Math.abs(Date.now() - timestamp) > MAX_GPS_AGE_MS) {
+    return {
+      ok: false,
+      status: 400,
+      code: "STALE_LOCATION",
+      error: "Location timestamp is stale. Please refresh your GPS location and retry.",
+    };
+  }
+  return { ok: true, lat, lng, accuracy, timestamp: Number.isFinite(timestamp) ? timestamp : Date.now() };
+}
+
+async function resolveEmployeeWorksite(tenantPool: any, companyId: number, employeeId: number) {
+  await ensureAttendanceApprovalColumns(tenantPool);
+  const res = await tenantPool.query(
+    `SELECT ce.customer_id, c.name AS customer_name, c.address AS customer_address,
+            cs.id AS supervisor_id, cs.name AS supervisor_name,
+            cs.worksite AS worksite_name, cs.worksite_address,
+            cs.latitude, cs.longitude, COALESCE(cs.allowed_radius, 200) AS allowed_radius
+     FROM customer_employees ce
+     LEFT JOIN customers c ON c.id = ce.customer_id
+     LEFT JOIN customer_supervisors cs
+       ON cs.customer_id = ce.customer_id AND cs.company_id = ce.company_id
+     WHERE ce.employee_id = $1 AND ce.company_id = $2
+     ORDER BY cs.id ASC
+     LIMIT 1`,
+    [employeeId, companyId],
+  );
+  const row = res.rows[0];
+  if (!row || !row.supervisor_id) return null;
+  return {
+    customerId: Number(row.customer_id),
+    customerName: row.customer_name || "",
+    supervisorId: Number(row.supervisor_id),
+    supervisorName: row.supervisor_name || "",
+    worksiteId: Number(row.supervisor_id),
+    worksiteName: row.worksite_name || row.customer_name || "Assigned Worksite",
+    siteAddress: row.worksite_address || row.customer_address || "",
+    latitude: row.latitude != null ? Number(row.latitude) : null,
+    longitude: row.longitude != null ? Number(row.longitude) : null,
+    allowedRadius: Number(row.allowed_radius || 200),
+  };
+}
+
+router.get("/attendance/worksite", async (req, res): Promise<void> => {
+  const auth = requireEmployee(req, res);
+  if (!auth) return;
+  try {
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    const worksite = await resolveEmployeeWorksite(tenantPool, auth.companyId, auth.employeeId);
+    if (!worksite) {
+      res.status(404).json({
+        code: "NO_SUPERVISOR",
+        error: "No Supervisor or Worksite is assigned to your account. Please contact your administrator.",
+      });
+      return;
+    }
+    res.json({ worksite });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message ?? "Failed to retrieve worksite" });
+  }
+});
+
 router.post("/attendance/clock-in", async (req, res): Promise<void> => {
   const auth = requireEmployee(req, res);
   if (!auth) return;
-  const { location, notes } = req.body || {};
+
+  const gps = validateGpsPayload(req.body);
+  if (!gps.ok) {
+    res.status(gps.status).json({ code: gps.code, error: gps.error });
+    return;
+  }
+
+  const { dayType, clockInTime } = req.body || {};
+  const now = new Date();
+  const displayTime =
+    clockInTime ||
+    now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+
   try {
-    const existing = await pool.query(
-      `SELECT id, check_in_time FROM employee_attendance
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    const existing = await tenantPool.query(
+      `SELECT id, clock_in_time, check_in_time FROM employee_attendance
        WHERE company_id = $1 AND employee_id = $2 AND attendance_date = CURRENT_DATE
        ORDER BY id DESC LIMIT 1`,
       [auth.companyId, auth.employeeId],
     );
-    if (existing.rows[0]?.check_in_time) {
-      res.status(400).json({ error: "You have already clocked in today" });
+    if (existing.rows[0]?.clock_in_time || existing.rows[0]?.check_in_time) {
+      res.status(400).json({ code: "DUPLICATE_CLOCK_IN", error: "You have already clocked in today." });
       return;
     }
-    const result = await pool.query(
-      `INSERT INTO employee_attendance
-        (company_id, employee_id, attendance_date, check_in_time, status, check_in_location, check_in_notes, source)
-       VALUES ($1, $2, CURRENT_DATE, NOW(), 'present', $3, $4, 'mobile')
-       RETURNING *`,
-      [auth.companyId, auth.employeeId, location || null, notes || null],
+
+    const worksite = await resolveEmployeeWorksite(tenantPool, auth.companyId, auth.employeeId);
+    if (!worksite) {
+      res.status(403).json({
+        code: "NO_SUPERVISOR",
+        error: "No Supervisor or Worksite is assigned to your account. Please contact your administrator.",
+      });
+      return;
+    }
+    if (worksite.latitude == null || worksite.longitude == null) {
+      res.status(400).json({
+        code: "WORKSITE_UNAVAILABLE",
+        error: "Your assigned Worksite is currently unavailable. Please contact your administrator.",
+      });
+      return;
+    }
+
+    const distance = Math.round(
+      haversineDistanceMeters(gps.lat, gps.lng, worksite.latitude, worksite.longitude),
     );
-    res.status(201).json({ success: true, message: "Clock-in recorded successfully", record: result.rows[0] });
+    if (distance > worksite.allowedRadius) {
+      res.status(403).json({
+        code: "OUTSIDE_WORKSITE",
+        distance,
+        allowedRadius: worksite.allowedRadius,
+        error: "You are outside your assigned worksite. Please reach your authorized worksite to Clock In.",
+      });
+      return;
+    }
+
+    const result = await tenantPool.query(
+      `INSERT INTO employee_attendance
+        (company_id, employee_id, attendance_date, clock_in_time, check_in_time, status, day_type,
+         customer_id, supervisor_id, worksite_id, worksite_name, worksite_address,
+         worksite_latitude, worksite_longitude, allowed_radius,
+         clock_in_latitude, clock_in_longitude, clock_in_accuracy, clock_in_distance,
+         clock_in_verified, location_status, approval_status, source)
+       VALUES ($1, $2, CURRENT_DATE, $3, NOW(), 'present', $4,
+               $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, TRUE, 'VERIFIED', 'PENDING', 'mobile')
+       RETURNING *`,
+      [
+        auth.companyId,
+        auth.employeeId,
+        displayTime,
+        dayType || "Normal Day",
+        worksite.customerId,
+        worksite.supervisorId,
+        worksite.worksiteId,
+        worksite.worksiteName,
+        worksite.siteAddress,
+        worksite.latitude,
+        worksite.longitude,
+        worksite.allowedRadius,
+        gps.lat,
+        gps.lng,
+        gps.accuracy,
+        distance,
+      ],
+    );
+
+    res.status(201).json({
+      success: true,
+      message: "Location verified successfully. Clock In completed.",
+      distance,
+      allowedRadius: worksite.allowedRadius,
+      record: result.rows[0],
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message ?? "Failed to clock in" });
   }
@@ -2237,30 +2466,98 @@ router.post("/attendance/clock-in", async (req, res): Promise<void> => {
 router.post("/attendance/clock-out", async (req, res): Promise<void> => {
   const auth = requireEmployee(req, res);
   if (!auth) return;
-  const { location, notes } = req.body || {};
+
+  const gps = validateGpsPayload(req.body);
+  if (!gps.ok) {
+    res.status(gps.status).json({ code: gps.code, error: gps.error });
+    return;
+  }
+
+  const { clockOutTime, normalHours, overtimeHours } = req.body || {};
+  const now = new Date();
+  const displayTime =
+    clockOutTime ||
+    now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+
   try {
-    const existing = await pool.query(
-      `SELECT id, check_in_time, check_out_time FROM employee_attendance
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(auth.companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    const existing = await tenantPool.query(
+      `SELECT id, clock_in_time, check_in_time, clock_out_time, check_out_time,
+              worksite_latitude, worksite_longitude, allowed_radius
+       FROM employee_attendance
        WHERE company_id = $1 AND employee_id = $2 AND attendance_date = CURRENT_DATE
        ORDER BY id DESC LIMIT 1`,
       [auth.companyId, auth.employeeId],
     );
-    if (!existing.rows[0]) {
-      res.status(400).json({ error: "You must clock in before clocking out" });
+    const row = existing.rows[0];
+    if (!row || (!row.clock_in_time && !row.check_in_time)) {
+      res.status(400).json({ code: "NO_CLOCK_IN", error: "You must Clock In before Clocking Out." });
       return;
     }
-    if (existing.rows[0].check_out_time) {
-      res.status(400).json({ error: "You have already clocked out today" });
+    if (row.clock_out_time || row.check_out_time) {
+      res.status(400).json({ code: "DUPLICATE_CLOCK_OUT", error: "You have already clocked out today." });
       return;
     }
-    const result = await pool.query(
+
+    const worksite = await resolveEmployeeWorksite(tenantPool, auth.companyId, auth.employeeId);
+    const siteLat = row.worksite_latitude != null ? Number(row.worksite_latitude) : worksite?.latitude;
+    const siteLng = row.worksite_longitude != null ? Number(row.worksite_longitude) : worksite?.longitude;
+    const allowedRadius = Number(row.allowed_radius || worksite?.allowedRadius || 200);
+
+    if (siteLat == null || siteLng == null) {
+      res.status(400).json({
+        code: "WORKSITE_UNAVAILABLE",
+        error: "Your assigned Worksite is currently unavailable. Please contact your administrator.",
+      });
+      return;
+    }
+
+    const distance = Math.round(haversineDistanceMeters(gps.lat, gps.lng, siteLat, siteLng));
+    if (distance > allowedRadius) {
+      res.status(403).json({
+        code: "OUTSIDE_WORKSITE",
+        distance,
+        allowedRadius,
+        error: "You are outside your assigned worksite. Please reach your authorized worksite to Clock Out.",
+      });
+      return;
+    }
+
+    const result = await tenantPool.query(
       `UPDATE employee_attendance
-       SET check_out_time = NOW(), check_out_location = $1, check_out_notes = $2, updated_at = NOW()
-       WHERE id = $3
+       SET clock_out_time = $1,
+           check_out_time = NOW(),
+           clock_out_latitude = $2,
+           clock_out_longitude = $3,
+           clock_out_accuracy = $4,
+           clock_out_distance = $5,
+           clock_out_verified = TRUE,
+           normal_hours = COALESCE($6, normal_hours),
+           overtime_hours = COALESCE($7, overtime_hours)
+       WHERE id = $8
        RETURNING *`,
-      [location || null, notes || null, existing.rows[0].id],
+      [
+        displayTime,
+        gps.lat,
+        gps.lng,
+        gps.accuracy,
+        distance,
+        normalHours ?? null,
+        overtimeHours ?? null,
+        row.id,
+      ],
     );
-    res.json({ success: true, message: "Clock-out recorded successfully", record: result.rows[0] });
+
+    res.json({
+      success: true,
+      message: "Location verified successfully. Clock Out completed.",
+      distance,
+      allowedRadius,
+      record: result.rows[0],
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message ?? "Failed to clock out" });
   }
@@ -3185,6 +3482,27 @@ async function ensureAttendanceApprovalColumns(tenantPool: any): Promise<void> {
     `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_to TEXT`,
     `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite TEXT`,
     `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS day_type TEXT DEFAULT 'Normal'`,
+    `ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS worksite_address TEXT`,
+    `ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION`,
+    `ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION`,
+    `ALTER TABLE customer_supervisors ADD COLUMN IF NOT EXISTS allowed_radius DOUBLE PRECISION DEFAULT 200`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite_id INTEGER`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite_name TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite_address TEXT`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite_latitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite_longitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS allowed_radius DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_latitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_longitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_accuracy DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_distance DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_in_verified BOOLEAN DEFAULT FALSE`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_latitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_longitude DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_accuracy DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_distance DOUBLE PRECISION`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS clock_out_verified BOOLEAN DEFAULT FALSE`,
+    `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS location_status TEXT`,
   ];
   for (const sql of statements) {
     await tenantPool.query(sql).catch(() => undefined);
@@ -3329,6 +3647,8 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
               COALESCE(c.name, ea.worksite, 'Assigned Site') AS customer_name,
               ea.id AS attendance_id, ea.attendance_date, ea.status AS attendance_status,
               ea.clock_in_time, ea.clock_out_time, ea.normal_hours, ea.overtime_hours,
+              ea.worksite_name, ea.clock_in_verified, ea.clock_out_verified,
+              ea.clock_in_distance, ea.clock_out_distance, ea.location_status,
               COALESCE(ea.approval_status, 'PENDING') AS approval_status
        FROM employees e
        LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = e.company_id
@@ -3339,7 +3659,7 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
          AND COALESCE(e.is_deleted, 0) = 0
          AND (
            ea.supervisor_id = $3
-           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
+           
            OR EXISTS (
              SELECT 1 FROM quotations q
              WHERE q.company_id = e.company_id
@@ -3371,11 +3691,8 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
        INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
        LEFT JOIN customer_employees ce ON ce.employee_id = e.id AND ce.company_id = ea.company_id
        WHERE ea.company_id = $1
-         AND (
-           ea.supervisor_id = $3
-           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
-         )`,
-      [sup.companyId, sup.customerId, sup.supervisorId],
+         AND ea.supervisor_id = $2`,
+      [sup.companyId, sup.supervisorId],
     );
     const counts = countsRes.rows[0] || {};
 
@@ -3401,6 +3718,12 @@ router.get("/supervisor/dashboard", async (req, res): Promise<void> => {
         clockOutTime: r.clock_out_time,
         totalHours: Number(r.normal_hours || 0) + Number(r.overtime_hours || 0),
         approvalStatus: r.attendance_id ? r.approval_status : "NOT_SUBMITTED",
+        worksiteName: r.worksite_name || r.customer_name || "Assigned Site",
+        clockInVerified: Boolean(r.clock_in_verified),
+        clockOutVerified: Boolean(r.clock_out_verified),
+        clockInDistance: r.clock_in_distance != null ? Number(r.clock_in_distance) : null,
+        clockOutDistance: r.clock_out_distance != null ? Number(r.clock_out_distance) : null,
+        locationStatus: r.location_status || "UNVERIFIED",
       })),
     });
   } catch (err: any) {
@@ -3446,8 +3769,10 @@ router.get("/supervisor/timesheets", async (req, res): Promise<void> => {
               ea.rejection_reason,
               COALESCE(ea.work_from, ea.attendance_date::text) AS work_from,
               COALESCE(ea.work_to, ea.attendance_date::text) AS work_to,
-              COALESCE(ea.worksite, c.name, 'On-Site') AS worksite,
+              COALESCE(ea.worksite_name, ea.worksite, c.name, 'On-Site') AS worksite,
               COALESCE(ea.day_type, 'Normal') AS day_type,
+              ea.clock_in_verified, ea.clock_out_verified,
+              ea.clock_in_distance, ea.clock_out_distance, ea.location_status,
               e.id AS employee_id, e.employee_id AS employee_code, e.name AS employee_name
        FROM employee_attendance ea
        INNER JOIN employees e ON e.id = ea.employee_id AND COALESCE(e.is_deleted, 0) = 0
@@ -3456,7 +3781,7 @@ router.get("/supervisor/timesheets", async (req, res): Promise<void> => {
        WHERE ea.company_id = $1
          AND (
            ea.supervisor_id = $3
-           OR (ea.supervisor_id IS NULL AND ce.customer_id = $2)
+           
            OR EXISTS (
              SELECT 1 FROM quotations q
              WHERE q.company_id = ea.company_id
@@ -3503,6 +3828,11 @@ router.get("/supervisor/timesheets", async (req, res): Promise<void> => {
         otTotal,
         dayType: r.day_type,
         totalHours,
+        clockInVerified: Boolean(r.clock_in_verified),
+        clockOutVerified: Boolean(r.clock_out_verified),
+        clockInDistance: r.clock_in_distance != null ? Number(r.clock_in_distance) : null,
+        clockOutDistance: r.clock_out_distance != null ? Number(r.clock_out_distance) : null,
+        locationStatus: r.location_status || "UNVERIFIED",
       };
     });
 

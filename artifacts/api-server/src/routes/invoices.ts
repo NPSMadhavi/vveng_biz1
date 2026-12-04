@@ -19,6 +19,11 @@ import { postInvoiceJE, reverseInvoiceJE } from "../lib/invoice-auto-post.js";
 import { postARPaymentJE, reverseARPaymentJE } from "../lib/invoice-payment-je.js";
 import { assertPeriodWritable } from "../lib/financial-year.js";
 import {
+  getCreditNoteTotalsByInvoice,
+  getCreditNoteTotalForInvoice,
+  recomputeInvoiceStatusWithCredits,
+} from "../lib/invoice-credits.js";
+import {
   deductInvoiceStock,
   restoreInvoiceStock,
   syncInvoiceStock,
@@ -318,10 +323,14 @@ router.get("/invoices", async (req, res): Promise<void> => {
     }
   }
 
+  const creditsByInvoice = await getCreditNoteTotalsByInvoice(companyId, visible.map((d) => d.invNumber));
   const withBalances = visible.map(d => {
     const paidAmount = paymentsByInvoice[d.id] ?? 0;
-    const balance = ["cancelled", "void"].includes(d.status) ? 0 : Math.max(0, d.totalAmount - paidAmount);
-    return { ...d, paidAmount, balance };
+    const creditNoteAmount = creditsByInvoice[String(d.invNumber || "").trim().toUpperCase()] ?? 0;
+    const netTotalAmount = Math.max(0, d.totalAmount - creditNoteAmount);
+    const balance = ["cancelled", "void"].includes(d.status) ? 0 : Math.max(0, d.totalAmount - creditNoteAmount - paidAmount);
+    return { ...d, paidAmount, creditNoteAmount, netTotalAmount, balance };
+    // balance returned above
   });
 
   res.json(await withUsernames(withBalances));
@@ -481,8 +490,11 @@ router.post("/invoices", async (req, res): Promise<void> => {
     );
   }
 
+  const [custInv] = doc.customerName && doc.companyId
+    ? await db.select({ invoiceTerms: customersTable.invoiceTerms }).from(customersTable).where(and(eq(customersTable.companyId, doc.companyId), ilike(customersTable.name, doc.customerName)))
+    : [];
   logAudit({ req, action: "create", entityType: "invoice", entityId: doc.id, entityLabel: doc.invNumber });
-  res.status(201).json({ ...parseDoc(doc), deliveryOrderNumber, stockApply });
+  res.status(201).json({ ...parseDoc(doc), customerInvoiceTerms: custInv?.invoiceTerms || null, deliveryOrderNumber, stockApply });
 });
 
 async function getPaymentsForInvoice(invoiceId: number) {
@@ -496,20 +508,21 @@ function parsePayment(p: any) {
 }
 
 async function recomputeInvoiceStatus(invoiceId: number): Promise<void> {
-  const [inv] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, invoiceId));
-  if (!inv || inv.status === "void" || inv.status === "draft") return;
+  await recomputeInvoiceStatusWithCredits(invoiceId);
+  return;
+
 
   const payments = await getPaymentsForInvoice(invoiceId);
   const paidAmount = payments.reduce((s, p) => s + parseFloat(p.amount ?? "0"), 0);
-  const totalAmount = parseFloat(inv.totalAmount ?? "0");
+
 
   let newStatus: string;
-  if (paidAmount >= totalAmount - 0.005) newStatus = "paid";
-  else if (paidAmount > 0.004) newStatus = "partial";
-  else newStatus = inv.status === "sent" ? "sent" : "confirmed";
+  // dead code removed
 
-  if (newStatus !== inv.status) {
-    await db.update(invoicesTable).set({ status: newStatus }).where(eq(invoicesTable.id, invoiceId));
+
+
+  // status synced by recomputeInvoiceStatusWithCredits
+  if (false) {
   }
 }
 
@@ -518,12 +531,18 @@ async function getInvoicePaymentSnapshot(invoiceId: number) {
   if (!doc) return null;
   const payments = await getPaymentsForInvoice(invoiceId);
   const paidAmount = payments.reduce((s, p) => s + parseFloat(p.amount ?? "0"), 0);
+
   const totalAmount = parseFloat(doc.totalAmount ?? "0");
-  const balance = Math.max(0, totalAmount - paidAmount);
+  const creditNoteAmount = await getCreditNoteTotalForInvoice(doc.companyId, doc.invNumber);
+
+  const netTotalAmount = Math.max(0, totalAmount - creditNoteAmount);
+  const balance = ["cancelled", "void"].includes(doc.status) ? 0 : Math.max(0, totalAmount - creditNoteAmount - paidAmount);
   return {
     ...parseDoc(doc),
     payments: payments.map(parsePayment),
     paidAmount,
+    creditNoteAmount,
+    netTotalAmount,
     balance,
   };
 }
@@ -549,13 +568,23 @@ router.get("/invoices/:id", async (req, res): Promise<void> => {
 
   const payments = await getPaymentsForInvoice(id);
   const paidAmount = payments.reduce((s, p) => s + parseFloat(p.amount ?? "0"), 0);
-  const totalAmount = parseFloat(doc.totalAmount ?? "0");
-  const balance = Math.max(0, totalAmount - paidAmount);
 
+  const totalAmount = parseFloat(doc.totalAmount ?? "0");
+  const creditNoteAmount = await getCreditNoteTotalForInvoice(doc.companyId, doc.invNumber);
+
+  const netTotalAmount = Math.max(0, totalAmount - creditNoteAmount);
+  const balance = ["cancelled", "void"].includes(doc.status) ? 0 : Math.max(0, totalAmount - creditNoteAmount - paidAmount);
+
+  const [custInv] = doc.customerName && doc.companyId
+    ? await db.select({ invoiceTerms: customersTable.invoiceTerms }).from(customersTable).where(and(eq(customersTable.companyId, doc.companyId), ilike(customersTable.name, doc.customerName)))
+    : [];
   res.json({
     ...parseDoc(doc),
+    customerInvoiceTerms: custInv?.invoiceTerms || null,
     payments: payments.map(parsePayment),
     paidAmount,
+    creditNoteAmount,
+    netTotalAmount,
     balance,
   });
 });
@@ -737,8 +766,11 @@ router.put("/invoices/:id", async (req, res): Promise<void> => {
     );
   }
 
+  const [custInv] = updated.customerName && updated.companyId
+    ? await db.select({ invoiceTerms: customersTable.invoiceTerms }).from(customersTable).where(and(eq(customersTable.companyId, updated.companyId), ilike(customersTable.name, updated.customerName)))
+    : [];
   logAudit({ req, action: isNewlyConfirmed ? "status:confirmed" : "update", entityType: "invoice", entityId: id, entityLabel: updated.invNumber });
-  res.json({ ...parseDoc(updated), deliveryOrderNumber, stockApply });
+  res.json({ ...parseDoc(updated), customerInvoiceTerms: custInv?.invoiceTerms || null, deliveryOrderNumber, stockApply });
 });
 
 router.post("/invoices/:id/void", async (req, res): Promise<void> => {
@@ -803,8 +835,11 @@ router.post("/invoices/:id/knock-off", async (req, res): Promise<void> => {
   const companyId = existing.companyId;
   const existingPayments = await getPaymentsForInvoice(id);
   const alreadyPaid = existingPayments.reduce((s, p) => s + parseFloat(p.amount ?? "0"), 0);
+
   const totalAmount = parseFloat(existing.totalAmount ?? "0");
-  const balance = Math.max(0, totalAmount - alreadyPaid);
+  const creditNoteAmount = await getCreditNoteTotalForInvoice(companyId, existing.invNumber);
+
+  const balance = Math.max(0, totalAmount - creditNoteAmount - alreadyPaid);
 
   const today = new Date().toISOString().split("T")[0];
 

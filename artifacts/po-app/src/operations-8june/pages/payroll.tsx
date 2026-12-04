@@ -1473,10 +1473,7 @@ export default function PayrollPage() {
                   const employee = employees.find((e) => Number(e.id) === Number(config.employeeId));
                   const monthlySalary = parseFloat(config.baseSalary) || 0;
                   const processed = isConfigProcessed(config);
-                  const canDownloadPayslip = hasProcessedPayrollForEmployee(
-                    config.employeeId,
-                    payrollRecords
-                  );
+                  const canDownloadPayslip = processed;
                   return (
                     <TableRow
                       key={config.id}

@@ -37,6 +37,7 @@ import aiFormatRouter from "./ai/format-invoice";
 import aiFormatTextRouter from "./ai/format-text";
 import aiGenerateEmailRouter from "./ai/generate-email";
 import creditNotesRouter from "./credit-notes";
+import worksitesRouter from "./worksites";
 import debitNotesRouter from "./debit-notes";
 import proformaInvoicesRouter from "./proforma-invoices";
 import vendorProformaInvoicesRouter from "./vendor-proforma-invoices";
@@ -54,8 +55,11 @@ import posSalesRouter from "./pos-sales";
 import superadminRouter from "./superadmin.js";
 import billingRouter from "./billing.js";
 import { enforceAssignedModules } from "../lib/module-guard.js";
+import { autoAuditMiddleware } from "../lib/audit";
 
 const router: IRouter = Router();
+
+router.use(autoAuditMiddleware);
 
 router.use(superadminRouter);
 router.use(billingRouter);
@@ -101,6 +105,7 @@ router.use(aiFormatRouter);
 router.use(aiFormatTextRouter);
 router.use(aiGenerateEmailRouter);
 router.use(creditNotesRouter);
+router.use(worksitesRouter);
 router.use(debitNotesRouter);
 router.use(proformaInvoicesRouter);
 router.use(vendorProformaInvoicesRouter);

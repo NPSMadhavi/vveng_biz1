@@ -38,6 +38,7 @@ import { DirectoryPickerButton } from "@/components/directory-picker-button";
 import { CurrencyMismatchDialog } from "@/components/currency-mismatch-dialog";
 import { generateSalesOrder_PDF } from "@/lib/pdf";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { StockItemPickerDialog, type StockItemSelection } from "@/components/stock-item-picker-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CURRENCIES, normalizeCurrency, formatCurrency as formatCurrencySafe } from "@/lib/currencies";
@@ -110,6 +111,7 @@ export default function SalesOrderEdit() {
     query: { queryKey: getGetSalesOrderQueryKey(id), enabled: !!id },
   });
   const attachment = useVoucherAttachment({
+    label: "Upload Sales Order",
     storedPath: (doc as any)?.attachmentPath,
     storedName: (doc as any)?.attachmentName,
     viewHref: id ? `/api/sales-orders/${id}/attachment` : undefined,
@@ -207,7 +209,7 @@ export default function SalesOrderEdit() {
   const { fields, append, remove, update, insert } = useFieldArray({ control: form.control, name: "items" });
   const updateMutation = useUpdateSalesOrder();
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   useEffect(() => {
     if (isOverseas) form.setValue("tax", 0);
@@ -703,21 +705,7 @@ export default function SalesOrderEdit() {
           </div>
 
           
-          {isManpower && (
-              <ManpowerRequirementsCard
-                control={form.control}
-                hideSource
-                onAddLine={(line) => {
-                  const current = form.getValues("items") || [];
-                  const onlyBlank = current.length === 1
-                    && (current[0] as any)?.type !== "section"
-                    && !String(current[0]?.description || "").trim()
-                    && !String(current[0]?.partNumber || "").trim();
-                  if (onlyBlank) update(0, { ...current[0], ...line });
-                  else append(line);
-                }}
-              />
-            )}
+
             {isManpower && (
               <ManpowerCustomerBillingRatesCard control={form.control} />
             )}
@@ -750,7 +738,7 @@ export default function SalesOrderEdit() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (Number(docSettings?.gstRate ?? 9) || 9));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, docSettings));
                       }}
                     />
                   </div>

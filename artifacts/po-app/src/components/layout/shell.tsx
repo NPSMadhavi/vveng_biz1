@@ -807,9 +807,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <NavItem href="/manpower/suppliers/purchase-orders" icon={FileText} active={location.startsWith("/manpower/suppliers/purchase-orders")} inGroup>
             Purchase order
           </NavItem>
-          <NavItem href="/manpower/suppliers/timesheets" icon={Clock} active={location.startsWith("/manpower/suppliers/timesheets")} inGroup>
-            Time Sheet Management
-          </NavItem>
           <NavItem href="/manpower/suppliers/vendor-invoices" icon={FileInput} active={location.startsWith("/manpower/suppliers/vendor-invoices")} inGroup>
             Vendor Invoice
           </NavItem>
@@ -829,6 +826,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <NavItem href="/manpower/customers/tax-invoices" icon={Receipt} active={location.startsWith("/manpower/customers/tax-invoices")} inGroup>
             Tax Invoice
           </NavItem>
+          {hasModuleAccess("credit_notes") && (
+            <NavItem href="/credit-notes" icon={FileMinus} active={location.startsWith("/credit-notes")} inGroup>
+              Credit Note
+            </NavItem>
+          )}
         </TxnBranch>
       </NavGroup>
 
@@ -933,11 +935,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {hasModuleAccess("customers") && (
           <NavItem href="/customers" icon={Users2} active={location.startsWith("/customers")} inGroup>
             Customers
-          </NavItem>
-        )}
-        {hasModuleAccess("customers") && businessType !== "non_trading" && (
-          <NavItem href="/sales-persons" icon={UserCheck} active={location.startsWith("/sales-persons")} inGroup>
-            Sales Person
           </NavItem>
         )}
         {hasModuleAccess("address_book") && (

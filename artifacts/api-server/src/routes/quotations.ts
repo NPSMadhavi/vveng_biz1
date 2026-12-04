@@ -5,6 +5,7 @@ import { nextDocNumber } from "../lib/running-numbers.js";
 import { logAudit } from "../lib/audit.js";
 import { postVendorInvoiceJE } from "../lib/vendor-invoice-auto-post.js";
 import { softDeleteById } from "../lib/soft-delete.js";
+import { applyVoucherAttachment, sendVoucherFile, VOUCHER_UPLOAD_FOLDERS } from "../lib/operations-upload.js";
 
 declare module "express-session" {
   interface SessionData {
@@ -162,6 +163,7 @@ router.post("/quotations", async (req, res): Promise<void> => {
 
   try {
     const qtNumber = await nextDocNumber("qt", companyId);
+    const attachment = await applyVoucherAttachment(req.body, VOUCHER_UPLOAD_FOLDERS.salesQuotation);
 
     const [doc] = await db.insert(quotationsTable).values({
       qtNumber, companyId: req.session.companyId!, customerName, customerAddress, customerContact,
@@ -175,14 +177,27 @@ router.post("/quotations", async (req, res): Promise<void> => {
       totalAmount: totalAmount.toFixed(2), status: createdStatus, createdBy: req.session.userId!,
       termsAndConditions, deliveryInstructions, customerNote, authorisedSignature,
       manpowerDetails: manpowerDetails && typeof manpowerDetails === "object" ? manpowerDetails : null,
+      ...attachment,
     }).returning();
     await upsertCustomerByName(companyId, customerName, customerAddress, customerContact, customerContactEmail);
+    const [custQt] = customerName && companyId
+      ? await db.select({ quotationTerms: customersTable.quotationTerms }).from(customersTable).where(and(eq(customersTable.companyId, companyId), ilike(customersTable.name, customerName)))
+      : [];
     logAudit({ req, action: "create", entityType: "quotation", entityId: doc.id, entityLabel: doc.qtNumber });
-    res.status(201).json(parseDoc(doc));
+    res.status(201).json({ ...parseDoc(doc), customerQuotationTerms: custQt?.quotationTerms || null });
   } catch (error: any) {
     console.error("Error creating quotation:", error);
     res.status(500).json({ error: error.message || "Failed to create quotation" });
   }
+});
+
+router.get("/quotations/:id/attachment", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res)) return;
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid ID" }); return; }
+  const [doc] = await db.select().from(quotationsTable).where(eq(quotationsTable.id, id));
+  if (!doc) { res.status(404).json({ error: "Quotation not found" }); return; }
+  sendVoucherFile(res, doc.attachmentPath, VOUCHER_UPLOAD_FOLDERS.salesQuotation, doc.attachmentName);
 });
 
 router.get("/quotations/:id", async (req, res): Promise<void> => {
@@ -274,10 +289,15 @@ router.put("/quotations/:id", async (req, res): Promise<void> => {
     updateData.status = status;
   }
 
+  Object.assign(updateData, await applyVoucherAttachment(req.body, VOUCHER_UPLOAD_FOLDERS.salesQuotation, existing.attachmentPath));
+
   const [updated] = await db.update(quotationsTable).set(updateData).where(eq(quotationsTable.id, id)).returning();
   if (!updated) { res.status(404).json({ error: "Quotation not found" }); return; }
+  const [custQt] = updated.customerName && updated.companyId
+    ? await db.select({ quotationTerms: customersTable.quotationTerms }).from(customersTable).where(and(eq(customersTable.companyId, updated.companyId), ilike(customersTable.name, updated.customerName)))
+    : [];
   logAudit({ req, action: updateData.status ? `status:${updateData.status}` : "update", entityType: "quotation", entityId: id, entityLabel: updated.qtNumber });
-  res.json(parseDoc(updated));
+  res.json({ ...parseDoc(updated), customerQuotationTerms: custQt?.quotationTerms || null });
 });
 
 router.post("/quotations/:id/mark-sent", async (req, res): Promise<void> => {

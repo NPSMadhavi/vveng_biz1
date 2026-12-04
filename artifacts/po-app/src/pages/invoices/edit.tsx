@@ -1,5 +1,5 @@
 import { useDocNav } from "@/lib/doc-nav";
-import { blankManpowerLine, emptyInvoiceManpower, invoiceManpowerSchema, ManpowerInvoiceWorkLocation, ManpowerLineItemsTable, quotationLineAmount } from "@/components/manpower-quotation-fields";
+import { blankManpowerLine, emptyInvoiceManpower, invoiceManpowerSchema, ManpowerInvoiceWorkLocation, ManpowerLineItemsTable, ManpowerCustomerBillingRatesCard, quotationLineAmount } from "@/components/manpower-quotation-fields";
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useForm, useFieldArray, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,6 +10,7 @@ import { useGetInvoice, useUpdateInvoice, getGetInvoiceQueryKey, getListInvoices
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
+import { AdditionalInfoTextarea } from "@/components/document-additional-info-fields";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -47,6 +48,7 @@ import { generateInvoice_PDF } from "@/lib/pdf";
 import { generateInvoicePdfSmart } from "@/lib/report-designer/api";
 import { deliveryOrderAttachmentNames, deliveryOrderPdfAttachments, invoiceEmailBody, markDeliveryOrdersSent, useInvoiceDeliveryOrders } from "@/lib/invoice-delivery-order-email";
 import { useAuth } from "@/contexts/auth-context";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { useSalesPersons } from "@/hooks/use-sales-persons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { invalidateDocumentList } from "@/lib/invalidate-document-lists";
@@ -236,7 +238,7 @@ export default function InvoiceEdit() {
         authorisedSignature: (doc as any).authorisedSignature || "",
         currency: doc.currency || "SGD",
         status: doc.status as any,
-        tax: derivedTaxPct,
+        tax: isCompanyGstRegistered(selectedCompany) ? derivedTaxPct : 0,
         discountAmount: Number((doc as any).discountAmount) || 0,
         isPrivate: (doc as any).isPrivate ?? false,
         poRefNo: (doc as any).poRefNo || "",
@@ -383,7 +385,7 @@ export default function InvoiceEdit() {
         customerNote: so.customerNote || current.customerNote,
         authorisedSignature: so.authorisedSignature || current.authorisedSignature,
         currency: so.currency || current.currency,
-        tax: taxPct,
+        tax: isCompanyGstRegistered(selectedCompany) ? taxPct : 0,
         discountAmount: disc,
         soNumber: so.soNumber || raw.trim(),
         soId: Number(so.id) || null,
@@ -501,7 +503,7 @@ export default function InvoiceEdit() {
 
   const updateMutation = useUpdateInvoice();
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   useEffect(() => {
     if (isOverseas) form.setValue("tax", 0);
@@ -1056,6 +1058,40 @@ export default function InvoiceEdit() {
             </div>
           )}
 
+          {isManpower ? (
+            <>
+              <ManpowerCustomerBillingRatesCard control={form.control} />
+              <Card>
+                <div className="p-4 flex justify-end bg-muted/20">
+                  {(() => {
+                    const mpTaxable =
+                      ((form.watch("manpowerDetails.customerBillingRates") as any[]) || []).reduce(
+                        (sum, r) => sum + (Number(r?.workers) || 0) * (Number(r?.rate) || 0),
+                        0,
+                      ) || subtotal;
+                    const mpGst = mpTaxable * (taxPercent / 100);
+                    const mpTotal = mpTaxable + mpGst;
+                    return (
+                      <div className="w-72 space-y-2 text-sm">
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Taxable</span>
+                          <span>{fmt(mpTaxable)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">GST ({taxPercent}%)</span>
+                          <span>{fmt(mpGst)}</span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-base border-t pt-2">
+                          <span>Total</span>
+                          <span>{fmt(mpTotal)}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </Card>
+            </>
+          ) : (
           <Card className="overflow-hidden">
             <CardHeader className="pb-4 bg-muted/20 border-b">
               <div className="flex items-center justify-between">
@@ -1082,7 +1118,7 @@ export default function InvoiceEdit() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (Number(docSettings?.gstRate ?? 9) || 9));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, docSettings));
                       }}
                     />
                   </div>
@@ -1369,90 +1405,21 @@ export default function InvoiceEdit() {
               </div>
             </CardContent>
           </Card>
+          )}
 
           <Card>
             <CardHeader className="pb-4"><CardTitle className="text-lg">Additional Information</CardTitle></CardHeader>
             <CardContent className="space-y-4">
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-stretch">
+              <div className="grid grid-cols-1 gap-4 items-stretch">
 <FormField control={form.control} name="termsAndConditions" render={({ field }) => (
                   <FormItem className="flex flex-col">
-                    <FormLabel>Terms & Conditions</FormLabel>
                     <FormControl>
-                      <Textarea
- value={field.value ?? ""}
- onChange={field.onChange}
-                        
- rows={4}
- className="min-h-[96px] resize-y"
-                      />
+                      <AdditionalInfoTextarea value={field.value} onChange={field.onChange} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
-
-                <FormField control={form.control} name="authorisedSignature" render={({ field }) => {
-                  const inputRef = useRef<HTMLInputElement>(null);
-                  const [uploading, setUploading] = useState(false);
-
-                  const handleFile = async (file: File) => {
-                    setUploading(true);
-                    try {
-                      field.onChange(await processSignatureFile(file));
-                    } catch {
-                      // invalid type or read failure — ignore
-                    } finally {
-                      setUploading(false);
-                    }
-                  };
-
-                  return (
-                    <FormItem className="flex flex-col">
-                      <FormLabel>Authorised Signature</FormLabel>
-                      <FormControl>
-                        <div className="flex flex-col border rounded-lg p-3 bg-muted/10 min-h-[96px]">
-                          <div className="flex items-center gap-4 flex-1">
-                            {field.value ? (
-                              <div className="relative group border rounded overflow-hidden bg-white p-2">
-                                <img src={field.value} alt="Authorised Signature" className="h-16 object-contain" />
-                                <button
- type="button"
- onClick={() => field.onChange("")}
- className="absolute top-1 right-1 bg-black/50 rounded-full p-1 hover:bg-black/70 transition-colors"
-                                >
-                                  <X className="h-3 w-3 text-white" />
-                                </button>
-                              </div>
-                            ) : (
-                              <Button
- type="button"
- variant="outline"
- onClick={() => inputRef.current?.click()}
- className="gap-2 text-xs"
- disabled={uploading}
-                              >
-                                <Upload className="h-4 w-4" /> {uploading ? "Uploading..." : "Upload Signature"}
-                              </Button>
-                            )}
-                            <input
- ref={inputRef}
- type="file"
- accept={SIGNATURE_FILE_ACCEPT}
- className="hidden"
- onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) void handleFile(f);
-                                e.target.value = "";
-                              }}
-                            />
-                          </div>
-                          <p className="text-[10px] text-muted-foreground mt-2">Appears at the bottom of the invoice PDF above the sign-off line.</p>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  );
-                }} />
               </div>
             </CardContent>
           </Card>

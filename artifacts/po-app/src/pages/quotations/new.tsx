@@ -1,4 +1,5 @@
 import { useDocNav } from "@/lib/doc-nav";
+import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -11,6 +12,7 @@ import { ContactAutocomplete } from "@/components/contact-autocomplete";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { DocumentAdditionalInfoFields } from "@/components/document-additional-info-fields";
+import { useVoucherAttachment } from "@/components/voucher-document-upload";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -105,6 +107,7 @@ export default function QuotationNew() {
   const [discountPct, setDiscountPct] = useState(0);
 
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
+  const attachment = useVoucherAttachment({ label: "Upload Sales Quotation" });
 
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
@@ -113,7 +116,7 @@ export default function QuotationNew() {
       issueDate: getToday(), validUntil: "", deliveryDate: "", salesPerson: "", paymentTerms: "30 Days Net", notes: "",
       termsAndConditions: "", deliveryInstructions: "", customerNote: "", authorisedSignature: "",
       currency: "SGD",
-      tax: 9,
+      tax: 0,
       discountAmount: 0,
       isPrivate: false,
       manpowerDetails: { ...emptyManpowerDetails },
@@ -128,17 +131,22 @@ export default function QuotationNew() {
     appliedDefaultGst.current = true;
     // Never overwrite overseas / zero-rated GST with company default
     if (isOverseas) return;
-    form.setValue("tax", settings.gstRate ?? 9);
-  }, [settings, isOverseas]);
+    form.setValue("tax", getEffectiveCompanyGstRate(selectedCompany, settings));
+  }, [settings, isOverseas, selectedCompany]);
 
   useEffect(() => {
     if (isOverseas) {
       form.setValue("tax", 0);
       return;
     }
-    const current = Number(form.getValues("tax") ?? 0);
-    if (!current) form.setValue("tax", (Number(settings?.gstRate ?? 9) || 9));
-  }, [isOverseas]);
+    const effective = getEffectiveCompanyGstRate(selectedCompany, settings);
+    if (effective === 0) {
+      form.setValue("tax", 0);
+    } else {
+      const current = Number(form.getValues("tax") ?? 0);
+      if (!current) form.setValue("tax", effective);
+    }
+  }, [isOverseas, selectedCompany, settings]);
 
   // Prefill from AI agent or "Copy to New Quotation"
   useEffect(() => {
@@ -236,7 +244,7 @@ export default function QuotationNew() {
   })();
 
   const items = form.watch("items");
-  const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
+  const taxPercent = !isCompanyGstRegistered(selectedCompany) || isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   const appendLock = useRef(false);
   useEffect(() => {
@@ -406,7 +414,7 @@ export default function QuotationNew() {
       const partNumber = plainText(i.partNumber);
       return { ...i, partNumber, discount: disc, isFoc: !!(i as any).isFoc, amount: quotationLineAmount({ ...i, discount: disc }).toFixed(2) };
     });
-    const payload: any = { ...values, status: openPreview ? "confirmed" : "draft", discountAmount: values.discountAmount, items: itemsWithAmount };
+    const payload: any = { ...values, status: openPreview ? "confirmed" : "draft", discountAmount: values.discountAmount, items: itemsWithAmount, ...attachment.payload };
     payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
     createMutation.mutate({ data: payload }, {
       onSuccess: async (data) => {
@@ -735,20 +743,7 @@ export default function QuotationNew() {
               </CardContent>
             </Card>
 
-            {isManpower && (
-              <ManpowerRequirementsCard
-                control={form.control}
-                onAddLine={(line) => {
-                  const current = form.getValues("items") || [];
-                  const onlyBlank = current.length === 1
-                    && (current[0] as any)?.type !== "section"
-                    && !String(current[0]?.description || "").trim()
-                    && !String(current[0]?.partNumber || "").trim();
-                  if (onlyBlank) update(0, { ...current[0], ...line });
-                  else append(line);
-                }}
-              />
-            )}
+
             {isManpower && (
               <ManpowerCustomerBillingRatesCard control={form.control} />
             )}
@@ -782,7 +777,7 @@ export default function QuotationNew() {
  checked={isOverseas}
  onCheckedChange={(v) => {
                         setIsOverseas(v);
-                        form.setValue("tax", v ? 0 : (Number(settings?.gstRate ?? 9) || 9));
+                        form.setValue("tax", v ? 0 : getEffectiveCompanyGstRate(selectedCompany, settings));
                       }}
                     />
                   </div>
@@ -1037,6 +1032,8 @@ export default function QuotationNew() {
               <DocumentAdditionalInfoFields control={form.control} />
             </CardContent>
           </Card>
+
+          {attachment.node}
 
           <FormStickyActions>
             <Button type="button" variant="outline" onClick={() => setLocation("/quotations")}>Cancel</Button>

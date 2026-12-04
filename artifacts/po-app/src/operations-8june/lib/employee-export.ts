@@ -62,9 +62,7 @@ function toSheetRows(employees: EmployeeExportRow[]) {
     "Passport Expiry": fmtDate(e.passportExpiry),
     "Visa Number": fmtText(e.visaNumber),
     "Visa Type": fmtText(e.visaType),
-    "Visa Expiry": fmtDate(e.visaExpiry),
     "NRIC/IC Number": fmtText(e.nricNumber),
-    "NRIC Expiry": fmtDate(e.nricExpiry),
     "Visa Remarks": fmtText(e.visaRemarks),
   }));
 }
@@ -177,4 +175,111 @@ export function exportEmployeesToPdf(employees: EmployeeExportRow[]) {
   });
 
   doc.save(`employees-${fileStamp()}.pdf`);
+}
+
+export const EMPLOYEE_TEMPLATE_HEADERS = [
+  "Employee ID",
+  "Name",
+  "Email",
+  "Phone",
+  "Gender",
+  "Department",
+  "Designation",
+  "Join Date",
+  "Date of Birth",
+  "Status",
+  "Salary",
+  "Annual Salary",
+  "Nationality",
+  "PR Status",
+  "Address",
+  "Passport Number",
+  "Passport Expiry",
+  "Visa Number",
+  "Visa Type",
+  "NRIC/IC Number",
+  "Visa Remarks",
+] as const;
+
+export function downloadEmployeeImportTemplate() {
+  const emptyRow: Record<string, string> = {};
+  for (const h of EMPLOYEE_TEMPLATE_HEADERS) emptyRow[h] = "";
+  const worksheet = XLSX.utils.json_to_sheet([emptyRow], {
+    header: [...EMPLOYEE_TEMPLATE_HEADERS],
+  });
+  worksheet["!cols"] = EMPLOYEE_TEMPLATE_HEADERS.map(() => ({ wch: 20 }));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Employees");
+  XLSX.writeFile(workbook, "employee-import-template.xlsx");
+}
+
+function parseExcelDateToIso(val: unknown): string | null {
+  if (val == null || val === "") return null;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return val.toISOString();
+  }
+  if (typeof val === "number") {
+    // Excel serial date number
+    const utcDays = Math.floor(val - 25569);
+    const d = new Date(utcDays * 86400 * 1000);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  const s = String(val).trim();
+  if (!s) return null;
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export async function parseEmployeeImportExcel(file: File): Promise<Record<string, any>[]> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: "array", cellDates: true });
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return [];
+  const ws = wb.Sheets[sheetName];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: "" });
+
+  return rawRows
+    .map((r) => {
+      const get = (key: string) => {
+        const direct = r[key];
+        if (direct !== undefined && direct !== "") return direct;
+        const found = Object.keys(r).find((k) => k.trim().toLowerCase() === key.toLowerCase());
+        return found ? r[found] : "";
+      };
+
+      const name = String(get("Name") || "").trim();
+      const employeeId = String(get("Employee ID") || "").trim();
+      if (!name && !employeeId) return null;
+
+      const joinDateIso = parseExcelDateToIso(get("Join Date")) || new Date().toISOString();
+      const salaryRaw = get("Salary");
+      const annualRaw = get("Annual Salary");
+
+      return {
+        employeeId: employeeId || undefined,
+        name,
+        email: String(get("Email") || "").trim(),
+        phone: String(get("Phone") || "").trim(),
+        gender: String(get("Gender") || "").trim() || undefined,
+        department: String(get("Department") || "").trim(),
+        designation: String(get("Designation") || "").trim(),
+        joinDate: joinDateIso,
+        dateOfBirth: parseExcelDateToIso(get("Date of Birth")),
+        status: String(get("Status") || "active").trim().toLowerCase() || "active",
+        salary: salaryRaw !== "" && salaryRaw != null ? String(salaryRaw).trim() : undefined,
+        annualSalary: annualRaw !== "" && annualRaw != null ? String(annualRaw).trim() : undefined,
+        nationality: String(get("Nationality") || "").trim() || "Singapore",
+        prStatus: String(get("PR Status") || "").trim() || undefined,
+        address: String(get("Address") || "").trim() || undefined,
+        passportNumber: String(get("Passport Number") || "").trim() || undefined,
+        passportExpiry: parseExcelDateToIso(get("Passport Expiry")),
+        visaNumber: String(get("Visa Number") || "").trim() || undefined,
+        visaType: String(get("Visa Type") || "").trim() || undefined,
+        visaExpiry: parseExcelDateToIso(get("Visa Expiry")),
+        nricNumber: String(get("NRIC/IC Number") || "").trim() || undefined,
+        nricExpiry: parseExcelDateToIso(get("NRIC Expiry")),
+        visaRemarks: String(get("Visa Remarks") || "").trim() || undefined,
+      };
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null);
 }

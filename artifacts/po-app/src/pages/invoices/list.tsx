@@ -169,7 +169,7 @@ export default function InvoiceList() {
       if (["cancelled", "void"].includes(d.status)) continue;
       const c = (d as any).currency || "SGD";
       if (!byCurrency[c]) byCurrency[c] = { total: 0, outstanding: 0 };
-      byCurrency[c].total += Number(d.totalAmount);
+      byCurrency[c].total += Number((d as any).netTotalAmount ?? d.totalAmount);
       byCurrency[c].outstanding += Number((d as any).balance ?? 0);
     }
     return Object.entries(byCurrency).sort((a, b) => b[1].total - a[1].total);
@@ -421,7 +421,23 @@ export default function InvoiceList() {
                       </td>
                       <td className="px-6 py-4 font-medium">{fmtDate((doc as any).issueDate || doc.createdAt)}</td>
                       <td className="px-6 py-4 font-medium">{doc.customerName}</td>
-                      <td className="px-6 py-4 font-medium">{fmt(Number(doc.totalAmount), (doc as any).currency || "SGD")}</td>
+                      <td className="px-6 py-4 font-medium">
+                        {(() => {
+                          const cur = (doc as any).currency || "SGD";
+                          const cnAmt = Number((doc as any).creditNoteAmount ?? 0);
+                          const netAmt = Number((doc as any).netTotalAmount ?? doc.totalAmount);
+                          return cnAmt > 0 ? (
+                            <div>
+                              <div>{fmt(netAmt, cur)}</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                Orig: {fmt(Number(doc.totalAmount), cur)} − CN: {fmt(cnAmt, cur)}
+                              </div>
+                            </div>
+                          ) : (
+                            fmt(Number(doc.totalAmount), cur)
+                          );
+                        })()}
+                      </td>
                       <td className="px-6 py-4 font-medium">
                         {isSettled
                           ? <span className="text-muted-foreground">—</span>

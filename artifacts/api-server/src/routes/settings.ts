@@ -88,6 +88,13 @@ async function ensureSettingsSchema(): Promise<void> {
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS ts_prefix text DEFAULT 'TS'`,
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS ts_counter integer NOT NULL DEFAULT 0`,
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS ts_suffix text DEFAULT ''`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_prefix text DEFAULT 'EMP'`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_counter integer NOT NULL DEFAULT 0`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_suffix text DEFAULT ''`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS demob_letter_template text`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS demob_letter_name text`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS work_contract_template text`,
+        `ALTER TABLE settings ADD COLUMN IF NOT EXISTS work_contract_name text`,
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_negative_stock boolean NOT NULL DEFAULT false`,
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_deduct_on_do boolean NOT NULL DEFAULT false`,
         `ALTER TABLE settings ADD COLUMN IF NOT EXISTS low_stock_warning numeric(15,3) DEFAULT 0`,
@@ -256,6 +263,13 @@ function formatSettings(s: typeof settingsTable.$inferSelect, country?: string |
     tsPrefix: s.tsPrefix ?? "TS",
     tsCounter: s.tsCounter ?? 0,
     tsSuffix: s.tsSuffix ?? "",
+    empPrefix: s.empPrefix ?? "EMP",
+    empCounter: s.empCounter ?? 0,
+    empSuffix: s.empSuffix ?? "",
+    demobLetterTemplate: (s as any).demobLetterTemplate ?? "",
+    demobLetterName: (s as any).demobLetterName ?? "",
+    workContractTemplate: (s as any).workContractTemplate ?? "",
+    workContractName: (s as any).workContractName ?? "",
     allowNegativeStock: s.allowNegativeStock ?? false,
     autoDeductOnDo: s.autoDeductOnDo ?? false,
     lowStockWarning: num(s.lowStockWarning, 0),
@@ -317,6 +331,9 @@ router.put("/", async (req, res) => {
     bcPrefix, bcCounter, bcSuffix,
     depPrefix, depCounter, depSuffix,
     tsPrefix, tsCounter, tsSuffix,
+    empPrefix, empCounter, empSuffix,
+    demobLetterTemplate, demobLetterName,
+    workContractTemplate, workContractName,
     allowNegativeStock, autoDeductOnDo, lowStockWarning, defaultUom,
     bankDetails, termsAndConditions, quotationTerms,
     defaultVerifierId, defaultApproverId, defaultPaidById,
@@ -397,6 +414,13 @@ router.put("/", async (req, res) => {
   if (tsPrefix !== undefined) updateData.tsPrefix = tsPrefix;
   if (tsCounter !== undefined) updateData.tsCounter = Number(tsCounter);
   if (tsSuffix !== undefined) updateData.tsSuffix = tsSuffix;
+  if (empPrefix !== undefined) updateData.empPrefix = empPrefix;
+  if (empCounter !== undefined) updateData.empCounter = Number(empCounter);
+  if (empSuffix !== undefined) updateData.empSuffix = empSuffix;
+  if (demobLetterTemplate !== undefined) updateData.demobLetterTemplate = demobLetterTemplate;
+  if (demobLetterName !== undefined) updateData.demobLetterName = demobLetterName;
+  if (workContractTemplate !== undefined) updateData.workContractTemplate = workContractTemplate;
+  if (workContractName !== undefined) updateData.workContractName = workContractName;
   if (allowNegativeStock !== undefined) updateData.allowNegativeStock = Boolean(allowNegativeStock);
   if (autoDeductOnDo !== undefined) updateData.autoDeductOnDo = Boolean(autoDeductOnDo);
   if (lowStockWarning !== undefined) updateData.lowStockWarning = String(lowStockWarning);

@@ -12,6 +12,7 @@ import { invalidateDocumentList } from "@/lib/invalidate-document-lists";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { DocumentAdditionalInfoFields } from "@/components/document-additional-info-fields";
+import { useVoucherAttachment } from "@/components/voucher-document-upload";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -96,6 +97,12 @@ export default function PurchaseQuotationEdit() {
 
   const { data: docSettings } = useGetSettings({
     query: { queryKey: getGetSettingsQueryKey() },
+  });
+  const attachment = useVoucherAttachment({
+    label: "Upload Quotation",
+    storedPath: (doc as any)?.attachmentPath,
+    storedName: (doc as any)?.attachmentName,
+    viewHref: id ? `/api/purchase-quotations/${id}/attachment` : undefined,
   });
 
   const form = useForm<z.infer<typeof schema>>({
@@ -253,7 +260,7 @@ export default function PurchaseQuotationEdit() {
     });
     const isCancelled = values.status === "cancelled";
     const newStatus = isCancelled ? "cancelled" : (openPreview ? "confirmed" : "draft");
-    const payload: any = { ...values, status: newStatus, discountAmount: values.discountAmount, items: itemsWithAmount };
+    const payload: any = { ...values, status: newStatus, discountAmount: values.discountAmount, items: itemsWithAmount, ...attachment.payload };
     payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
       if (isManpower && payload.manpowerDetails && typeof payload.manpowerDetails === "object") {
         payload.manpowerDetails.source = payload.manpowerDetails.source || "supplier";
@@ -750,6 +757,8 @@ export default function PurchaseQuotationEdit() {
               <DocumentAdditionalInfoFields control={form.control} />
             </CardContent>
           </Card>
+
+          {attachment.node}
 
           <FormStickyActions>
             <Button type="button" variant="outline" onClick={() => setLocation(`/purchase-quotations/${id}`)}>Cancel</Button>

@@ -14,6 +14,7 @@ import { logAudit } from "../lib/audit.js";
 import { postVendorInvoiceJE } from "../lib/vendor-invoice-auto-post.js";
 import { ensureCompanyDocumentTables } from "../lib/company-database.js";
 import { softDeleteById } from "../lib/soft-delete.js";
+import { applyVoucherAttachment, sendVoucherFile, VOUCHER_UPLOAD_FOLDERS } from "../lib/operations-upload.js";
 
 const router: IRouter = Router();
 
@@ -184,6 +185,7 @@ router.post("/purchase-quotations", async (req, res): Promise<void> => {
     await ensureCompanyDocumentTables(pool);
     const totals = calculate(req.body);
     const pqNumber = await nextDocNumber("pq", req.session.companyId!);
+    const attachment = await applyVoucherAttachment(req.body, VOUCHER_UPLOAD_FOLDERS.purchaseQuotation);
     const [doc] = await withDocumentSchemaRetry(() =>
       db.insert(purchaseQuotationsTable).values({
         pqNumber,
@@ -206,6 +208,7 @@ router.post("/purchase-quotations", async (req, res): Promise<void> => {
         totalAmount: totals.totalAmount.toFixed(2),
         status: status || "draft",
         manpowerDetails: req.body.manpowerDetails && typeof req.body.manpowerDetails === "object" ? req.body.manpowerDetails : null,
+        ...attachment,
         createdBy: req.session.userId!,
       }).returning(),
     );
@@ -215,6 +218,21 @@ router.post("/purchase-quotations", async (req, res): Promise<void> => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Failed to create purchase quotation" });
   }
+});
+
+router.get("/purchase-quotations/:id/attachment", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res)) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: "Invalid ID" });
+    return;
+  }
+  const [doc] = await db.select().from(purchaseQuotationsTable).where(eq(purchaseQuotationsTable.id, id));
+  if (!doc || (req.session.companyId && doc.companyId !== req.session.companyId)) {
+    res.status(404).json({ error: "Purchase quotation not found" });
+    return;
+  }
+  sendVoucherFile(res, doc.attachmentPath, VOUCHER_UPLOAD_FOLDERS.purchaseQuotation, doc.attachmentName);
 });
 
 router.get("/purchase-quotations/:id", async (req, res): Promise<void> => {
@@ -276,6 +294,7 @@ router.put("/purchase-quotations/:id", async (req, res): Promise<void> => {
   data.manpowerDetails = req.body.manpowerDetails !== undefined
     ? (req.body.manpowerDetails && typeof req.body.manpowerDetails === "object" ? req.body.manpowerDetails : null)
     : existing.manpowerDetails ?? null;
+  Object.assign(data, await applyVoucherAttachment(req.body, VOUCHER_UPLOAD_FOLDERS.purchaseQuotation, existing.attachmentPath));
   const [updated] = await db.update(purchaseQuotationsTable).set(data)
     .where(eq(purchaseQuotationsTable.id, id)).returning();
   await upsertVendor(req.session.companyId!, data.vendorName, data.vendorAddress, data.vendorContact, data.vendorContactEmail);

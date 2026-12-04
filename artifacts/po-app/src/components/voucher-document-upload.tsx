@@ -11,6 +11,7 @@ export type VoucherAttachmentPayload = {
 };
 
 export function useVoucherAttachment(options?: {
+  label?: string;
   storedPath?: string | null;
   storedName?: string | null;
   viewHref?: string;
@@ -60,7 +61,7 @@ export function useVoucherAttachment(options?: {
 
   const node = (
     <div className="rounded-xl border bg-card px-6 py-4">
-      <p className="mb-2 text-sm font-medium text-[#111827]">Upload document</p>
+      <p className="mb-2 text-sm font-medium text-[#111827]">{options?.label || "Upload document"}</p>
       <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2 lg:grid-cols-3">
         <div className="flex flex-col gap-2">
         <input

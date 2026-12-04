@@ -7,9 +7,11 @@ import { getUploadsRoot } from "./ensure-uploads.js";
 
 export const VOUCHER_UPLOAD_FOLDERS = {
   purchaseOrders: "purchase orders",
+  purchaseQuotation: "purchase quotation",
   vendorInvoice: "vendor invoice",
   debitNote: "debit note",
   salesOrder: "sales order",
+  salesQuotation: "sales quotation",
 } as const;
 
 const bundledDir = path.dirname(fileURLToPath(import.meta.url));
