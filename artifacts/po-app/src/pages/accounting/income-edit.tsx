@@ -16,6 +16,8 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useVedaFormActions } from "@/hooks/useVedaFormActions";
 import { ArrowLeft, Info, RefreshCw, Paperclip, X, FileText, FileImage, Upload, Trash2 } from "lucide-react";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
 import { cn } from "@/lib/utils";
@@ -160,6 +162,9 @@ export default function IncomeEdit() {
     gstClaimable: false, isDeductible: true, deductiblePct: 100,
     currency: "SGD", paymentMethod: "bank_transfer", accountId: null, reference: "", notes: "",
   }});
+  // Veda: let the assistant fill this form and press Save like a user would.
+  useVedaFormFill(form);
+  useVedaFormActions({ onSave: () => { void form.handleSubmit((d) => onSubmit(d))(); } });
 
   const { watch, setValue, register, handleSubmit, reset, formState: { errors } } = form;
   const accountId           = watch("accountId");

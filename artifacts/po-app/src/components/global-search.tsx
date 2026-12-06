@@ -469,12 +469,15 @@ export function GlobalSearch() {
   return (
     <div
       ref={wrapRef}
+      data-veda-ignore="true"
       className="pt-0 pb-2 bg-transparent"
     >
       <div className="relative w-full max-w-lg">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         <input
           ref={inputRef}
+          data-veda-ignore="true"
+          data-global-search="true"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

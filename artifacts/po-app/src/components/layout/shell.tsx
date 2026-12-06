@@ -93,6 +93,7 @@ import bizoneIndiaLogo from "@assets/bizone_india_optimized.webp";
 import { AgentPanel } from "@/components/agent-panel";
 import { LocalBackupScheduler } from "@/components/local-backup-scheduler";
 import { cn } from "@/lib/utils";
+import { getProductShellVisibility } from "@/lib/product-txn-mode";
 import { GlobalSearch } from "@/components/global-search";
 import { ClosedPeriodWriteGuard, FinancialYearSwitcher } from "@/components/financial-year-controls";
 import { StickyHeaderSlotContext } from "@/components/sticky-page-header";
@@ -450,7 +451,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { user, hasModuleAccess, selectedCompany, isAdmin } = useAuth();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [openGroup, setOpenGroup] = React.useState<string | null>(null);
-  const [txnBranch, setTxnBranch] = React.useState({ general: false, manpower: true });
+  const [txnBranch, setTxnBranch] = React.useState(() => {
+    const v = getProductShellVisibility();
+    return { general: v.generalTransactions, manpower: v.manpowerTransactions };
+  });
   const [collapsed, setCollapsed] = React.useState(() => {
     try { return localStorage.getItem("sidebar-collapsed") === "true"; } catch { return false; }
   });
@@ -526,6 +530,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     setMobileOpen(false);
   }, [location]);
+
+  React.useEffect(() => {
+    const onExpandGroup = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupId?: string; subBranch?: "general" | "manpower" }>).detail;
+      if (!detail?.groupId) return;
+      setOpenGroup(detail.groupId);
+      if (detail.groupId === "documents" && detail.subBranch) {
+        setTxnBranch(
+          detail.subBranch === "manpower"
+            ? { general: false, manpower: true }
+            : { general: true, manpower: false },
+        );
+      }
+    };
+    window.addEventListener("veda:expand-sidebar-group", onExpandGroup);
+    return () => window.removeEventListener("veda:expand-sidebar-group", onExpandGroup);
+  }, []);
 
   const toggleGroup = (id: string) => {
     setOpenGroup(prev => (prev === id ? null : id));
@@ -1175,7 +1196,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       style={{ ["--app-sidebar-width" as string]: sidebarHidden ? "0px" : collapsed ? "3.5rem" : "16rem" }}
     >
       {/* ── Mobile header ────────────────────────────────────── */}
-      <header className="md:hidden flex items-center justify-between px-4 h-14 border-b bg-card">
+      <header data-veda-ignore="true" className="md:hidden flex items-center justify-between px-4 h-14 border-b bg-card">
         <div className="flex items-center gap-2">
           <img src={activeLogo} alt="BizOne" className="h-6" />
         </div>
@@ -1221,6 +1242,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
       {/* ── Desktop sidebar (fixed height; nav scrolls inside) ── */}
       <aside
+        data-veda-ignore="true"
         className={`${sidebarHidden ? "hidden" : "hidden md:flex"} flex-col border-r bg-card h-full min-h-0 max-h-full overflow-hidden shrink-0 transition-all duration-300 ${
           collapsed ? "w-14" : "w-64"
         }`}

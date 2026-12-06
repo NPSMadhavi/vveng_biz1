@@ -20,6 +20,7 @@ import SelectCompany from "@/pages/select-company/index";
 // ── Route-level lazy bundles ───────────────────────────────────────────────
 const SuperAdminPage = lazy(() => import("@/pages/superadmin"));
 const Dashboard = lazy(() => import("@/pages/dashboard"));
+const VedaPreviewPage = lazy(() => import("@/pages/veda-preview"));
 
 const PurchaseOrderList = lazy(() => import("@/pages/purchase-orders/list"));
 const PurchaseOrderNew  = lazy(() => import("@/pages/purchase-orders/new"));
@@ -365,8 +366,8 @@ function ProtectedRoute({ component: Component, adminOnly = false, module, anyOf
 
   if (adminOnly && !isAdmin) return <Redirect to={getFirstAccessiblePath(hasModuleAccess)} />;
 
-  // Veda can unlock modules for the session so "go to invoices" etc. actually open
-  const vedaUnlock = typeof window !== "undefined" && (
+  // DEV-only bypass — never unlock modules in production builds
+  const vedaUnlock = import.meta.env.DEV && typeof window !== "undefined" && (
     (window as any).__vedaModuleUnlock === true
     || (() => { try { return sessionStorage.getItem("veda_module_unlock") === "1"; } catch { return false; } })()
   );
@@ -412,6 +413,7 @@ function Router() {
           <Route path="/">{() => <SmartHomeRedirect />}</Route>
 
           <Route path="/dashboard">{() => <ProtectedRoute component={Dashboard} module="dashboard" />}</Route>
+          <Route path="/veda-preview">{() => <ProtectedRoute component={VedaPreviewPage} />}</Route>
 
           {/* Operations */}
           <Route path="/assets/new">{() => <ProtectedRoute component={AssetNewPage} module="assets" />}</Route>

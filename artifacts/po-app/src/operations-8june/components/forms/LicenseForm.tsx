@@ -6,6 +6,7 @@ import { z } from "zod";
 import { insertLicenseSchema, License, Asset } from "@shared/schema";
 import { apiRequest, queryClient } from "@/operations-8june/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
 import {
   Dialog,
 } from "@/components/ui/dialog";
@@ -286,6 +287,8 @@ export default function LicenseForm({
       status: license?.status || "active",
     },
   });
+  // Veda: let the assistant fill this form like a user would.
+  useVedaFormFill(form);
 
   const isEditMode = !!license;
 

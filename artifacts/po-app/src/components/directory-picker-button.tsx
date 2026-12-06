@@ -299,6 +299,7 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
                   <button
                     key={entry.id}
                     type="button"
+                    data-picker-item
                     onClick={() => handlePick(entry)}
                     className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-accent transition-colors border border-transparent hover:border-border"
                   >

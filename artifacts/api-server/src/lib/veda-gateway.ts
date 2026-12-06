@@ -49,14 +49,18 @@ function textFromGatewayBody(raw: string): string {
   return String(text).trim();
 }
 
-/** Soft user-facing AI failure. Never exposes gateway/API details, stacks, or "ran into an issue". */
-export function publicAiError(err: unknown): string {
+export function sanitizeGatewayError(err: unknown): string {
   const key = (process.env.VEDA_API_KEY || "").trim();
   let raw = err instanceof Error ? err.message : String(err || "");
   if (key) raw = raw.split(key).join("[redacted]");
   raw = raw.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
-  // Log-friendly detail stays in server logs only — UI always gets a soft clarify line.
-  void raw;
+  return raw;
+}
+
+/** Soft user-facing AI failure. Never exposes gateway/API details, stacks, or "ran into an issue". */
+export function publicAiError(err: unknown): string {
+  const raw = sanitizeGatewayError(err);
+  if (raw) console.warn("[veda-gateway] error:", raw);
   return "I didn't quite get that — could you say it again?";
 }
 
@@ -147,6 +151,7 @@ export async function logGatewayStatus(log?: { info?: Function; warn?: Function 
     return;
   }
   log?.info?.({ status: probe.status, model, apiKey: hasKey ? "configured" : "missing" }, "[ai] Qwen gateway reachable");
+  startTtsVoicesRefresh();
 }
 
 function clipGatewayMessage(text: string): string {
@@ -158,7 +163,7 @@ function clipGatewayMessage(text: string): string {
 /** Simple chat completion against the Veda gateway. Returns plain text. */
 export async function vedaChat(
   message: string,
-  opts?: { timeoutMs?: number; systemPrompt?: string },
+  opts?: { timeoutMs?: number; systemPrompt?: string; think?: boolean },
 ): Promise<string> {
   const base = gatewayBase();
   if (!base) {
@@ -171,9 +176,14 @@ export async function vedaChat(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const model = await ensureGatewayModel();
   const root = base.replace(/\/v1$/i, "");
+  const rawMessage = clipGatewayMessage(message);
+  if (!rawMessage) throw new Error("Veda gateway returned an empty response");
+  const disableThink = opts?.think !== true;
+  const userMessage =
+    disableThink && !/\/no_think\b/i.test(rawMessage)
+      ? `${rawMessage}\n/no_think`
+      : rawMessage;
   const completionsUrl = /\/v1$/i.test(base) ? `${base}/chat/completions` : `${root}/v1/chat/completions`;
-  const userMessage = clipGatewayMessage(message);
-  if (!userMessage) throw new Error("Veda gateway returned an empty response");
   const systemPrompt = (opts?.systemPrompt || "").trim();
 
   const post = (url: string, body: unknown) => fetch(url, {
@@ -184,18 +194,23 @@ export async function vedaChat(
   });
 
   try {
-    // Prefer the Central AI Platform chat endpoint first (fastest on the LAN gateway).
-    const platformBody: Record<string, string> = { message: userMessage, model };
-    if (systemPrompt) platformBody.system_prompt = systemPrompt;
-    let res = await post(`${root}/api/v1/chat`, platformBody);
+        const doRequest = async (): Promise<string> => {
+          // Prefer the Central AI Platform chat endpoint first (fastest on the LAN gateway).
+          const platformBody: Record<string, unknown> = {
+            message: userMessage,
+            model,
+            think: !disableThink,
+  };
+  if (systemPrompt) platformBody.system_prompt = systemPrompt;
+  let res = await post(`${root}/api/v1/chat`, platformBody);
 
-    // Only fall back when the primary route is missing — avoid extra round-trips on success.
-    if (res.status === 404 || res.status === 405) {
-      const messages = systemPrompt
-        ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
-        : [{ role: "user", content: userMessage }];
-      res = await post(completionsUrl, { model, messages, max_tokens: 2048, temperature: 0.2 });
-    }
+  // Only fall back when the primary route is missing — avoid extra round-trips on success.
+  if (res.status === 404 || res.status === 405) {
+    const messages = systemPrompt
+      ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
+      : [{ role: "user", content: userMessage }];
+    res = await post(completionsUrl, { model, messages, max_tokens: 2048, temperature: 0.2, think: !disableThink });
+  }
 
     if (res.status === 404 || res.status === 405) {
       res = await post(`${root}/api/chat`, {
@@ -204,13 +219,16 @@ export async function vedaChat(
           ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
           : [{ role: "user", content: userMessage }],
         stream: false,
+        think: !disableThink,
         options: { temperature: 0.2, num_predict: 2048 },
       });
     }
 
     const raw = await res.text();
     if (!res.ok) {
-      throw new Error(publicAiError(new Error(`Veda gateway ${res.status}`)));
+      const err: any = new Error(`Veda gateway ${res.status}: ${raw.slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
     }
 
     const text = textFromGatewayBody(raw);
@@ -218,9 +236,21 @@ export async function vedaChat(
       throw new Error("Veda gateway returned an empty response");
     }
     return text.trim();
-  } finally {
-    clearTimeout(timer);
+  };
+
+  try {
+    return await doRequest();
+  } catch (firstErr: any) {
+    if (controller.signal.aborted) throw firstErr;
+    const status = Number(firstErr?.status || 0);
+    const isTransient = !status || status >= 500 || /empty response/i.test(String(firstErr?.message || ""));
+    if (!isTransient) throw firstErr;
+    await new Promise((r) => setTimeout(r, 300));
+    return await doRequest();
   }
+} finally {
+  clearTimeout(timer);
+}
 }
 
 /** Speech to text on the same gateway: POST /api/v1/stt/transcribe, field "file" (fast-whisper). */
@@ -250,46 +280,560 @@ export async function vedaTranscribe(audio: Buffer, filename = "audio.webm"): Pr
     const raw = await res.text();
     if (!res.ok) throw new Error(publicAiError(new Error(`Veda gateway ${res.status}`)));
     const text = textFromGatewayBody(raw);
-    if (!text.trim()) throw new Error("Veda gateway returned an empty response");
+    if (!text.trim()) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "text" in parsed) return "";
+      } catch { /* fall through */ }
+      throw new Error("Veda gateway returned an empty response");
+    }
     return text.trim();
   } finally {
     clearTimeout(timer);
   }
 }
 
-const DEFAULT_TTS_VOICE = "en/en_US-lessac-medium";
+/** Local BCP-47 → base code (kept here to avoid test/runtime import coupling). */
+function mapLanguageCode(tag: string): string {
+  const raw = String(tag || "en").trim().toLowerCase().replace(/_/g, "-");
+  if (!raw) return "en";
+  const base = raw.split("-")[0];
+  if (raw.startsWith("en")) return "en";
+  if (raw.startsWith("hi")) return "hi";
+  if (raw.startsWith("te")) return "te";
+  if (raw.startsWith("ta")) return "ta";
+  if (raw.startsWith("bn") || raw.startsWith("be")) return "bn";
+  if (raw.startsWith("zh") || raw.startsWith("cmn")) return "zh";
+  if (["en", "hi", "te", "ta", "bn", "zh"].includes(base)) return base;
+  return base || "en";
+}
 
-/** Text to speech on the same gateway: POST /api/v1/tts/synthesize → WAV bytes. */
-export async function vedaSpeak(
-  text: string,
-  opts?: { voice?: string; timeoutMs?: number },
-): Promise<{ audio: Buffer; mimeType: string; voice: string }> {
+export type VedaSpeakErrorCode =
+  | "NOT_CONFIGURED"
+  | "INVALID_TEXT"
+  | "CIRCUIT_OPEN"
+  | "UPSTREAM_HTTP"
+  | "UPSTREAM_TIMEOUT"
+  | "EMPTY_AUDIO"
+  | "NETWORK"
+  | "GATEWAY_AUTH";
+
+/** Structured failure reasons returned by /api/agent/speak. */
+export type TtsFailReason =
+  | "circuit_open"
+  | "upstream_5xx"
+  | "timeout"
+  | "network"
+  | "bad_input"
+  | "gateway_auth";
+
+export type ParsedTtsDetail = {
+  message: string;
+  code?: string;
+  requestId?: string;
+  retryable?: boolean;
+  raw: unknown;
+};
+
+/** Parse TTS/gateway `detail` whether string, list, or object. */
+export function parseTtsDetail(rawBody: string): ParsedTtsDetail {
+  let parsed: any = null;
+  try {
+    parsed = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    return { message: sanitizeGatewayError(rawBody).slice(0, 500), raw: rawBody };
+  }
+  const detail = parsed?.detail !== undefined ? parsed.detail : parsed;
+  if (typeof detail === "string") {
+    return {
+      message: sanitizeGatewayError(detail).slice(0, 500),
+      code: typeof parsed?.code === "string" ? parsed.code : undefined,
+      requestId: typeof parsed?.requestId === "string" ? parsed.requestId : undefined,
+      retryable: typeof parsed?.retryable === "boolean" ? parsed.retryable : undefined,
+      raw: detail,
+    };
+  }
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((row) => (typeof row?.msg === "string" ? row.msg : typeof row === "string" ? row : ""))
+      .filter(Boolean);
+    return {
+      message: sanitizeGatewayError(msgs.join("; ") || "validation error").slice(0, 500),
+      code: "validation_error",
+      raw: detail,
+    };
+  }
+  if (detail && typeof detail === "object") {
+    return {
+      message: sanitizeGatewayError(String(detail.message || detail.msg || JSON.stringify(detail))).slice(0, 500),
+      code: typeof detail.code === "string" ? detail.code : undefined,
+      requestId: typeof detail.requestId === "string" ? detail.requestId : undefined,
+      retryable: typeof detail.retryable === "boolean" ? detail.retryable : undefined,
+      raw: detail,
+    };
+  }
+  return { message: sanitizeGatewayError(rawBody).slice(0, 500), raw: parsed };
+}
+
+export function classifyTtsStatus(status: number): TtsFailReason {
+  if (status === 401 || status === 403) return "gateway_auth";
+  if (status >= 400 && status < 500) return "bad_input";
+  return "upstream_5xx";
+}
+
+export function ttsFailReason(err: VedaSpeakError): TtsFailReason {
+  if (err.reason) return err.reason;
+  if (err.code === "CIRCUIT_OPEN") return "circuit_open";
+  if (err.code === "UPSTREAM_TIMEOUT") return "timeout";
+  if (err.code === "NETWORK") return "network";
+  if (err.code === "GATEWAY_AUTH") return "gateway_auth";
+  if (err.code === "INVALID_TEXT" || err.code === "EMPTY_AUDIO") return "bad_input";
+  if (err.upstreamStatus != null) return classifyTtsStatus(err.upstreamStatus);
+  return "upstream_5xx";
+}
+
+/** Only 5xx / timeout / network count toward the breaker. */
+export function countsTowardTtsBreaker(err: VedaSpeakError): boolean {
+  const reason = ttsFailReason(err);
+  return reason === "upstream_5xx" || reason === "timeout" || reason === "network";
+}
+
+export class VedaSpeakError extends Error {
+  code: VedaSpeakErrorCode;
+  reason: TtsFailReason;
+  retryable: boolean;
+  upstreamStatus?: number;
+  requestId: string;
+  detail?: string;
+  upstreamRequestId?: string;
+
+  constructor(
+    code: VedaSpeakErrorCode,
+    message: string,
+    opts?: {
+      retryable?: boolean;
+      upstreamStatus?: number;
+      requestId?: string;
+      detail?: string;
+      reason?: TtsFailReason;
+      upstreamRequestId?: string;
+    },
+  ) {
+    super(message);
+    this.name = "VedaSpeakError";
+    this.code = code;
+    this.retryable = Boolean(opts?.retryable);
+    this.upstreamStatus = opts?.upstreamStatus;
+    this.requestId = opts?.requestId || `tts-${Date.now().toString(36)}`;
+    this.detail = opts?.detail;
+    this.upstreamRequestId = opts?.upstreamRequestId;
+    this.reason = opts?.reason || "upstream_5xx";
+  }
+}
+
+// ── Circuit breaker: 5 consecutive infra fails within 30s → open 15s; half-open probe "Ready" ──
+type BreakerState = "closed" | "open" | "half_open";
+let breakerState: BreakerState = "closed";
+let ttsFailTimestamps: number[] = [];
+let ttsCircuitOpenUntil = 0;
+let halfOpenProbeInFlight = false;
+const TTS_CIRCUIT_FAILS = 5;
+const TTS_CIRCUIT_WINDOW_MS = 30_000;
+const TTS_CIRCUIT_COOLDOWN_MS = 15_000;
+
+function logBreaker(from: BreakerState, to: BreakerState, reason: string) {
+  console.warn("[veda-gateway][tts][breaker]", { from, to, reason, openUntil: ttsCircuitOpenUntil || null });
+}
+
+export function getTtsBreakerState(): BreakerState {
+  if (breakerState === "open" && Date.now() >= ttsCircuitOpenUntil) {
+    breakerState = "half_open";
+    logBreaker("open", "half_open", "cooldown_elapsed");
+  }
+  return breakerState;
+}
+
+export function isTtsCircuitOpen(): boolean {
+  const s = getTtsBreakerState();
+  return s === "open";
+}
+
+export function noteTtsSuccess(reason = "upstream_200"): void {
+  ttsFailTimestamps = [];
+  halfOpenProbeInFlight = false;
+  if (breakerState !== "closed") {
+    const from = breakerState;
+    breakerState = "closed";
+    ttsCircuitOpenUntil = 0;
+    logBreaker(from, "closed", reason);
+  }
+}
+
+export function noteTtsFailure(reason: TtsFailReason): void {
+  if (reason === "bad_input" || reason === "gateway_auth" || reason === "circuit_open") return;
+  const now = Date.now();
+  ttsFailTimestamps = ttsFailTimestamps.filter((t) => now - t < TTS_CIRCUIT_WINDOW_MS);
+  ttsFailTimestamps.push(now);
+  if (breakerState === "half_open") {
+    breakerState = "open";
+    ttsCircuitOpenUntil = now + TTS_CIRCUIT_COOLDOWN_MS;
+    halfOpenProbeInFlight = false;
+    logBreaker("half_open", "open", reason);
+    return;
+  }
+  if (ttsFailTimestamps.length >= TTS_CIRCUIT_FAILS && breakerState === "closed") {
+    breakerState = "open";
+    ttsCircuitOpenUntil = now + TTS_CIRCUIT_COOLDOWN_MS;
+    logBreaker("closed", "open", `${reason}_x${ttsFailTimestamps.length}`);
+  }
+}
+
+/** Test helper — reset breaker state. */
+export function resetTtsBreakerForTests(): void {
+  breakerState = "closed";
+  ttsFailTimestamps = [];
+  ttsCircuitOpenUntil = 0;
+  halfOpenProbeInFlight = false;
+}
+
+// ── Available voices cache (GET /api/v1/tts/voices) ──
+export type TtsVoiceInfo = {
+  voiceId: string;
+  languageCode: string;
+  engine: string;
+  available: boolean;
+};
+
+let voicesCache: TtsVoiceInfo[] = [];
+let voicesCacheAt = 0;
+let voicesRefreshTimer: ReturnType<typeof setInterval> | null = null;
+const VOICES_TTL_MS = 60_000;
+
+export function getCachedAvailableVoices(): TtsVoiceInfo[] {
+  return voicesCache.filter((v) => v.available);
+}
+
+export async function refreshTtsVoicesCache(): Promise<TtsVoiceInfo[]> {
   const base = gatewayBase();
-  if (!base) throw new Error("VEDA_GATEWAY_URL is not configured");
+  if (!base) return voicesCache;
   const root = base.replace(/\/v1$/i, "");
-  const voice = (opts?.voice || process.env.VEDA_TTS_VOICE || DEFAULT_TTS_VOICE).trim();
-  const clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2000);
-  if (!clean) throw new Error("Veda gateway returned an empty response");
+  try {
+    const res = await fetch(`${root}/api/v1/tts/voices?only_available=true`, {
+      headers: gatewayHeaders(),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      console.warn("[veda-gateway][tts] voices refresh failed", { status: res.status });
+      return voicesCache;
+    }
+    const body: any = await res.json().catch(() => null);
+    const rows = Array.isArray(body?.voices) ? body.voices : [];
+    voicesCache = rows
+      .map((row: any) => ({
+        voiceId: String(row.voice_id || row.id || ""),
+        languageCode: mapLanguageCode(String(row.language_code || row.language || "en")),
+        engine: String(row.engine || "unknown"),
+        // Gateway only_available=true still returns available:false rows — require true
+        available: row.available === true,
+      }))
+      .filter((v: TtsVoiceInfo) => v.voiceId);
+    voicesCacheAt = Date.now();
+    console.info("[veda-gateway][tts] voices cached", {
+      total: voicesCache.length,
+      available: voicesCache.filter((v) => v.available).length,
+      engines: [...new Set(voicesCache.filter((v) => v.available).map((v) => v.engine))],
+    });
+  } catch (e) {
+    console.warn("[veda-gateway][tts] voices refresh error", sanitizeGatewayError(e));
+  }
+  return voicesCache;
+}
 
+export function startTtsVoicesRefresh(): void {
+  if (voicesRefreshTimer) return;
+  void refreshTtsVoicesCache();
+  voicesRefreshTimer = setInterval(() => {
+    void refreshTtsVoicesCache();
+  }, VOICES_TTL_MS);
+  if (typeof voicesRefreshTimer === "object" && voicesRefreshTimer && "unref" in voicesRefreshTimer) {
+    (voicesRefreshTimer as NodeJS.Timeout).unref?.();
+  }
+}
+
+/** Pick an available voice for language, or undefined to omit (gateway/Piper default). */
+export function selectAvailableVoice(language: string, requested?: string): string | undefined {
+  const lang = mapLanguageCode(language);
+  const avail = getCachedAvailableVoices();
+  if (requested) {
+    const hit = avail.find((v) => v.voiceId === requested);
+    if (hit) return hit.voiceId;
+  }
+  const byLang = avail.find((v) => v.languageCode === lang);
+  return byLang?.voiceId;
+}
+
+type TtsPayload = { text: string; language: string; voice?: string };
+
+export type VedaSpeakResult = {
+  audio: Buffer;
+  mimeType: string;
+  voice: string | null;
+  language: string;
+  requestId: string;
+  engine: string | null;
+  latencyMs: number;
+  retries: number;
+  skipped?: boolean;
+};
+
+async function synthesizeOnce(
+  root: string,
+  payload: TtsPayload,
+  timeoutMs: number,
+  requestId: string,
+): Promise<VedaSpeakResult> {
   const controller = new AbortController();
-  // Keep TTS short — the browser falls back if the LAN synth is slow.
-  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 8_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const t0 = Date.now();
+  const body: Record<string, string> = { text: payload.text, language: payload.language };
+  if (payload.voice) body.voice = payload.voice;
   try {
     const res = await fetch(`${root}/api/v1/tts/synthesize`, {
       method: "POST",
       headers: gatewayHeaders(),
-      body: JSON.stringify({ text: clean, voice }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
+    const latencyMs = Date.now() - t0;
+    const engineHdr = res.headers.get("x-tts-engine");
+    const voiceHdr = res.headers.get("x-tts-voice");
+    const langHdr = res.headers.get("x-tts-language");
+
     if (!res.ok) {
       const raw = await res.text().catch(() => "");
-      throw new Error(publicAiError(new Error(raw || `Veda gateway ${res.status}`)));
+      const parsed = parseTtsDetail(raw);
+      const reason = classifyTtsStatus(res.status);
+      console.warn("[veda-gateway][tts]", {
+        requestId,
+        reason,
+        upstreamStatus: res.status,
+        upstreamCode: parsed.code || null,
+        upstreamRequestId: parsed.requestId || null,
+        message: parsed.message,
+        latencyMs,
+        languageSent: payload.language,
+        voiceSent: payload.voice || null,
+        // Note: gateway currently passes 400/422/500 through unchanged (verified).
+      });
+      const code: VedaSpeakErrorCode =
+        reason === "gateway_auth" ? "GATEWAY_AUTH" : reason === "bad_input" ? "INVALID_TEXT" : "UPSTREAM_HTTP";
+      throw new VedaSpeakError(code, parsed.message || `Gateway TTS HTTP ${res.status}`, {
+        retryable: reason === "upstream_5xx",
+        upstreamStatus: res.status,
+        requestId,
+        detail: parsed.message,
+        reason,
+        upstreamRequestId: parsed.requestId,
+      });
     }
-    const audio = Buffer.from(await res.arrayBuffer());
-    if (!audio.length) throw new Error("Veda gateway returned an empty response");
+
     const mimeType = res.headers.get("content-type") || "audio/wav";
-    return { audio, mimeType, voice };
+    const audio = Buffer.from(await res.arrayBuffer());
+    if (!audio.length) {
+      throw new VedaSpeakError("EMPTY_AUDIO", "Gateway returned empty audio", {
+        requestId,
+        retryable: false,
+        reason: "bad_input",
+        upstreamStatus: 200,
+      });
+    }
+    console.info("[veda-gateway][tts]", {
+      requestId,
+      status: res.status,
+      latencyMs,
+      bytes: audio.length,
+      languageSent: payload.language,
+      voiceSent: payload.voice || null,
+      engineReturned: engineHdr,
+      voiceReturned: voiceHdr,
+      languageReturned: langHdr,
+      mimeType,
+    });
+    return {
+      audio,
+      mimeType,
+      voice: voiceHdr || payload.voice || null,
+      language: langHdr || payload.language,
+      requestId,
+      engine: engineHdr,
+      latencyMs,
+      retries: 0,
+    };
+  } catch (e) {
+    if (e instanceof VedaSpeakError) throw e;
+    const aborted = (e as any)?.name === "AbortError";
+    const reason: TtsFailReason = aborted ? "timeout" : "network";
+    console.warn("[veda-gateway][tts]", {
+      requestId,
+      reason,
+      upstreamStatus: null,
+      latencyMs: Date.now() - t0,
+      languageSent: payload.language,
+      voiceSent: payload.voice || null,
+      detail: sanitizeGatewayError(e),
+    });
+    throw new VedaSpeakError(aborted ? "UPSTREAM_TIMEOUT" : "NETWORK", aborted ? "Gateway TTS timeout" : sanitizeGatewayError(e), {
+      retryable: true,
+      requestId,
+      detail: sanitizeGatewayError(e),
+      reason,
+    });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function halfOpenProbe(root: string): Promise<boolean> {
+  if (halfOpenProbeInFlight) return false;
+  halfOpenProbeInFlight = true;
+  const requestId = `tts-probe-${Date.now().toString(36)}`;
+  try {
+    const voice = selectAvailableVoice("en");
+    const payload: TtsPayload = { text: "Ready", language: "en" };
+    if (voice) payload.voice = voice;
+    await synthesizeOnce(root, payload, 8_000, requestId);
+    noteTtsSuccess("half_open_probe_ok");
+    return true;
+  } catch (e) {
+    const reason = e instanceof VedaSpeakError ? ttsFailReason(e) : "network";
+    if (countsTowardTtsBreaker(e instanceof VedaSpeakError ? e : new VedaSpeakError("NETWORK", "probe", { reason: "network" }))) {
+      noteTtsFailure(reason === "bad_input" ? "upstream_5xx" : reason);
+    } else {
+      // Probe text issues shouldn't reopen — treat as infra miss
+      noteTtsFailure("network");
+    }
+    return false;
+  } finally {
+    halfOpenProbeInFlight = false;
+  }
+}
+
+/**
+ * Synthesize one speakable chunk via gateway POST /api/v1/tts/synthesize.
+ * Sends voice only when it appears in the available-voices cache; otherwise language only.
+ * Retries once (~300ms) on 5xx/timeout/network. 400/422 → bad_input (no breaker).
+ */
+export async function vedaSpeak(
+  text: string,
+  opts?: { voice?: string; language?: string; timeoutMs?: number; requestId?: string },
+): Promise<VedaSpeakResult> {
+  const requestId = opts?.requestId || `tts-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const base = gatewayBase();
+  if (!base) {
+    throw new VedaSpeakError("NOT_CONFIGURED", "VEDA_GATEWAY_URL is not configured", {
+      requestId,
+      reason: "network",
+      retryable: false,
+    });
+  }
+
+  const state = getTtsBreakerState();
+  const root = base.replace(/\/v1$/i, "");
+  if (state === "open") {
+    console.warn("[veda-gateway][tts]", { requestId, reason: "circuit_open", upstreamStatus: null });
+    throw new VedaSpeakError("CIRCUIT_OPEN", "TTS circuit open — use browser fallback", {
+      retryable: true,
+      requestId,
+      reason: "circuit_open",
+    });
+  }
+  if (state === "half_open") {
+    const ok = await halfOpenProbe(root);
+    if (!ok) {
+      throw new VedaSpeakError("CIRCUIT_OPEN", "TTS circuit open — probe failed", {
+        retryable: true,
+        requestId,
+        reason: "circuit_open",
+      });
+    }
+  }
+
+  if (Date.now() - voicesCacheAt > VOICES_TTL_MS) void refreshTtsVoicesCache();
+
+  const language = mapLanguageCode(opts?.language || "en");
+  const voice = selectAvailableVoice(language, opts?.voice);
+  const clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  if (!clean) {
+    throw new VedaSpeakError("INVALID_TEXT", "Speak text is empty", {
+      requestId,
+      reason: "bad_input",
+      retryable: false,
+    });
+  }
+
+  const payload: TtsPayload = { text: clean, language };
+  if (voice) payload.voice = voice;
+  const timeoutMs = opts?.timeoutMs ?? 12_000;
+
+  let retries = 0;
+  try {
+    try {
+      const result = await synthesizeOnce(root, payload, timeoutMs, requestId);
+      noteTtsSuccess();
+      return { ...result, retries };
+    } catch (e) {
+      const err = e as VedaSpeakError;
+      if (err instanceof VedaSpeakError && err.retryable) {
+        retries = 1;
+        await new Promise((r) => setTimeout(r, 300));
+        const result = await synthesizeOnce(root, payload, timeoutMs, requestId);
+        noteTtsSuccess();
+        return { ...result, retries };
+      }
+      throw e;
+    }
+  } catch (e) {
+    if (e instanceof VedaSpeakError && countsTowardTtsBreaker(e)) {
+      noteTtsFailure(ttsFailReason(e));
+    }
+    throw e;
+  }
+}
+
+/** Soft readiness probe (uses speakable "Ready"; never punctuation). */
+export async function probeTtsEngines(): Promise<{
+  ok: boolean;
+  circuitOpen: boolean;
+  engines: Record<string, { ok: boolean; latencyMs?: number; error?: string }>;
+  voicesAvailable: number;
+}> {
+  const engines: Record<string, { ok: boolean; latencyMs?: number; error?: string }> = {
+    piper: { ok: false },
+    kokoro: { ok: false },
+    indic_parler: { ok: false },
+  };
+  if (!gatewayBase()) return { ok: false, circuitOpen: false, engines, voicesAvailable: 0 };
+  if (isTtsCircuitOpen()) return { ok: false, circuitOpen: true, engines, voicesAvailable: getCachedAvailableVoices().length };
+  await refreshTtsVoicesCache();
+  for (const v of getCachedAvailableVoices()) {
+    if (!engines[v.engine]) engines[v.engine] = { ok: false };
+    engines[v.engine].ok = true;
+  }
+  const root = gatewayBase().replace(/\/v1$/i, "");
+  const requestId = `tts-health-${Date.now().toString(36)}`;
+  try {
+    const voice = selectAvailableVoice("en");
+    const payload: TtsPayload = { text: "Ready", language: "en" };
+    if (voice) payload.voice = voice;
+    const r = await synthesizeOnce(root, payload, 8_000, requestId);
+    engines.piper = { ok: true, latencyMs: r.latencyMs };
+    return { ok: true, circuitOpen: false, engines, voicesAvailable: getCachedAvailableVoices().length };
+  } catch (e) {
+    return {
+      ok: false,
+      circuitOpen: isTtsCircuitOpen(),
+      engines,
+      voicesAvailable: getCachedAvailableVoices().length,
+    };
   }
 }

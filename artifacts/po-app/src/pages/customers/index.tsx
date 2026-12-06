@@ -246,6 +246,10 @@ export default function CustomersPage() {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<{ type?: string; mode?: string; id?: number }>).detail || {};
       if (detail.type && detail.type !== "customer") return;
+      if (detail.mode === "close") {
+        setDialogOpen(false);
+        return;
+      }
       if (detail.mode === "edit" && detail.id) {
         const c = customersRef.current.find((x) => x.id === detail.id);
         if (c) openEdit(c);

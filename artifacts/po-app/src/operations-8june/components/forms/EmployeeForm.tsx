@@ -52,7 +52,95 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/contexts/auth-context";
 import { useVedaFormFill, clearVedaFormFillQueue } from "@/hooks/useVedaFormFill";
+import { useVedaForm, type VedaFormFieldMeta } from "@/hooks/useVedaForm";
 import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+
+const EMPLOYEE_VEDA_FIELDS: VedaFormFieldMeta[] = [
+  { name: "employeeId", label: "Employee ID", type: "text", required: true, ask: "What's the employee ID?" },
+  { name: "name", label: "Name", type: "text", required: true, ask: "What's the employee's full name?" },
+  { name: "email", label: "Email", type: "email", required: true, ask: "What's their email address?" },
+  { name: "phone", label: "Phone", type: "phone", required: true, ask: "What's their 8-digit Singapore phone number?" },
+  {
+    name: "gender",
+    label: "Gender",
+    type: "select",
+    required: true,
+    options: [
+      { value: "Male", label: "Male" },
+      { value: "Female", label: "Female" },
+    ],
+    ask: "What's their gender? Male or Female.",
+  },
+  { name: "dateOfBirth", label: "Date of Birth", type: "date", required: false, ask: "What's their date of birth?" },
+  { name: "joinDate", label: "Joining Date", type: "date", required: true, ask: "What's their joining date?" },
+  { name: "department", label: "Department", type: "text", required: true, ask: "Which department?" },
+  { name: "designation", label: "Designation", type: "text", required: true, ask: "What's their designation?" },
+  {
+    name: "employmentType",
+    label: "Employment Type",
+    type: "select",
+    required: false,
+    options: [
+      { value: "full_time", label: "Full Time" },
+      { value: "part_time", label: "Part Time" },
+      { value: "hourly", label: "Hourly" },
+    ],
+    ask: "What's the employment type? Full Time, Part Time, or Hourly.",
+  },
+  {
+    name: "workType",
+    label: "Salary Type",
+    type: "select",
+    required: false,
+    options: [
+      { value: "monthly", label: "Monthly" },
+      { value: "hourly", label: "Hourly" },
+    ],
+    ask: "Is the salary monthly or hourly?",
+  },
+  {
+    name: "perHourCharge",
+    label: "Per Hour Charge",
+    type: "number",
+    required: true,
+    when: (v) => v.workType === "hourly",
+    ask: "What's the per hour charge?",
+  },
+  {
+    name: "salary",
+    label: "Monthly Salary",
+    type: "number",
+    required: true,
+    when: (v) => v.workType !== "hourly",
+    ask: "What's the monthly salary?",
+  },
+  {
+    name: "nationality",
+    label: "Nationality",
+    type: "select",
+    required: true,
+    options: [
+      { value: "Singapore", label: "Singapore" },
+      { value: "PR", label: "PR" },
+      { value: "Foreigner", label: "Foreigner" },
+    ],
+    ask: "What's their nationality? Singapore, PR, or Foreigner.",
+  },
+  {
+    name: "prStatus",
+    label: "PR Status",
+    type: "select",
+    required: true,
+    when: (v) => v.nationality === "PR",
+    options: [
+      { value: "1 Year", label: "1 Year" },
+      { value: "2 Years", label: "2 Years" },
+      { value: "3 Years and Above", label: "3 Years and Above" },
+    ],
+    ask: "What's their PR status? 1 Year, 2 Years, or 3 Years and Above.",
+  },
+  { name: "address", label: "Address", type: "textarea", required: true, ask: "What's their address?" },
+];
 import { SingaporePhoneInput } from "@/components/singapore-phone-input";
 import { formatSingaporePhoneForApi, parseSingaporePhoneDigits, validateSingaporePhoneDigits } from "@/lib/singapore-phone";
 
@@ -262,6 +350,7 @@ export default function EmployeeForm({
 
   // Let Veda fill fields live on the open employee form
   useVedaFormFill(form);
+  useVedaForm("employee-form", form, EMPLOYEE_VEDA_FIELDS);
 
   const autoFilledEmpIdRef = useRef<string>("");
   const { data: companySettings } = useQuery<any>({

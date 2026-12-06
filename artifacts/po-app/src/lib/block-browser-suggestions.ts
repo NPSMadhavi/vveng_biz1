@@ -45,6 +45,34 @@ export function neutralizeAutofillName(name: string | undefined): string {
   return `nf_${base}_${Date.now().toString(36)}_${nameSeq}`;
 }
 
+/**
+ * The DOM `name` is neutralized (nf_x_…) to stop browser history suggestions, but
+ * react-hook-form's register() finds the field by `event.target.name`. Without this,
+ * text typed into <Input {...register("x")} /> never reached the form state and was
+ * saved empty. Expose the real name only while the caller's handler runs.
+ */
+export function withOriginalFieldName<E extends { currentTarget: HTMLInputElement | HTMLTextAreaElement }>(
+  originalName: string | undefined,
+  handler: ((event: E) => unknown) | undefined,
+): ((event: E) => void) | undefined {
+  if (!handler || !originalName) return handler as ((event: E) => void) | undefined;
+  return (event: E) => {
+    const el = event.currentTarget;
+    const rendered = el.getAttribute("name");
+    if (rendered === originalName) {
+      handler(event);
+      return;
+    }
+    el.setAttribute("name", originalName);
+    try {
+      handler(event);
+    } finally {
+      if (rendered == null) el.removeAttribute("name");
+      else el.setAttribute("name", rendered);
+    }
+  };
+}
+
 /** Fresh autocomplete token per field instance. */
 export function makeAutofillBlockToken(): string {
   return `nf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

@@ -50,6 +50,7 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
 import { usePagination } from "@/hooks/use-pagination";
 import {
   ManagementPageHeader,
@@ -161,6 +162,8 @@ export default function ServiceReportsPage() {
       remarks: "",
     },
   });
+  // Veda: let the assistant fill this form like a user would.
+  useVedaFormFill(form);
 
   useEffect(() => {
     if (showForm && !isEditing && nextCsrPreview) {

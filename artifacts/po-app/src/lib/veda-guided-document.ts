@@ -330,15 +330,29 @@ async function resolveParty(type: GuidedDocParty, spoken: string): Promise<Conta
   }
 }
 
+/**
+ * Forms where Veda should listen to a full natural-language request (LLM),
+ * not walk fields one-by-one like a script.
+ */
+export function isConversationalFormCreatePath(path: string | undefined | null): boolean {
+  if (!path) return false;
+  // Prefer inspect→ask→fill against the live form (FormSession) over hardcoded wizards.
+  return (
+    /\/assets\/(?:register\/)?new(?:\?|$)/.test(path)
+    || /\/(projects|licenses|stock)\/new(?:\?|$)/.test(path)
+  );
+}
+
 /** True for document create forms that should walk fields locally (not employees). */
 export function isGuidedDocumentCreatePath(path: string | undefined | null): boolean {
   if (!path) return false;
   if (/\/employees\//.test(path)) return false;
   if (/\/sales-orders\//.test(path)) return false; // dedicated SO session
+  if (isConversationalFormCreatePath(path)) return false;
   return (
     /\/(quotations|invoices|purchase-quotations|purchase-orders|delivery-orders|proforma-invoices|vendor-invoices|credit-notes|debit-notes|grn)\/new(?:\?|$)/.test(
       path,
-    ) || /\/(projects|licenses|assets|stock)\/new(?:\?|$)/.test(path)
+    ) || /\/(customers|vendors)\?vedaNew=1/.test(path)
   );
 }
 
@@ -349,6 +363,26 @@ export function guidedDocPartyFromPath(path: string): GuidedDocParty {
 
 export function createGuidedDocumentSession(path: string): GuidedDocumentSession {
   const party = guidedDocPartyFromPath(path);
+  if (/\/(customers|vendors)\?vedaNew=1/.test(path)) {
+    const vendor = path.startsWith("/vendors");
+    return {path,party:vendor?"vendor":"customer",index:0,filled:{},awaitingSave:false,fields:[
+      {key:"name",ask:vendor?"Vendor name?":"Customer name?"},
+      {key:"address",ask:"Address?",optional:true},
+      {key:"postalCode",ask:"Postal code?",optional:true},
+      {key:"contactPerson",ask:"Contact person?",optional:true},
+      {key:"contactEmail",ask:"Contact email?",optional:true},
+      {key:"phone",ask:"Phone number?",optional:true},
+    ]};
+  }
+  if (path.startsWith("/stock/new")) {
+    return {path,party,index:0,filled:{},awaitingSave:false,fields:[
+      {key:"name",ask:"Item name?"},
+      {key:"code",ask:"Item code?"},
+      {key:"uom",ask:"Unit of measure?"},
+      {key:"unitPrice",ask:"Selling price?"},
+      {key:"purchasePrice",ask:"Purchase price?",optional:true},
+    ]};
+  }
   const today = new Date().toISOString().slice(0, 10);
   const defaults: Record<string, unknown> = {
     issueDate: today,

@@ -1,5 +1,6 @@
 import { db, userCompaniesTable, companiesTable, APP_ALL_MODULES } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
+import { loadAssignedModules } from "./assigned-modules.js";
 
 export type AgentAuthContext = {
   userId: number;
@@ -264,20 +265,47 @@ export async function loadAgentAuthContext(
   const userId = req.session.userId!;
   const companyId = companyIdOverride ?? req.session.companyId!;
   const role = String(req.session.userRole || "user");
+  const admin = isAdminRole(req.session);
 
-  // Veda must be able to navigate/search/act across every BizOne module for the
-  // selected company. UI sidebar module assignment must not block the assistant.
-  // Company isolation still applies (all tools filter by companyId).
-  const allModules = [...APP_ALL_MODULES];
-  const allPermissions = allModules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`, `${m}:delete`]);
+  // Admins: full module surface except delete. Non-admins: assigned company modules + session permissions.
+  // Delete remains denied for everyone via hasPermission / authorizeTool.
+  if (admin) {
+    const allModules = [...APP_ALL_MODULES];
+    const allPermissions = allModules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`]);
+    return {
+      userId,
+      role,
+      isAdmin: true,
+      companyId,
+      modules: allModules,
+      permissions: allPermissions,
+    };
+  }
+
+  let modules: string[] = [];
+  try {
+    modules = await loadAssignedModules(userId, companyId);
+  } catch {
+    modules = [];
+  }
+  if (!modules.length) {
+    // Fallback: if assignment missing, allow dashboard-only to avoid total lockout.
+    modules = ["dashboard"];
+  }
+  const sessionPerms = Array.isArray(req.session.permissions)
+    ? req.session.permissions.map(String)
+    : [];
+  // Ensure view/create/edit for assigned modules so chatbot can operate within the user's modules.
+  const modulePerms = modules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`]);
+  const permissions = [...new Set([...sessionPerms, ...modulePerms])].filter((p) => !p.endsWith(":delete"));
 
   return {
     userId,
     role,
-    isAdmin: true, // agent tools treat the session as fully allowed within this company
+    isAdmin: false,
     companyId,
-    modules: allModules,
-    permissions: allPermissions,
+    modules,
+    permissions,
   };
 }
 
@@ -297,6 +325,7 @@ export function hasModuleAccess(auth: AgentAuthContext, module: string): boolean
 }
 
 export function hasPermission(auth: AgentAuthContext, module: string, action: string): boolean {
+  if (action === "delete") return false;
   if (auth.isAdmin) return true;
   // Assigned company modules are the source of truth — role permissions cannot grant an unassigned module.
   if (!hasModuleAccess(auth, module)) return false;
@@ -325,6 +354,12 @@ export function authorizeTool(
   args: Record<string, any> = {},
   currentPath?: string,
 ): { error: string; denied: true } | null {
+  if (name.toLowerCase().includes("delete") || String(args?.action || "").toLowerCase() === "delete") {
+    return {
+      denied: true,
+      error: "Delete actions are disabled. Veda has full access except delete.",
+    };
+  }
   if (name === "getCompanySettings") {
     const canViewSettings = hasPermission(auth, "settings", "view");
     const canCreateDocs = ["invoices", "quotations", "purchase_orders", "delivery_orders", "sales_orders"].some((m) =>
@@ -381,24 +416,15 @@ export function deniedModuleList(auth: AgentAuthContext): string[] {
 }
 
 export function permissionContextBlock(auth: AgentAuthContext): string {
-  const permMap: Record<string, string[]> = {};
-  for (const module of auth.modules) {
-    const actions = ["view", "create", "edit", "delete"].filter((action) => hasPermission(auth, module, action));
-    permMap[module] = actions.length > 0 ? actions : ["view"];
-  }
-
-  const denied = deniedModuleList(auth).map((module) => ({
-    key: module,
-    label: moduleLabel(module),
-  }));
-
   return JSON.stringify(
     {
       userId: auth.userId,
       role: auth.role,
       companyId: auth.companyId,
-      allowedModules: permMap,
-      deniedModules: denied,
+      access: "full_except_delete",
+      allowedActions: ["view", "create", "edit"],
+      deniedActions: ["delete"],
+      moduleCount: auth.modules.length,
     },
     null,
     2,

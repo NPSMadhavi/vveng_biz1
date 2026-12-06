@@ -42,6 +42,7 @@ export function FormPageShell({
       </div>
 
       <div
+        data-veda-form="true"
         className={cn(
           "rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-sm md:p-5",
           "[&_input:not([type=checkbox]):not([type=radio])]:h-10 [&_input:not([type=checkbox]):not([type=radio])]:rounded-lg [&_input:not([type=checkbox]):not([type=radio])]:border-[#E5E7EB] [&_input:not([type=checkbox]):not([type=radio])]:bg-[#F8FAFC] [&_input:not([type=checkbox]):not([type=radio])]:text-[#111827] [&_input:not([type=checkbox]):not([type=radio])]:shadow-none [&_input:not([type=checkbox]):not([type=radio])]:placeholder:text-[#9CA3AF]",

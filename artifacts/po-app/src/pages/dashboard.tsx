@@ -48,19 +48,9 @@ async function fetchJsonList(path: string): Promise<any[]> {
   return res.json() as Promise<any[]>;
 }
 
-const money = (v: number) =>
-  new Intl.NumberFormat("en-SG", {
-    style: "currency",
-    currency: "SGD",
-    maximumFractionDigits: 0,
-  }).format(v || 0);
-
-const moneyExact = (v: number) =>
-  new Intl.NumberFormat("en-SG", {
-    style: "currency",
-    currency: "SGD",
-    minimumFractionDigits: 2,
-  }).format(v || 0);
+type CardValue = {value:number; opening?:number};
+type Cards = {companyId:number; currency:string; from:string; to:string; totalIncome:CardValue;
+  totalExpenses:CardValue; netProfit:CardValue; receivables:CardValue; payables:CardValue};
 
 function invoiceBalance(inv: { totalAmount?: string | number; paidAmount?: string | number; balance?: string | number }) {
   if (inv.balance != null && inv.balance !== "") {
@@ -73,13 +63,6 @@ function invoiceBalance(inv: { totalAmount?: string | number; paidAmount?: strin
 
 function isOpenReceivable(status: string | null | undefined) {
   return !["paid", "void", "cancelled", "draft"].includes(String(status || ""));
-}
-
-function vendorOutstanding(vi: { totalAmount?: string | number; paidAmount?: string | number; status?: string }) {
-  if (vi.status === "paid") return 0;
-  const total = parseFloat(String(vi.totalAmount)) || 0;
-  const paid = parseFloat(String(vi.paidAmount)) || 0;
-  return Math.max(0, total - paid);
 }
 
 function formatAxisTick(v: number) {
@@ -128,10 +111,12 @@ function buildSmoothPath(
 }
 
 function LineChart({
+  money,
   incomeValues,
   expenseValues,
   labels,
 }: {
+  money: (value:number)=>string;
   incomeValues: number[];
   expenseValues: number[];
   labels: string[];
@@ -409,8 +394,25 @@ export default function Dashboard() {
       return res.json() as Promise<{ receivables: number; payables: number; generated: boolean }>;
     },
   });
-  const carriedReceivable = Number(openingQuery.data?.receivables) || 0;
-  const carriedPayable = Number(openingQuery.data?.payables) || 0;
+  const cardQuery = useQuery({
+    queryKey:["dashboard-metrics",companyId,rangeFromStr,rangeToStr,openingQuery.dataUpdatedAt],
+    enabled:!!companyId && !!rangeFromStr && !!rangeToStr && !openingQuery.isFetching,
+    queryFn: async () => {
+      const res = await fetch(`/api/dashboard/metrics?from=${rangeFromStr}&to=${rangeToStr}`,{credentials:"include"});
+      if (!res.ok) throw Error("Couldn't load financial totals");
+      const data: Cards = await res.json();
+      if (data.companyId !== companyId) throw Error("Company selection changed");
+      return data;
+    },
+  });
+  const cardsData = cardQuery.data;
+  const carriedReceivable = cardsData?.receivables.opening || 0;
+  const carriedPayable = cardsData?.payables.opening || 0;
+  const money = useMemo(() => {
+    const format = new Intl.NumberFormat("en-SG",{minimumFractionDigits:2,maximumFractionDigits:2});
+    return (value?:number) => cardsData && value != null ? cardsData.currency+" "+format.format(value) : "—";
+  },[cardsData]);
+  const moneyExact = money;
 
   useEffect(() => {
     if (!fyQuery.data?.years) return;
@@ -510,22 +512,6 @@ export default function Dashboard() {
     const otherIncome = monthIncomeExtra
       .filter((r) => r.status !== "void")
       .reduce((s, r) => s + (parseFloat(r.amount ?? r.totalAmount) || 0), 0);
-    const totalIncome = invoiceIncome + otherIncome;
-
-    const totalExpenses =
-      monthExpenses
-        .filter((e) => e.status !== "void")
-        .reduce((s, e) => s + (parseFloat(e.amount ?? e.totalAmount) || 0), 0)
-      + monthVendorInvoices
-        .filter((vi) => vi.status !== "void" && vi.status !== "cancelled" && vi.status !== "draft")
-        .reduce((s, vi) => s + (parseFloat(String(vi.totalAmount)) || 0), 0);
-
-    const netProfit = totalIncome - totalExpenses;
-
-    const receivable = monthInvoices
-      .filter((i) => isOpenReceivable(i.status))
-      .reduce((s, i) => s + invoiceBalance(i), 0);
-
     const overdueReceivable = monthInvoices
       .filter((i) => {
         if (!isOpenReceivable(i.status)) return false;
@@ -534,9 +520,6 @@ export default function Dashboard() {
         return new Date(due) < new Date(new Date().toISOString().slice(0, 10));
       })
       .reduce((s, i) => s + invoiceBalance(i), 0);
-
-    const payable = monthVendorInvoices
-      .reduce((s, vi) => s + vendorOutstanding(vi), 0);
 
     // Split selected range into 5 buckets for the overview chart
     const spanMs = Math.max(rangeTo.getTime() - rangeFrom.getTime(), 24 * 60 * 60 * 1000);
@@ -697,12 +680,7 @@ export default function Dashboard() {
       monthVendorInvoices.length > 0;
 
     return {
-      totalIncome,
-      totalExpenses,
-      netProfit,
-      receivable,
       overdueReceivable,
-      payable,
       cats,
       donutSegments,
       incomeValues,
@@ -716,7 +694,7 @@ export default function Dashboard() {
       hasSourceActivity,
       hasPeriodActivity,
     };
-  }, [invoices, expenses, incomeRecords, purchaseOrders, vendorInvoices, stockItems, rangeFrom, rangeTo]);
+  }, [invoices, expenses, incomeRecords, purchaseOrders, vendorInvoices, stockItems, rangeFrom, rangeTo, money]);
 
   const showEmptyPeriodBanner =
     metrics.hasSourceActivity && !metrics.hasPeriodActivity;
@@ -726,27 +704,27 @@ export default function Dashboard() {
   const summaryCards = [
     {
       title: "Total Income",
-      value: money(metrics.totalIncome),
+      value: money(cardsData?.totalIncome.value),
       icon: TrendingUp,
     },
     {
       title: "Total Expenses",
-      value: money(metrics.totalExpenses),
+      value: money(cardsData?.totalExpenses.value),
       icon: TrendingDown,
     },
     {
       title: "Net Profit",
-      value: money(metrics.netProfit),
+      value: money(cardsData?.netProfit.value),
       icon: DollarSign,
     },
     {
       title: "Outstanding Receivable",
-      value: money(metrics.receivable + carriedReceivable),
+      value: money(cardsData?.receivables.value),
       icon: ArrowUpRight,
     },
     {
       title: "Outstanding Payable",
-      value: money(metrics.payable + carriedPayable),
+      value: money(cardsData?.payables.value),
       icon: ArrowDownRight,
     },
   ];
@@ -894,7 +872,9 @@ export default function Dashboard() {
   ].filter((r) => r.show);
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-8" data-dashboard-company={companyId}
+      data-dashboard-from={rangeFromStr} data-dashboard-to={rangeToStr}>
+      {cardQuery.isError && <p role="alert">Couldn't load financial totals for this period.</p>}
       {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -1035,7 +1015,7 @@ export default function Dashboard() {
                 <span className="text-[12px] font-medium text-[#6B7C99]">Income</span>
               </div>
               <p className="text-[18px] font-bold leading-none tracking-tight text-[#0F1C33]">
-                {money(metrics.totalIncome)}
+                {money(cardsData?.totalIncome.value)}
               </p>
             </div>
             <div className="min-w-[140px] max-w-[200px] flex-1 rounded-2xl border border-[#DCE5F5] bg-[#F4F7FC] px-3.5 py-2.5">
@@ -1044,13 +1024,13 @@ export default function Dashboard() {
                 <span className="text-[12px] font-medium text-[#6B7C99]">Expense</span>
               </div>
               <p className="text-[18px] font-bold leading-none tracking-tight text-[#0F1C33]">
-                {money(metrics.totalExpenses)}
+                {money(cardsData?.totalExpenses.value)}
               </p>
             </div>
           </div>
 
           <div className="mt-auto min-h-[280px] flex-1">
-            <LineChart
+            <LineChart money={money}
               incomeValues={metrics.incomeValues}
               expenseValues={metrics.expenseValues}
               labels={metrics.chartLabels}

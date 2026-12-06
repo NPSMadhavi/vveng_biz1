@@ -71,6 +71,7 @@ export function clickUiControl(rawLabel: string): VedaClickResult {
   let best: { el: HTMLElement; score: number; label: string } | null = null;
 
   for (const el of nodes) {
+    if (el.closest("[data-veda-panel]")) continue;
     if (!isVisible(el) || isDisabled(el)) continue;
     const action = normalizeLabel((el.getAttribute("data-veda-action") || "").replace(/-/g, " "));
     const label = elementLabel(el);
@@ -82,7 +83,7 @@ export function clickUiControl(rawLabel: string): VedaClickResult {
     if (!best || boosted > best.score) best = { el, score: boosted, label: label || action };
   }
 
-  if (!best || best.score < 40) {
+  if (!best || best.score < 65) {
     return {
       ok: false,
       message: `I could not find "${rawLabel}" on this page. Open the right screen, or say the exact button name.`,
@@ -121,9 +122,23 @@ const BARE_ACTION_LABELS: Array<{ re: RegExp; label: string }> = [
   { re: /^(?:open\s+)?(?:the\s+)?import\s+customer\s+po(?:\s+button)?$/i, label: "Import Customer PO" },
 ];
 
+/** "pick from customers", "choose from the list", "open vendor list" → picker button label. */
+export function matchPickerCommand(command: string, party: "customer" | "vendor"): string | null {
+  const t = String(command || "").toLowerCase().replace(/^(?:veda|please|can you|could you|let me|i want to|i'll)\s+/g, "").replace(/[.!?]+$/g, "").trim();
+  const m = t.match(/^(?:open\s+(?:the\s+)?)?(?:pick|choose|select|show)\s+(?:it\s+|one\s+)?from\s+(?:the\s+)?(customers?|vendors?|suppliers?|stock|list|directory)(?:\s+list)?$/)
+    || t.match(/^(?:open|show)\s+(?:me\s+)?(?:the\s+)?(customer|vendor|supplier)s?\s+(?:list|picker|directory)$/);
+  if (!m) return null;
+  if (m[1] === "stock") return "Pick from stock";
+  const kind = /^cust/.test(m[1]) ? "customer" : /^(?:vend|supp)/.test(m[1]) ? "vendor" : party;
+  return kind === "vendor" ? "Pick from Vendors" : "Pick from Customers";
+}
+
 export function matchUiClickCommand(command: string): string | null {
   const raw = String(command || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!raw) return null;
+  if (/\?$|^(?:how\s+many|how\s+much|what\s+is|what\s+are|what's|who\s+|which\s+|when\s+|can\s+you\s+tell|do\s+i\s+have)\b/i.test(raw)) {
+    return null;
+  }
   let clean = raw
     .replace(/^(?:veda|please|kindly|can\s+you|could\s+you|yes|yeah|sure|ok|okay)\s+/i, "")
     .replace(/[.!?]+$/g, "")

@@ -16,6 +16,7 @@ import { sanitizeErrorMessage, logServerError } from "../lib/safe-error.js";
 import { logger } from "../lib/logger.js";
 import { softDeleteById } from "../lib/soft-delete.js";
 import { hideJournalsForDeletedSources } from "../lib/journal-entry-remove.js";
+import { computeCustomerReceivables } from "../lib/veda-customer-ar.js";
 
 const router: IRouter = Router();
 
@@ -887,59 +888,8 @@ router.get("/ar-aging", async (req, res): Promise<void> => {
 
   const companyId = req.session.companyId!;
   const asOf = (req.query.asOf as string) || new Date().toISOString().split("T")[0];
-  const asOfMs = new Date(asOf + "T00:00:00").getTime();
-
-  const rows = await db.select({
-    id: invoicesTable.id, invNumber: invoicesTable.invNumber,
-    customerName: invoicesTable.customerName, issueDate: invoicesTable.issueDate,
-    totalAmount: invoicesTable.totalAmount, status: invoicesTable.status,
-    paymentTerms: invoicesTable.paymentTerms,
-    salesPerson: (invoicesTable as any).salesPerson,
-  })
-    .from(invoicesTable)
-    .where(and(
-      eq(invoicesTable.companyId, companyId),
-      sql`COALESCE(${invoicesTable.isDeleted}, 0) = 0`,
-      sql`${invoicesTable.status} NOT IN ('draft', 'void', 'paid')`,
-      sql`COALESCE(${invoicesTable.issueDate}, to_char(${invoicesTable.createdAt}::date, 'YYYY-MM-DD')) <= ${asOf}`,
-    ));
-
-  function termsDays(pt: string | null): number {
-    const s = (pt ?? "").toLowerCase();
-    if (s.includes("cod") || s.includes("advance")) return 0;
-    if (s.includes("7")) return 7;
-    if (s.includes("14")) return 14;
-    return 30;
-  }
-
-  const byCustomer: Record<string, { customerName: string; salesPerson?: string; current: number; b1_30: number; b31_60: number; b61_90: number; b91plus: number; total: number; invoices: any[] }> = {};
-
-  for (const inv of rows) {
-    const name = inv.customerName || "Unknown";
-    const amount = parseFloat(inv.totalAmount ?? "0");
-    const dueMs = new Date((inv.issueDate || asOf) + "T00:00:00").getTime() + termsDays(inv.paymentTerms) * 86_400_000;
-    const days = Math.floor((asOfMs - dueMs) / 86_400_000);
-    const sp = (inv as any).salesPerson || undefined;
-    if (!byCustomer[name]) byCustomer[name] = { customerName: name, salesPerson: sp, current: 0, b1_30: 0, b31_60: 0, b61_90: 0, b91plus: 0, total: 0, invoices: [] };
-    if (!byCustomer[name].salesPerson && sp) byCustomer[name].salesPerson = sp;
-    if (days <= 0) byCustomer[name].current += amount;
-    else if (days <= 30) byCustomer[name].b1_30 += amount;
-    else if (days <= 60) byCustomer[name].b31_60 += amount;
-    else if (days <= 90) byCustomer[name].b61_90 += amount;
-    else byCustomer[name].b91plus += amount;
-    byCustomer[name].total += amount;
-    byCustomer[name].invoices.push({ id: inv.id, invNumber: inv.invNumber, issueDate: inv.issueDate, amount, daysPastDue: days, salesPerson: sp });
-  }
-
-  const customers = Object.values(byCustomer).sort((a, b) => b.total - a.total)
-    .map(c => ({ ...c, current: +c.current.toFixed(2), b1_30: +c.b1_30.toFixed(2), b31_60: +c.b31_60.toFixed(2), b61_90: +c.b61_90.toFixed(2), b91plus: +c.b91plus.toFixed(2), total: +c.total.toFixed(2) }));
-
-  const totals = customers.reduce((s, c) => ({
-    current: s.current + c.current, b1_30: s.b1_30 + c.b1_30, b31_60: s.b31_60 + c.b31_60,
-    b61_90: s.b61_90 + c.b61_90, b91plus: s.b91plus + c.b91plus, total: s.total + c.total,
-  }), { current: 0, b1_30: 0, b31_60: 0, b61_90: 0, b91plus: 0, total: 0 });
-
-  res.json({ asOf, customers, totals });
+  const report = await computeCustomerReceivables(companyId, { asOf });
+  res.json(report);
 });
 
 // ─── AP Aging Report ─────────────────────────────────────────────────────────

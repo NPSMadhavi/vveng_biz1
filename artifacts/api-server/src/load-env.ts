@@ -53,6 +53,9 @@ function isHostOwnedKey(key: string): boolean {
 const PREFER_FILE_KEYS = new Set([
   "VEDA_GATEWAY_URL",
   "VEDA_API_KEY",
+  "AGENT_ENGINE_URL",
+  "AGENT_ENGINE_API_KEY",
+  "AGENT_ENGINE_TIMEOUT_MS",
   "VEDA_LLM_MODEL",
   "VEDA_MODEL",
   "VEDA_STT_ENGINE",

@@ -101,6 +101,13 @@ export async function provisionCompanyDatabase(slug: string): Promise<string> {
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS company_id integer`,
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS role_id integer`,
       `ALTER TABLE users ALTER COLUMN password_hash SET DEFAULT ''`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_prefix text DEFAULT 'EMP'`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_counter integer DEFAULT 0 NOT NULL`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS emp_suffix text DEFAULT ''`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS demob_letter_template text`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS demob_letter_name text`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS work_contract_template text`,
+      `ALTER TABLE settings ADD COLUMN IF NOT EXISTS work_contract_name text`,
     ]) {
       await tenant.query(stmt).catch(() => undefined);
     }

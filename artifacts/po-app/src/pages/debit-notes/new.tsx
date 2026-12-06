@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useVedaFormActions } from "@/hooks/useVedaFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { Trash2, Save, Eye, Lock, Plus, Layers, FileInput, Package, ArrowLeft } from "lucide-react";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
@@ -134,6 +136,9 @@ export default function DebitNoteNew() {
       items: [{ type: "item", sectionLabel: "", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 }],
     },
   });
+  // Veda: let the assistant fill this form and press Save like a user would.
+  useVedaFormFill(form);
+  useVedaFormActions({ onSave: () => { void doSubmit("draft"); } });
 
   const { fields, append, remove, replace } = useFieldArray({ control: form.control, name: "items" });
 

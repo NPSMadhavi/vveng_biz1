@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
 import { apiRequest, queryClient } from "@/operations-8june/lib/queryClient";
 import { insertEmployeePayrollSchema } from "@shared/schema";
 import {
@@ -674,6 +675,8 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
       effectiveFrom: new Date().toISOString().split("T")[0],
     },
   });
+  // Veda: let the assistant fill this form like a user would.
+  useVedaFormFill(form);
 
   const isEditMode = Boolean(editData?.id);
   const [selectedPayrollMonth, setSelectedPayrollMonth] = useState<number | null>(null);

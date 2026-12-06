@@ -4,9 +4,53 @@ export type VedaFormAction = "save" | "preview" | "download" | "close" | "browse
 
 const PENDING_KEY = "__vedaPendingFormAction";
 
+let _formActionHandledAt = 0;
+
+function clickVisibleFormButton(action: VedaFormAction) {
+  if (typeof document === "undefined") return;
+  // Top-most open dialog that isn't the Veda panel itself, else the page form.
+  const dialogs = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="dialog"]:not([aria-hidden="true"]), [aria-modal="true"]:not([aria-hidden="true"])'),
+  ).filter((el) => !el.closest("[data-veda-panel]") && !el.closest("[data-veda-ignore]"));
+  const root: Element =
+    dialogs[dialogs.length - 1] ||
+    document.querySelector('[data-veda-form="true"]') ||
+    document.querySelector("main form") ||
+    document.querySelector("form") ||
+    document.querySelector("main") ||
+    document.body;
+  const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).filter((b) => {
+    if (b.disabled) return false;
+    if (b.closest("[data-veda-panel], [data-veda-ignore]")) return false;
+    const rect = b.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+  if (buttons.length === 0) return;
+
+  let target: HTMLButtonElement | undefined;
+  if (action === "save") {
+    // Prefer the visibly labelled save button. `b.type === "submit"` alone is unsafe:
+    // a <button> with no type attribute reports "submit", which could be Cancel.
+    target = buttons.find((b) => /^(save|submit|create|record|confirm|update)\b/i.test((b.textContent || "").trim()))
+      || buttons.find((b) => b.getAttribute("type") === "submit" && !/^(cancel|close|back|discard)\b/i.test((b.textContent || "").trim()))
+      || buttons.find((b) => /^add\b/i.test((b.textContent || "").trim()) && !!b.closest("form"));
+  } else if (action === "close") {
+    target = buttons.find((b) => /^(cancel|close)$/i.test((b.textContent || "").trim()));
+  } else if (action === "preview") {
+    target = buttons.find((b) => /\bpreview\b/i.test((b.textContent || "").trim()));
+  } else if (action === "download") {
+    target = buttons.find((b) => /\b(download|export|pdf)\b/i.test((b.textContent || "").trim()));
+  }
+  target?.click();
+}
+
 export function queueVedaFormAction(action: VedaFormAction) {
   (window as any)[PENDING_KEY] = action;
+  const before = _formActionHandledAt;
   window.dispatchEvent(new CustomEvent("veda:form-action", { detail: { action } }));
+  if (_formActionHandledAt === before) {
+    clickVisibleFormButton(action);
+  }
 }
 
 /** Alias used by guided document flows in the agent panel. */
@@ -28,11 +72,12 @@ export function useVedaFormActions(handlers: {
 
   useEffect(() => {
     const run = (action?: VedaFormAction) => {
-      if (action === "save") ref.current.onSave?.();
-      else if (action === "preview") ref.current.onPreview?.();
-      else if (action === "download") ref.current.onDownload?.();
-      else if (action === "close") ref.current.onClose?.();
-      else if (action === "browseFolder") ref.current.onBrowseFolder?.();
+      (window as any)[PENDING_KEY] = null;
+      if (action === "save" && ref.current.onSave) { _formActionHandledAt = Date.now(); ref.current.onSave(); }
+      else if (action === "preview" && ref.current.onPreview) { _formActionHandledAt = Date.now(); ref.current.onPreview(); }
+      else if (action === "download" && ref.current.onDownload) { _formActionHandledAt = Date.now(); ref.current.onDownload(); }
+      else if (action === "close" && ref.current.onClose) { _formActionHandledAt = Date.now(); ref.current.onClose(); }
+      else if (action === "browseFolder" && ref.current.onBrowseFolder) { _formActionHandledAt = Date.now(); ref.current.onBrowseFolder(); }
     };
 
     const handler = (e: Event) => {

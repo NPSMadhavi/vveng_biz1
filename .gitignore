@@ -31,6 +31,12 @@ pnpm-lock.yaml
 !.vscode/launch.json
 !.vscode/extensions.json
 
+# Veda private holdout questions (not committed)
+artifacts/api-server/src/lib/__tests__/veda-b1-eval/holdout/
+!artifacts/api-server/src/lib/__tests__/veda-b1-eval/holdout/README.txt
+artifacts/api-server/.veda-test-tenants.json
+artifacts/shared/
+
 # misc
 /.sass-cache
 /connect.lock
@@ -61,3 +67,9 @@ backup*.sql
 !.env.example
 **/.env
 **/.env.*
+# Runtime data: company DB backups, Veda logs/metrics, scratch scripts (never commit)
+artifacts/api-server/uploads/system-backups/
+artifacts/api-server/data/veda-metrics/
+artifacts/api-server/data/veda-ui-audit.log
+*.dump
+scripts/*.tmp.mjs

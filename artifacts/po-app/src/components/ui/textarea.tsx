@@ -6,6 +6,7 @@ import {
   makeAutofillBlockToken,
   neutralizeAutofillName,
   resolveBlockedAutocomplete,
+  withOriginalFieldName,
 } from "@/lib/block-browser-suggestions"
 
 type TextareaProps = React.ComponentProps<"textarea"> & {
@@ -13,7 +14,7 @@ type TextareaProps = React.ComponentProps<"textarea"> & {
 }
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, autoComplete, name, readOnly, onFocus, onMouseDown, ...props }, ref) => {
+  ({ className, autoComplete, name, readOnly, onFocus, onMouseDown, onChange, onBlur, ...props }, ref) => {
     const allowAutofill =
       props["data-allow-autofill"] === true || props["data-allow-autofill"] === "true"
 
@@ -32,11 +33,17 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
       if (!allowAutofill) setUnlocked(true)
     }, [allowAutofill])
 
+    // register() handlers need the real field name (see withOriginalFieldName)
+    const handleChange = allowAutofill ? onChange : withOriginalFieldName(name, onChange)
+    const handleBlur = allowAutofill ? onBlur : withOriginalFieldName(name, onBlur)
+
     return (
       <textarea
         {...props}
         ref={ref}
         name={safeName}
+        onChange={handleChange}
+        onBlur={handleBlur}
         role={allowAutofill ? props.role : "presentation"}
         readOnly={allowAutofill ? readOnly : readOnly || !unlocked}
         data-autofill-lock={allowAutofill ? undefined : "1"}

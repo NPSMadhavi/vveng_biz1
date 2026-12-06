@@ -1,5 +1,6 @@
 import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
+import { useVedaActions } from "@/hooks/useVedaActions";
 import {
   ManagementPageHeader,
   ManagementTableCard,
@@ -108,6 +109,18 @@ export default function EmployeesPage() {
   const handleOpenCredentials = (emp: Employee) => {
     setCredentialsEmployee(emp);
   };
+
+  useVedaActions({
+    viewEmployee: handleViewEmployee,
+    editEmployee: handleEditEmployee,
+    credentialsEmployee: (id) => {
+      const emp = employees.find((e) => e.id === id);
+      if (!emp) return !isLoading; // false = still loading, Veda retries
+      handleOpenCredentials(emp);
+      return true;
+    },
+    documentEmployee: handleAddDocument,
+  });
 
   const filteredEmployees = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -457,6 +470,9 @@ export default function EmployeesPage() {
                           <button
                             type="button"
                             title="View employee"
+                            aria-label={`View ${employee.name}`}
+                            data-veda-action="view"
+                            data-veda-row-id={employee.id}
                             onClick={() => handleViewEmployee(employee.id)}
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 active:scale-95"
                           >
@@ -465,6 +481,9 @@ export default function EmployeesPage() {
                           <button
                             type="button"
                             title="Edit employee"
+                            aria-label={`Edit ${employee.name}`}
+                            data-veda-action="edit"
+                            data-veda-row-id={employee.id}
                             onClick={() => handleEditEmployee(employee.id)}
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-[#2563EB] transition-colors hover:bg-blue-100 active:scale-95"
                           >
@@ -473,6 +492,9 @@ export default function EmployeesPage() {
                           <button
                             type="button"
                             title="Attendance Login Credentials"
+                            aria-label={`Credentials ${employee.name}`}
+                            data-veda-action="credentials"
+                            data-veda-row-id={employee.id}
                             onClick={() => handleOpenCredentials(employee)}
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 active:scale-95"
                           >
@@ -481,6 +503,9 @@ export default function EmployeesPage() {
                           <button
                             type="button"
                             title="Add document"
+                            aria-label={`Document ${employee.name}`}
+                            data-veda-action="document"
+                            data-veda-row-id={employee.id}
                             onClick={() => handleAddDocument(employee.id)}
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-colors hover:bg-emerald-100 active:scale-95"
                           >

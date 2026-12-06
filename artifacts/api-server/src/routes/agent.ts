@@ -5,21 +5,81 @@ import {
   settingsTable, purchaseOrdersTable, vendorsTable, deliveryOrdersTable,
   vendorInvoicesTable, grnTable, pool,
 } from "@workspace/db";
-import { eq, and, ilike, or, desc, SQL, gte, ne } from "drizzle-orm";
+import { eq, and, ilike, or, desc, SQL, ne } from "drizzle-orm";
+import { answerCardQuestion, answerRecordQuestion, cardMetricKey, guardModelText, metricAnswer, unavailable } from "../lib/veda-metric-answer.js";
+import { metricFunctions } from "../services/metrics.js";
+import { metricPage, showForTool, type ShowTarget } from "../lib/veda-show.js";
+import { directVedaRequest, vedaResultMessage } from "../lib/veda-routing.js";
+import {
+  executeCountRecords,
+  executeQueryMetric,
+  executeListRecords,
+  executeGetRecord,
+  executeSearchRecords,
+} from "../lib/veda-data-tools.js";
+import { buildVedaSystemPrompt, vedaOperatingContractBlock } from "../lib/veda-system-prompt.js";
+import { fuzzyRankRecords, stripNameQueryFiller } from "../lib/veda-name-search.js";
 import { openai, getAssistantChat } from "@workspace/integrations-openai-ai-server";
-import { isVedaGatewayConfigured, publicAiError, vedaChat, vedaSpeak, vedaTranscribe } from "../lib/veda-gateway.js";
+import {
+  getTtsBreakerState,
+  isTtsCircuitOpen,
+  isVedaGatewayConfigured,
+  publicAiError,
+  sanitizeGatewayError,
+  ttsFailReason,
+  vedaChat,
+  VedaSpeakError,
+  vedaSpeak,
+  vedaTranscribe,
+  type TtsFailReason,
+} from "../lib/veda-gateway.js";
+import { prepareSpeechChunks } from "../lib/veda-speech-normalize.js";
+import {
+  getEntity,
+  listPathForKey,
+  openRecordPath,
+  rewritePathForMode,
+} from "../lib/veda-entity-registry.js";
+import { canAccessEntity, loadCompanyTxnMode } from "../lib/veda-access.js";
+import { customerReceivablesForName } from "../lib/veda-customer-ar.js";
+import { tryDeterministicReadTurn, TIMESHEETS_UNAVAILABLE as TIMESHEETS_MSG } from "../lib/veda-deterministic-turn.js";
+import { isAgentEngineConfigured, runAgentEngine } from "../lib/agent-engine-client.js";
+import {
+  agentEngineSystemAddon,
+  classifyIntent,
+  engineHistoryFromMessages,
+  engineSessionId,
+  publicAgentEngineFailure,
+  shouldRouteToAgentEngine,
+  type VedaIntent,
+} from "../lib/veda-agent-route.js";
 import { speechToText, ensureCompatibleFormat } from "@workspace/integrations-openai-ai-server/audio";
 import { nextDocNumber } from "../lib/running-numbers.js";
 import { adjustItemStockInWarehouse, resolveWarehouseId } from "../lib/inventory-service.js";
 import { recordStockPurchasePrice } from "../lib/stock-purchase-price.js";
 import {
-  loadAgentAuthContext,
-  resolveAgentCompanyId,
+  accessDenied,
   authorizeTool,
   filterTools,
+  hasModuleAccess,
+  loadAgentAuthContext,
   permissionContextBlock,
   type AgentAuthContext,
 } from "../lib/agent-rbac.js";
+import { handleUiDesignTurn } from "../lib/veda-ui-sandbox.js";
+import { isUiDesignRequest } from "../lib/veda-ui-intent.js";
+import { rememberTurnAsync } from "../lib/veda-memory-vectors.js";
+import { listConversation, saveConversationMessages } from "../lib/veda-conversation-log.js";
+import { VedaOrchestrator } from "../lib/veda-orchestrator.js";
+import { recordUiAck, awaitUiAck } from "../lib/veda-ui-ack.js";
+import { capturePageScreenshot, assertSelectorOnUrl } from "../lib/veda-browser-verify.js";
+import {
+  syncFormSessionFromClient,
+  applyUtteranceToFormSession,
+  formatFormSessionForPrompt,
+  markFormPendingConfirmation,
+  type ClientFormSnapshot,
+} from "../lib/veda-form-session.js";
 
 const router: IRouter = Router();
 router.use(express.json({ limit: "50mb" }));
@@ -33,7 +93,233 @@ function requireCompany(req: any, res: any): boolean {
   return true;
 }
 
+const NAV_KEY_TO_PATH: Record<string, string> = {
+  dashboard: "/dashboard",
+  invoices: "/invoices",
+  quotations: "/quotations",
+  sales_orders: "/sales-orders",
+  proforma_invoices: "/proforma-invoices",
+  credit_notes: "/credit-notes",
+  debit_notes: "/debit-notes",
+  delivery_orders: "/delivery-orders",
+  purchase_quotations: "/purchase-quotations",
+  purchase_orders: "/purchase-orders",
+  vendor_invoices: "/vendor-invoices",
+  vendor_proforma_invoices: "/vendor-proforma-invoices",
+  grn: "/grn",
+  projects: "/projects",
+  point_of_sale: "/point-of-sale",
+  pos_reports: "/point-of-sale/reports",
+  bill_of_materials: "/bill-of-materials",
+  multi_price_level: "/multi-price-level",
+  stock: "/stock",
+  warehouses: "/inventory/warehouses",
+  stock_transfer: "/inventory/stock-transfer",
+  stock_reports: "/inventory/reports",
+  sales_person_wise_report: "/inventory/sales-person-wise-report",
+  batch_expiry: "/inventory/batch-expiry",
+  vendors: "/vendors",
+  customers: "/customers",
+  sales_persons: "/sales-persons",
+  address_book: "/address-book",
+  assets: "/assets",
+  asset_register: "/assets/register",
+  asset_depreciation: "/assets/depreciation",
+  asset_disposal: "/assets/disposal",
+  licenses: "/licenses",
+  employees: "/employees",
+  payroll: "/payroll",
+  payroll_process: "/payroll/process",
+  payroll_ir8a: "/payroll/ir8a",
+  payroll_ais: "/payroll/ir8a/ais",
+  payroll_employers: "/payroll/ir8a/employers",
+  accounting_coa: "/accounting/chart-of-accounts",
+  accounting_je: "/accounting/journal-entries",
+  accounting_gl: "/accounting/general-ledger",
+  accounting_tb: "/accounting/trial-balance",
+  accounting_bs: "/accounting/balance-sheet",
+  accounting_pl: "/accounting/profit-loss",
+  accounting_cf: "/accounting/cash-flow",
+  accounting_expenses: "/accounting/expenses",
+  accounting_income: "/accounting/income",
+  accounting_bank_recon: "/accounting/bank-reconciliation",
+  accounting_ar: "/accounting/ar",
+  accounting_ar_aging: "/accounting/ar-aging",
+  accounting_ap: "/accounting/ap",
+  accounting_ap_aging: "/accounting/ap-aging",
+  accounting_cust_stmt: "/accounting/customer-statement",
+  accounting_vendor_stmt: "/accounting/vendor-statement",
+  accounting_gst_f5: "/accounting/gst-f5",
+  accounting_gst_f7: "/accounting/gst-f7",
+  accounting_gst_io: "/accounting/gst-io",
+  accounting_wht: "/accounting/wht",
+  accounting_eci: "/accounting/eci",
+  accounting_form_cs: "/accounting/form-cs",
+  accounting_iaf: "/accounting/iaf",
+  admin: "/admin",
+  settings: "/settings",
+  backups: "/settings/backups",
+  year_end: "/settings/year-end",
+  audit_log: "/audit-log",
+  report_templates: "/report-templates",
+  manpower_cust_quotations: "/manpower/customers/quotations",
+  manpower_cust_so: "/manpower/customers/sales-orders",
+  manpower_cust_timesheets: "/manpower/customers/timesheets",
+  manpower_cust_ts_report: "/manpower/customers/timesheets/report",
+  manpower_cust_tax_invoices: "/manpower/customers/tax-invoices",
+  manpower_supp_quotations: "/manpower/suppliers/quotations",
+  manpower_supp_po: "/manpower/suppliers/purchase-orders",
+  manpower_supp_timesheets: "/manpower/suppliers/timesheets",
+  manpower_supp_ts_report: "/manpower/suppliers/timesheets/report",
+  manpower_supp_vendor_invoices: "/manpower/suppliers/vendor-invoices",
+};
+
+const NAV_ROUTE_KEYS = Object.keys(NAV_KEY_TO_PATH);
+
 const AGENT_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "countRecords",
+      description: "READ-ONLY: Count records for an entity (e.g. 'how many employees', 'number of customers', 'how many overdue invoices'). ALWAYS use this for 'how many / count / number of' questions. Never use clickUiControl or navigateTo for counting.",
+      parameters: {
+        type: "object",
+        properties: {
+          entity: {
+            type: "string",
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records"],
+            description: "Entity to count.",
+          },
+          filters: {
+            type: "object",
+            description: "Optional filters: { status?: string, overdue?: boolean }.",
+          },
+        },
+        required: ["entity"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "queryMetric",
+      description: "READ-ONLY: Query financial/business totals and metrics in SGD (total_income, total_expenses, profit_loss, receivables_outstanding, payables_outstanding, overdue_invoices, gst_payable, cash_balance, payroll_total). Uses the same metrics module as the dashboard cards for the same company and period.",
+      parameters: {
+        type: "object",
+        properties: {
+          metric: {
+            type: "string",
+            enum: ["total_income", "total_expenses", "profit_loss", "receivables_outstanding", "payables_outstanding", "overdue_invoices", "gst_payable", "cash_balance", "payroll_total"],
+          },
+          period: {
+            type: "string",
+            enum: ["this_month", "last_month", "this_quarter", "this_fy", "all_time", "custom"],
+            description: "Time period (defaults to this_month).",
+          },
+          filters: { type: "object", description: "Optional { custom?: { from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' } }." },
+        },
+        required: ["metric"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getCustomerReceivables",
+      description: "READ-ONLY: Customer-level AR — 'what does X owe?'. Uses the same aging rules as the AR aging report.",
+      parameters: {
+        type: "object",
+        properties: {
+          customerName: { type: "string", description: "Customer name to look up." },
+          asOf: { type: "string", description: "Optional as-of date YYYY-MM-DD." },
+        },
+        required: ["customerName"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "listRecords",
+      description: "READ-ONLY: List records or rankings (e.g. 'top 5 customers by sales this year', 'recent invoices', 'overdue invoices').",
+      parameters: {
+        type: "object",
+        properties: {
+          entity: {
+            type: "string",
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records"],
+          },
+          filters: { type: "object", description: "Optional filters: { status?: string, overdue?: boolean, period?: string, by?: 'sales' }." },
+          sort: { type: "string", enum: ["recent", "amount", "sales"] },
+          limit: { type: "integer", description: "Max rows to return (default 10, max 50)." },
+        },
+        required: ["entity"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getRecord",
+      description: "READ-ONLY: Fetch a single record by ID or name/number.",
+      parameters: {
+        type: "object",
+        properties: {
+          entity: {
+            type: "string",
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records"],
+          },
+          idOrName: { type: "string", description: "Record ID, number, or name." },
+        },
+        required: ["entity", "idOrName"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "searchRecords",
+      description: "READ-ONLY: Search across records by text query.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          entity: {
+            type: "string",
+            enum: [
+              "employees", "customers", "vendors", "sales_persons", "address_book",
+              "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders",
+              "projects", "assets", "licenses", "stock_items", "payroll_records",
+            ],
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "openRecord",
+      description: "Open a specific record's view modal/drawer, payroll details modal, edit form, credentials modal, or document/payslip modal on screen (e.g. open Madhavi's details, open Amirti Tanuja's payroll, or edit her profile).",
+      parameters: {
+        type: "object",
+        properties: {
+          entity: {
+            type: "string",
+            enum: [
+              "employees", "payroll", "customers", "vendors", "sales_persons", "address_book",
+              "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "stock_items",
+            ],
+          },
+          id: { type: "integer", description: "Numeric record id from search/getRecord/focusRecord." },
+          mode: { type: "string", enum: ["view", "edit", "payslip", "credentials"], description: "Defaults to 'view'." },
+          name: { type: "string", description: "Display name of the record." },
+        },
+        required: ["entity", "id"],
+      },
+    },
+  },
   {
     type: "function",
     function: {
@@ -268,7 +554,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "getFinancialStats",
-      description: "Get financial analytics for a period: invoice totals, paid/pending amounts, PO count, top customers by revenue. Always call this immediately when user asks about stats, revenue, figures, or performance.",
+      description: "Get financial analytics for a period (and all-time totals): total income (invoices + income records + POS sales), expenses, vendor bills, net profit, paid/pending amounts, PO count, top customers. Always call this immediately when user asks about income, revenue, expenses, profit, stats, figures, or performance.",
       parameters: {
         type: "object",
         properties: {
@@ -285,7 +571,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "fillCurrentForm",
-      description: "INSTANTLY update fields on the open form (document/employee/customer/vendor). During guided create: call this FIRST in the same turn after every user answer — before any text reply. Do NOT navigateTo. Phone for employees = 8 local digits only (no +65).",
+      description: "INSTANTLY update fields on ANY open form or modal dialog (document, employee, customer, vendor, income, expense, project, asset, license, warehouse, voucher, etc.). Works on all visible inputs/selects/textareas just like human entry. During guided create: call this FIRST in the same turn after every user answer — before any text reply. Do NOT navigateTo.",
       parameters: {
         type: "object",
         properties: {
@@ -294,9 +580,9 @@ const AGENT_TOOLS = [
             description: "Fields to update. Document keys: customerName, customerAddress, customerContact, customerContactEmail, paymentTerms, deliveryDate (YYYY-MM-DD), currency, notes, shipToAddress, tax, poRefNo, discountAmount; PO: vendorName, vendorAddress, vendorContact, vendorContactEmail, deliveryAddress. Employee keys: name, email, phone, address, department, designation, joinDate (YYYY-MM-DD), dateOfBirth, status (active/resigned/on_hold/terminated), salary, annualSalary, nationality (Singapore/PR/Foreigner), prStatus, passportNumber, passportExpiry, visaNumber, visaExpiry, visaType, nricNumber, nricExpiry, employeeId. Customer/vendor keys: name, address, postalCode, country, contactPerson, contactEmail, phone, currency, gstRegistered, gstNo, shipToAddress, quotationTerms, isActive.",
             additionalProperties: true,
           },
-          summary: { type: "string", description: "One-line summary of what changed, e.g. 'Set employee name to Priya'" },
+          summary: { type: "string", description: "Optional short label of what changed, e.g. 'Set employee name to Priya'" },
         },
-        required: ["fields", "summary"],
+        required: ["fields"],
       },
     },
   },
@@ -308,9 +594,9 @@ const AGENT_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          summary: { type: "string", description: "One-line summary, e.g. 'Saving employee Priya'" },
+          summary: { type: "string", description: "Optional one-line summary, e.g. 'Saving employee Priya'" },
         },
-        required: ["summary"],
+        required: [],
       },
     },
   },
@@ -322,9 +608,9 @@ const AGENT_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          summary: { type: "string", description: "One-line summary, e.g. 'Opening invoice PDF preview'" },
+          summary: { type: "string", description: "Optional one-line summary, e.g. 'Opening invoice PDF preview'" },
         },
-        required: ["summary"],
+        required: [],
       },
     },
   },
@@ -336,9 +622,9 @@ const AGENT_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          summary: { type: "string", description: "One-line summary, e.g. 'Downloading invoice PDF'" },
+          summary: { type: "string", description: "Optional one-line summary, e.g. 'Downloading invoice PDF'" },
         },
-        required: ["summary"],
+        required: [],
       },
     },
   },
@@ -347,7 +633,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "clickUiControl",
-      description: "Click any visible button, link, or control on the CURRENT page by its on-screen label — exactly like a manual user click. Use for Browse Folder, Create Backup Now, Create & Download Backup, Configure Schedule, Restore From Backup, Add, New, Edit, Delete, Confirm, Cancel, tabs, and any other labeled control. NEVER say you cannot click buttons or operate the UI. If the needed screen is not open, navigateTo first, then clickUiControl.",
+      description: "ONLY for explicit UI click commands (e.g. 'click Browse Folder', 'press Create Backup Now'). NEVER use for questions about numbers, counts, totals, or records — use countRecords/queryMetric/listRecords instead.",
       parameters: {
         type: "object",
         properties: {
@@ -355,9 +641,24 @@ const AGENT_TOOLS = [
             type: "string",
             description: "Visible control text, e.g. 'Browse Folder', 'Create Backup Now', 'Create & Download Backup', 'Save', 'New Invoice'",
           },
-          summary: { type: "string", description: "One-line summary, e.g. 'Clicking Browse Folder'" },
+          summary: { type: "string", description: "Optional one-line summary, e.g. 'Clicking Browse Folder'" },
         },
-        required: ["label", "summary"],
+        required: ["label"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "clickControl",
+      description: "Click a visible UI control by accessible name (e.g. 'Pick from Customers', 'Save', 'Add Item').",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Visible control name" },
+          summary: { type: "string", description: "Short confirmation summary" },
+        },
+        required: ["name"],
       },
     },
   },
@@ -376,33 +677,91 @@ const AGENT_TOOLS = [
             description: "Fields to update. Allowed keys depend on doc type. PO: vendorName, vendorAddress, vendorContact, vendorContactEmail, paymentTerms, deliveryDate, currency, notes, deliveryAddress, quoteRefNo. Invoice/QT/DO: customerName, customerAddress, customerContact, customerContactEmail, paymentTerms, deliveryDate, currency, notes.",
             additionalProperties: true,
           },
-          summary: { type: "string", description: "One-line summary of the change" },
+          summary: { type: "string", description: "Optional one-line summary of the change" },
         },
-        required: ["docType", "id", "fields", "summary"],
+        required: ["docType", "id", "fields"],
       },
     },
   },
   {
     type: "function",
     function: {
-      name: "navigateTo",
-      description: "Navigate the application to any page, module, document, or form. Use for 'open', 'show', 'go to', 'edit', 'preview', or 'take me to'. Also use to open edit forms for specific documents.",
+      name: "openForm",
+      description: "Open a New <entity> creation form (customer, vendor, invoice, quotation, purchase_order, sales_order, delivery_order, employee, asset, license, project, stock_item, expense, income, journal, etc.). Use whenever the user says 'create a customer form', 'add a vendor', 'open new invoice', etc.",
       parameters: {
         type: "object",
         properties: {
+          entity: { type: "string", description: "Entity name to create, e.g. customer, vendor, invoice, quotation, purchase order, employee, etc." },
+        },
+        required: ["entity"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "goBack",
+      description: "Navigate back to the previous page in browser history (e.g. when user says 'go back', 'back', 'previous page'). Never use closeDialog, cancelForm, or closePanel for 'go back'.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "scrollPage",
+      description: "Scroll the current page up, down, to top, or to bottom.",
+      parameters: {
+        type: "object",
+        properties: { direction: { type: "string", enum: ["up", "down", "top", "bottom"] } },
+        required: ["direction"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "closeDialog",
+      description: "Close ONLY the top-most open dialog, popup, picker, or drawer (e.g. customer picker). Do NOT leave the form page and do NOT close the Veda panel.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cancelForm",
+      description: "Leave/cancel the current form page and return to its parent list page (e.g. /invoices/new -> /invoices). Pass confirmedDiscard=true only after the user confirms discarding unsaved changes. NEVER use for 'go back' and NEVER close the Veda panel.",
+      parameters: {
+        type: "object",
+        properties: {
+          confirmedDiscard: { type: "boolean", description: "True only when the user explicitly confirmed discarding unsaved changes." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "closePanel",
+      description: "Close ONLY the Veda assistant side panel. Use ONLY when the user explicitly names Veda, the panel, the chat, or the assistant (e.g. 'close Veda', 'close the panel', 'close chat', 'hide assistant'). NEVER use for 'close the form' or 'cancel'.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "navigateTo",
+      description: "Navigate the application to any page, module, document, or form. Prefer passing `key` for standard pages (never invent paths for sidebar groups like Transactions/Directory/Accounting/System). Use `path` for specific document IDs (/invoices/123) or /new forms.",
+      parameters: {
+        type: "object",
+        properties: {
+          key: {
+            type: "string",
+            enum: NAV_ROUTE_KEYS,
+            description: "Registry route key for standard pages (e.g. dashboard, invoices, quotations, sales_orders, proforma_invoices, credit_notes, debit_notes, delivery_orders, purchase_quotations, purchase_orders, vendor_invoices, grn, customers, vendors, sales_persons, address_book, stock, warehouses, assets, licenses, employees, payroll, accounting_coa, accounting_je, accounting_gl, accounting_tb, accounting_bs, accounting_pl, accounting_cf, accounting_expenses, accounting_income, accounting_bank_recon, accounting_ar, accounting_ap, settings, backups, admin, audit_log, etc.).",
+          },
           path: {
             type: "string",
-            description:
-              "App route. Exact sidebar module paths: " +
-              "Inventory: /inventory/warehouses, /stock, /stock/new, /inventory/stock-transfer, /inventory/reports, /inventory/sales-person-wise-report, /inventory/batch-expiry. " +
-              "Operations: /assets, /assets/new, /assets/register, /assets/register/new, /assets/depreciation, /assets/disposal, /assets/disposal-report, /licenses, /licenses/new, /employees, /employees/new, /payroll, /payroll/ir8a, /payroll/ir8a/ais, /payroll/ir8a/employers. " +
-              "Manpower Supply: /manpower/suppliers/quotations, /manpower/suppliers/purchase-orders, /manpower/suppliers/timesheets, /manpower/suppliers/timesheets/new, /manpower/suppliers/vendor-invoices, /manpower/customers/quotations, /manpower/customers/sales-orders, /manpower/customers/timesheets, /manpower/customers/timesheets/new, /manpower/customers/tax-invoices. " +
-              "Bank: /accounting/bank-reconciliation. " +
-              "Directory: /customers, /customers?vedaNew=1, /vendors, /vendors?vedaNew=1, /sales-persons, /address-book. " +
-              "Documents: /invoices, /invoices/new, /quotations, /quotations/new, /purchase-orders, /purchase-orders/new, /delivery-orders, /delivery-orders/new, /sales-orders, /sales-orders/new, /purchase-quotations, /purchase-quotations/new, /proforma-invoices, /proforma-invoices/new, /credit-notes, /credit-notes/new, /debit-notes, /debit-notes/new, /vendor-invoices, /vendor-invoices/new, /grn, /grn/new, /point-of-sale, /bill-of-materials. " +
-              "Accounting: /accounting/chart-of-accounts, /accounting/journal-entries, /accounting/general-ledger, /accounting/trial-balance, /accounting/balance-sheet, /accounting/profit-loss, /accounting/cash-flow, /accounting/income, /accounting/expenses, /accounting/gst-f5, /accounting/gst-f7, /accounting/gst-io, /accounting/wht, /accounting/eci, /accounting/form-cs, /accounting/iaf, /accounting/ar, /accounting/ar-aging, /accounting/customer-statement, /accounting/ap, /accounting/ap-aging, /accounting/vendor-statement. " +
-              "System: /dashboard, /admin, /audit-log, /settings, /settings/backups, /settings/backups?vedaCreate=1 (Create Backup), /settings/year-end, /report-templates. " +
-              "Document details/edit: /invoices/:id, /quotations/:id, etc.",
+            description: "Optional explicit route path for dynamic document views (/invoices/:id), /new forms (/invoices/new, /employees/new), or modal query flags (/customers?vedaNew=1).",
           },
           prefill: {
             type: "object",
@@ -410,7 +769,7 @@ const AGENT_TOOLS = [
           },
           reason: { type: "string", description: "Brief description, e.g. 'Opening new employee form for Priya'" },
         },
-        required: ["path"],
+        required: [],
       },
     },
   },
@@ -480,15 +839,17 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "updateEmployee",
-      description: "Update an existing employee by database id. Prefer /employees/:id/edit + fillCurrentForm + submitCurrentForm for guided edits.",
+      description: "Update an existing employee by numeric database id OR alphanumeric employeeId code (e.g. 'EMP3vveng') OR current name. Prefer /employees/:id/edit + fillCurrentForm + submitCurrentForm when already on the edit form.",
       parameters: {
         type: "object",
         properties: {
-          id: { type: "integer" },
+          id: { description: "Numeric database id OR alphanumeric employeeId code (e.g. 'EMP3vveng')." },
+          employeeId: { type: "string", description: "Alphanumeric employee code (e.g. 'EMP3vveng') if numeric id is unknown." },
+          currentName: { type: "string", description: "Current employee name to look up if id/employeeId is unknown." },
           fields: { type: "object", additionalProperties: true },
           summary: { type: "string" },
         },
-        required: ["id", "fields"],
+        required: ["fields"],
       },
     },
   },
@@ -863,6 +1224,63 @@ const AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "waitForPath",
+      description: "Client directive: wait until the in-app router is on the given path. Use after navigateTo to verify the page opened. Do not claim success without the client ACK.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Expected path, e.g. /assets or /invoices/new" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "assertVisible",
+      description: "Client directive: assert a CSS selector is visible on the current page. Prefer data-testid or stable labels. Do not claim success without the client ACK.",
+      parameters: {
+        type: "object",
+        properties: {
+          selector: { type: "string", description: "CSS selector to find on the page" },
+        },
+        required: ["selector"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "capturePageScreenshot",
+      description: "VERIFICATION ONLY: capture a headless screenshot of a local app URL via Playwright when available. Not for primary navigation. Secrets/cookies stay server-side.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Local app URL, e.g. http://localhost:5173/assets" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "assertSelector",
+      description: "VERIFICATION ONLY: Playwright assert that a selector exists on a local URL. Prefer assertVisible for in-app checks.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string" },
+          selector: { type: "string" },
+        },
+        required: ["url", "selector"],
+      },
+    },
+  },
 ] as const;
 
 function queryTokens(raw: string): string[] {
@@ -877,17 +1295,50 @@ function tokenOr(col: any, raw: string): SQL {
   return conds.length === 1 ? conds[0] : or(...conds) as SQL;
 }
 
-function periodStartDate(period: string): Date {
-  const now = new Date();
-  switch (period) {
-    case "this-week": { const d = new Date(now); d.setDate(now.getDate() - now.getDay()); d.setHours(0, 0, 0, 0); return d; }
-    case "this-month": return new Date(now.getFullYear(), now.getMonth(), 1);
-    case "last-month": return new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    case "this-quarter": { const q = Math.floor(now.getMonth() / 3); return new Date(now.getFullYear(), q * 3, 1); }
-    case "last-quarter": { const q = Math.floor(now.getMonth() / 3) - 1; const y = q < 0 ? now.getFullYear() - 1 : now.getFullYear(); return new Date(y, ((q + 4) % 4) * 3, 1); }
-    case "this-year": return new Date(now.getFullYear(), 0, 1);
-    default: return new Date(0);
-  }
+/**
+ * `path` is the canonical (General) route and is what RBAC checks; `manpowerPath` is where the
+ * same page lives in the Manpower sidebar. Order matters: more specific phrases first.
+ */
+const OPEN_FORM_ENTITY_MAP: Array<{ keys: RegExp; entity: string; path: string; label: string; manpowerPath?: string }> = [
+  { keys: /\b(customer|client)\s*time\s*sheets?\b/i, entity: "customer_timesheet", path: "/manpower/customers/timesheets/new", label: "New Customer Timesheet" },
+  { keys: /\btime\s*sheets?\b/i, entity: "timesheet", path: "/manpower/suppliers/timesheets/new", label: "New Timesheet" },
+  { keys: /\b(vendor|supplier)\s*proforma(\s*invoices?)?\b/i, entity: "vendor_proforma_invoice", path: "/vendor-proforma-invoices/new", label: "New Vendor Proforma Invoice" },
+  { keys: /\b(customers?|clients?)\b/i, entity: "customer", path: "/customers?vedaNew=1", label: "New Customer" },
+  { keys: /\b(vendor\s*invoices?|supplier\s*invoices?|bills?)\b/i, entity: "vendor_invoice", path: "/vendor-invoices/new", manpowerPath: "/manpower/suppliers/vendor-invoices/new", label: "New Vendor Invoice" },
+  { keys: /\b(purchase\s*quotations?|supplier\s*quotations?|vendor\s*quotations?|pq)\b/i, entity: "purchase_quotation", path: "/purchase-quotations/new", manpowerPath: "/manpower/suppliers/quotations/new", label: "New Purchase Quotation" },
+  { keys: /\b(vendors?|suppliers?)\b/i, entity: "vendor", path: "/vendors?vedaNew=1", label: "New Vendor" },
+  { keys: /\b(proforma\s*invoices?|proforma|pi)\b/i, entity: "proforma_invoice", path: "/proforma-invoices/new", label: "New Proforma Invoice" },
+  { keys: /\b(payroll\s*config(?:uration)?|salary\s*config(?:uration)?|pay\s*config)\b/i, entity: "payroll_config", path: "/payroll/config/new", label: "New Payroll Configuration" },
+  { keys: /\b(multi\s*price\s*levels?|price\s*levels?)\b/i, entity: "multi_price_level", path: "/multi-price-level/new", label: "New Price Level" },
+  { keys: /\b(purchase\s*orders?|po)\b/i, entity: "purchase_order", path: "/purchase-orders/new", label: "New Purchase Order" },
+  { keys: /\b(sales\s*orders?|so)\b/i, entity: "sales_order", path: "/sales-orders/new", label: "New Sales Order" },
+  { keys: /\b(delivery\s*orders?|do)\b/i, entity: "delivery_order", path: "/delivery-orders/new", label: "New Delivery Order" },
+  { keys: /\b(credit\s*notes?|cn)\b/i, entity: "credit_note", path: "/credit-notes/new", label: "New Credit Note" },
+  { keys: /\b(debit\s*notes?|dn)\b/i, entity: "debit_note", path: "/debit-notes/new", label: "New Debit Note" },
+  { keys: /\b(grn|goods\s*received|goods\s*receipt)\b/i, entity: "grn", path: "/grn/new", label: "New GRN" },
+  { keys: /\b(invoices?)\b/i, entity: "invoice", path: "/invoices/new", label: "New Invoice" },
+  { keys: /\b(quotations?|quotes?)\b/i, entity: "quotation", path: "/quotations/new", label: "New Quotation" },
+  { keys: /\b(employees?|staff)\b/i, entity: "employee", path: "/employees/new", label: "New Employee" },
+  { keys: /\b(assets?|fixed\s*assets?)\b/i, entity: "asset", path: "/assets/new", label: "New Asset" },
+  { keys: /\b(licenses?)\b/i, entity: "license", path: "/licenses/new", label: "New License" },
+  { keys: /\b(projects?)\b/i, entity: "project", path: "/projects/new", label: "New Project" },
+  { keys: /\b(stock\s*items?|products?|items?)\b/i, entity: "stock_item", path: "/stock/new", label: "New Stock Item" },
+  { keys: /\b(expenses?)\b/i, entity: "expense", path: "/accounting/expenses/new", label: "New Expense" },
+  { keys: /\b(income)\b/i, entity: "income", path: "/accounting/income/new", label: "New Income" },
+  { keys: /\b(journal\s*entr(?:y|ies)|journals?|je)\b/i, entity: "journal", path: "/accounting/journal-entries/new", label: "New Journal Entry" },
+];
+
+const TIMESHEETS_UNAVAILABLE = TIMESHEETS_MSG;
+
+/** Server-side data tools. Timesheets are stored in the browser, so only these can't serve them. */
+const SERVER_DATA_TOOLS = new Set(["countRecords", "listRecords", "getRecord", "searchRecords", "queryMetric"]);
+
+function looksLikeTimesheetsRequest(name: string, args: any, _currentPath?: string): boolean {
+  // UI tools (navigateTo, openForm, fillCurrentForm, submitCurrentForm, click…) work on the
+  // timesheet pages like a person would; only DB lookups for timesheets are unavailable.
+  if (!SERVER_DATA_TOOLS.has(name)) return false;
+  const blob = JSON.stringify(args || {}).toLowerCase();
+  return /\btimesheets?\b|\btimeshh/.test(blob);
 }
 
 async function executeTool(
@@ -900,6 +1351,10 @@ async function executeTool(
 ): Promise<any> {
   const denied = authorizeTool(auth, name, args || {}, currentPath);
   if (denied) return denied;
+
+  if (looksLikeTimesheetsRequest(name, args, currentPath)) {
+    return { error: TIMESHEETS_UNAVAILABLE, denied: true, reason: "timesheets_local_only" };
+  }
 
   switch (name) {
 
@@ -1443,54 +1898,68 @@ async function executeTool(
       return { gstRate: parseFloat(s?.gstRate ?? "9") };
     }
 
-    case "getFinancialStats": {
-      const start = periodStartDate(args.period || "this-month");
-      const [invs, pos, qts] = await Promise.all([
-        db.select().from(invoicesTable).where(and(eq(invoicesTable.companyId, companyId), gte(invoicesTable.createdAt, start))),
-        db.select().from(purchaseOrdersTable).where(and(eq(purchaseOrdersTable.companyId, companyId), gte(purchaseOrdersTable.createdAt, start))),
-        db.select().from(quotationsTable).where(and(eq(quotationsTable.companyId, companyId), gte(quotationsTable.createdAt, start))),
-      ]);
+    case "countRecords": {
+      return await executeCountRecords(String(args.entity || ""), args.filters, companyId, auth);
+    }
 
-      const nonVoid = invs.filter(i => i.status !== "void");
-      const totalInvValue = nonVoid.reduce((s, i) => s + parseFloat(i.totalAmount), 0);
-      const paidValue = invs.filter(i => i.status === "paid").reduce((s, i) => s + parseFloat(i.totalAmount), 0);
-      const pendingValue = invs.filter(i => i.status === "confirmed").reduce((s, i) => s + parseFloat(i.totalAmount), 0);
+    case "queryMetric": {
+      return await executeQueryMetric(String(args.metric || ""), args.period, args.filters, companyId, auth);
+    }
 
-      const custMap: Record<string, number> = {};
-      for (const inv of nonVoid) {
-        custMap[inv.customerName] = (custMap[inv.customerName] || 0) + parseFloat(inv.totalAmount);
+    case "getCustomerReceivables": {
+      const canAr = hasModuleAccess(auth, "invoices")
+        || hasModuleAccess(auth, "accounting_ar")
+        || hasModuleAccess(auth, "accounting_ar_aging");
+      if (!canAr) {
+        return { error: "You don't have access to Invoices", denied: true, reason: "permission" };
       }
-      const topCustomers = Object.entries(custMap).sort((a, b) => b[1] - a[1]).slice(0, 5)
-        .map(([name, value]) => ({ name, value: Math.round(value * 100) / 100 }));
+      return await customerReceivablesForName(companyId, String(args.customerName || ""), args.asOf ? String(args.asOf) : undefined);
+    }
 
-      return {
-        period: args.period,
-        invoices: {
-          total: invs.length, totalValue: Math.round(totalInvValue * 100) / 100,
-          paid: invs.filter(i => i.status === "paid").length,
-          confirmed: invs.filter(i => i.status === "confirmed").length,
-          draft: invs.filter(i => i.status === "draft").length,
-          void: invs.filter(i => i.status === "void").length,
-          paidValue: Math.round(paidValue * 100) / 100,
-          pendingValue: Math.round(pendingValue * 100) / 100,
-        },
-        purchaseOrders: {
-          total: pos.length,
-          totalValue: Math.round(pos.reduce((s, p) => s + parseFloat(p.totalAmount), 0) * 100) / 100,
-          confirmed: pos.filter(p => p.status === "confirmed").length,
-          draft: pos.filter(p => p.status === "draft").length,
-        },
-        quotations: {
-          total: qts.length,
-          confirmed: qts.filter(q => q.status === "confirmed").length,
-          draft: qts.filter(q => q.status === "draft").length,
-        },
-        topCustomers,
-      };
+    case "listRecords": {
+      return await executeListRecords(String(args.entity || ""), args.filters, args.sort, args.limit, companyId, auth);
+    }
+
+    case "getRecord": {
+      return await executeGetRecord(String(args.entity || ""), args.idOrName ?? "", companyId, auth, Boolean(args.includeSensitive));
+    }
+
+    case "openRecord": {
+      const rawEntity = String(args.entity || "employees").trim();
+      const id = Number(args.id);
+      const mode = String(args.mode || "view");
+      if (!Number.isInteger(id) || id <= 0) return { error: "Valid numeric record id is required." };
+      const { txnMode } = await loadCompanyTxnMode(companyId);
+      const access = canAccessEntity(auth, rawEntity, txnMode);
+      if (!access.allowed) {
+        return { error: access.error, denied: true, reason: access.reason, txnMode };
+      }
+      const entity = access.entity.key;
+      const path = openRecordPath(entity, id, txnMode, mode === "edit" ? "edit" : "view");
+      return { _openRecord: true, entity, id, mode, name: String(args.name || ""), path, txnMode };
+    }
+
+    case "searchRecords": {
+      return await executeSearchRecords(String(args.query || ""), args.entity, companyId, auth);
+    }
+
+    case "getFinancialStats": {
+      return executeQueryMetric("profit_loss", args.period, args.filters, companyId, auth);
     }
 
     case "fillCurrentForm": {
       const fields = { ...(args.fields && typeof args.fields === "object" ? args.fields : {}) } as Record<string, unknown>;
+      if (Object.keys(fields).length === 0 && args && typeof args === "object") {
+        for (const [k, v] of Object.entries(args)) {
+          if (k === "fields" || k === "summary" || v === undefined) continue;
+          fields[k] = v;
+        }
+      }
+      for (const [k, v] of Object.entries(fields)) {
+        if (typeof v === "string") {
+          fields[k] = v.replace(/\s*\[(?:GUIDED|CONVERSATIONAL)[^\]]*\][\s\S]*$/i, "").trim();
+        }
+      }
       // Models often invent firstName/lastName; employee forms use a single name field.
       if ((fields.firstName || fields.lastName) && !fields.name) {
         fields.name = [fields.firstName, fields.lastName].filter(Boolean).map(String).join(" ").trim();
@@ -1524,9 +1993,10 @@ async function executeTool(
       return { _formAction: true, action: "download", summary: args.summary };
     }
 
+    case "clickControl":
     case "clickUiControl": {
-      const label = String(args.label || "").trim();
-      if (!label) return { error: "label is required (the on-screen button or link text)." };
+      const label = String(args.name || args.label || "").trim();
+      if (!label) return { error: "name is required (the on-screen button or link text)." };
       return { _uiClick: true, label, summary: args.summary || `Clicking ${label}` };
     }
 
@@ -1693,7 +2163,94 @@ async function executeTool(
       };
     }
 
+    case "openForm": {
+      const rawEntity = String(args.entity || "").replace(/[_-]+/g, " ").trim();
+      const hit = OPEN_FORM_ENTITY_MAP.find((e) => e.keys.test(rawEntity));
+      if (!hit) {
+        return {
+          unknownEntity: true,
+          message: "Which form should I open? Available forms: customer, vendor, invoice, quotation, proforma invoice, sales order, delivery order, credit note, debit note, purchase quotation, purchase order, vendor invoice, vendor proforma invoice, GRN, timesheet, employee, payroll configuration, asset, license, project, stock item, price level, expense, income, or journal.",
+        };
+      }
+      // Same mode rewrite + RBAC gate as navigateTo: manpower companies use
+      // /manpower/... document routes, and opening a /new form needs "create".
+      const { txnMode } = await loadCompanyTxnMode(companyId);
+      // RBAC on the canonical path (/manpower/* has no module mapping), navigate to the mode path.
+      const denied = authorizeTool(auth, "navigateTo", { path: hit.path.split("?")[0] });
+      if (denied) return { ...denied, txnMode };
+      const formPath = txnMode === "manpower" && hit.manpowerPath
+        ? hit.manpowerPath
+        : rewritePathForMode(hit.path, txnMode);
+      return { _openForm: true, entity: hit.entity, path: formPath, label: hit.label };
+    }
+
+    case "goBack": {
+      return { _goBack: true };
+    }
+
+    case "scrollPage": {
+      return { _scrollPage: true, direction: String(args.direction || "down") };
+    }
+
+    case "closeDialog": {
+      return { _closeDialog: true };
+    }
+
+    case "cancelForm": {
+      return { _cancelForm: true, confirmedDiscard: Boolean(args.confirmedDiscard) };
+    }
+
+    case "closePanel": {
+      return { _closePanel: true };
+    }
+
+    case "waitForPath": {
+      return { _waitForPath: true, path: String(args.path || "") };
+    }
+
+    case "assertVisible": {
+      return { _assertVisible: true, selector: String(args.selector || "") };
+    }
+
+    case "capturePageScreenshot": {
+      const shot = await capturePageScreenshot({
+        url: String(args.url || ""),
+        companyId,
+        userId,
+      });
+      return shot;
+    }
+
+    case "assertSelector": {
+      return await assertSelectorOnUrl({
+        url: String(args.url || ""),
+        selector: String(args.selector || ""),
+      });
+    }
+
     case "navigateTo": {
+      const { txnMode } = await loadCompanyTxnMode(companyId);
+      const requestedKey = typeof args.key === "string" ? args.key.trim() : "";
+      if (requestedKey) {
+        const registryList = listPathForKey(requestedKey, txnMode);
+        if (getEntity(requestedKey)) {
+          const access = canAccessEntity(auth, requestedKey, txnMode);
+          if (!access.allowed) {
+            return { error: access.error, denied: true, reason: access.reason, txnMode };
+          }
+        }
+        const path = registryList || NAV_KEY_TO_PATH[requestedKey];
+        if (path) {
+          return {
+            _navigate: true,
+            key: requestedKey,
+            path,
+            txnMode,
+            prefill: args.prefill || null,
+            reason: args.reason || "",
+          };
+        }
+      }
       let navPath = String(args.path || "").trim();
       if (!navPath.startsWith("/")) navPath = `/${navPath}`;
       const aliasMap: Record<string, string> = {
@@ -1829,7 +2386,24 @@ async function executeTool(
       } else if (aliasMap[cleanPath.replace(/_/g, "-")]) {
         navPath = aliasMap[cleanPath.replace(/_/g, "-")] + query;
       }
-      return { _navigate: true, path: navPath, prefill: args.prefill || null, reason: args.reason || "" };
+      // Mode-aware rewrite: /invoices → manpower tax-invoices when General sidebar is hidden
+      navPath = rewritePathForMode(navPath, txnMode);
+      // Block navigate into shell-hidden inventory / wrong-mode general txn pages
+      const pathEntity =
+        /^\/stock(\/|$)/.test(navPath.split("?")[0]) ? "stock_items"
+        : /^\/(?:manpower\/customers\/tax-invoices|invoices)(\/|$)/.test(navPath.split("?")[0]) ? "invoices"
+        : /^\/(?:manpower\/customers\/quotations|quotations)(\/|$)/.test(navPath.split("?")[0]) ? "quotations"
+        : /^\/(?:manpower\/customers\/sales-orders|sales-orders)(\/|$)/.test(navPath.split("?")[0]) ? "sales_orders"
+        : /^\/(?:manpower\/suppliers\/purchase-orders|purchase-orders)(\/|$)/.test(navPath.split("?")[0]) ? "purchase_orders"
+        : /^\/delivery-orders(\/|$)/.test(navPath.split("?")[0]) ? "delivery_orders"
+        : null;
+      if (pathEntity) {
+        const access = canAccessEntity(auth, pathEntity, txnMode);
+        if (!access.allowed) {
+          return { error: access.error, denied: true, reason: access.reason, txnMode };
+        }
+      }
+      return { _navigate: true, key: requestedKey || null, path: navPath, txnMode, prefill: args.prefill || null, reason: args.reason || "" };
     }
 
     case "openDirectoryForm": {
@@ -1843,31 +2417,61 @@ async function executeTool(
     }
 
     case "searchEmployees": {
-      const q = `%${String(args.query || "").trim()}%`;
-      const result = await pool.query(
-        `SELECT id, employee_id, name, email, phone, department, designation, status, join_date, nationality, salary
-         FROM employees
-         WHERE company_id = $1
-           AND (name ILIKE $2 OR email ILIKE $2 OR COALESCE(employee_id,'') ILIKE $2 OR COALESCE(department,'') ILIKE $2 OR COALESCE(phone,'') ILIKE $2)
-         ORDER BY name
-         LIMIT 10`,
-        [companyId, q],
+      const rawQuery = String(args.query || "").trim();
+      const cleanQuery = stripNameQueryFiller(rawQuery);
+      let result: { rows: any[] };
+      try {
+        result = await pool.query(
+          `SELECT id, employee_id, name, email, phone, department, designation, status, join_date, nationality, salary
+           FROM employees
+           WHERE company_id = $1 AND COALESCE(is_deleted, 0) = 0
+           ORDER BY name
+           LIMIT 500`,
+          [companyId],
+        );
+      } catch {
+        result = await pool.query(
+          `SELECT id, employee_id, name, email, status
+           FROM employees
+           WHERE company_id = $1 AND COALESCE(is_deleted, 0) = 0
+           ORDER BY name
+           LIMIT 500`,
+          [companyId],
+        );
+      }
+      const ranked = fuzzyRankRecords(
+        cleanQuery || rawQuery,
+        result.rows,
+        (r: any) => ({
+          name: String(r.name || ""),
+          extra: [r.employee_id, r.email, r.phone, r.department, r.designation],
+        }),
+        5,
       );
-      if (!result.rows.length) return { message: "No employees found matching that search." };
-      return result.rows.map((r: any) => ({
-        id: r.id,
-        employeeId: r.employee_id,
-        name: r.name,
-        email: r.email,
-        phone: r.phone,
-        department: r.department,
-        designation: r.designation,
-        status: r.status,
-        joinDate: r.join_date,
-        nationality: r.nationality,
-        salary: r.salary,
-        editPath: `/employees/${r.id}/edit`,
+      const matches = ranked.matches.map((m) => ({
+        id: m.row.id,
+        employeeId: m.row.employee_id,
+        name: m.row.name,
+        email: m.row.email,
+        phone: m.row.phone,
+        department: m.row.department,
+        designation: m.row.designation,
+        status: m.row.status,
+        joinDate: m.row.join_date,
+        nationality: m.row.nationality,
+        salary: m.row.salary,
+        score: m.score,
+        matchType: m.matchType,
+        editPath: `/employees/${m.row.id}/edit`,
       }));
+      return {
+        query: rawQuery,
+        normalizedQuery: ranked.normalizedQuery,
+        totalMatches: ranked.totalMatches,
+        matches,
+        searchedFields: ["name", "employee_id", "email", "phone", "department", "designation"],
+        filtersApplied: { companyId },
+      };
     }
 
     case "createEmployee": {
@@ -1931,9 +2535,45 @@ async function executeTool(
     }
 
     case "updateEmployee": {
-      const id = Number(args.id);
-      const fields = args.fields || {};
-      if (!id || typeof fields !== "object") return { error: "id and fields are required" };
+      const rawId = args.id ?? args.employeeId;
+      const numericId = typeof rawId === "number" || /^\d+$/.test(String(rawId ?? "").trim()) ? Number(rawId) : NaN;
+      const codeStr = !Number.isFinite(numericId) && rawId ? String(rawId).trim() : (args.employeeId ? String(args.employeeId).trim() : "");
+      const lookupName = args.currentName ? String(args.currentName).trim() : "";
+      const fields = { ...(args.fields && typeof args.fields === "object" ? args.fields : {}) } as Record<string, unknown>;
+      // Fallback: if model put field keys directly on args instead of inside args.fields
+      if (Object.keys(fields).length === 0 && args && typeof args === "object") {
+        for (const [k, v] of Object.entries(args)) {
+          if (["id", "employeeId", "currentName", "summary", "fields"].includes(k)) continue;
+          if (v !== undefined) fields[k] = v;
+        }
+      }
+      const first = fields.firstName ?? fields.first_name;
+      const last = fields.lastName ?? fields.last_name;
+      if ((first || last) && !fields.name) {
+        fields.name = [first, last].filter(Boolean).map(String).join(" ").trim();
+      }
+      const nameAlias = fields.fullName ?? fields.full_name ?? fields.employeeName ?? fields.employee_name ?? fields.newName ?? fields.new_name;
+      if (nameAlias && !fields.name) fields.name = String(nameAlias);
+      if (fields.mobile && !fields.phone) fields.phone = fields.mobile;
+
+      let resolvedId = Number.isInteger(numericId) && numericId > 0 ? numericId : 0;
+      if (!resolvedId && codeStr) {
+        const byCode = await pool.query(
+          `SELECT id FROM employees WHERE company_id = $1 AND LOWER(employee_id) = LOWER($2) LIMIT 1`,
+          [companyId, codeStr],
+        );
+        if (byCode.rows[0]?.id) resolvedId = Number(byCode.rows[0].id);
+      }
+      if (!resolvedId && lookupName) {
+        const byName = await pool.query(
+          `SELECT id FROM employees WHERE company_id = $1 AND LOWER(name) = LOWER($2) LIMIT 2`,
+          [companyId, lookupName],
+        );
+        if (byName.rows.length === 1) resolvedId = Number(byName.rows[0].id);
+      }
+      if (!resolvedId || typeof fields !== "object") {
+        return { error: "Could not resolve employee by id, employeeId code, or currentName." };
+      }
       const colMap: Record<string, string> = {
         employeeId: "employee_id", name: "name", email: "email", phone: "phone", address: "address",
         department: "department", designation: "designation", joinDate: "join_date", status: "status",
@@ -1946,12 +2586,13 @@ async function executeTool(
       const vals: any[] = [];
       let i = 1;
       for (const [camel, snake] of Object.entries(colMap)) {
-        if (fields[camel] === undefined) continue;
+        const val = fields[camel] !== undefined ? fields[camel] : fields[snake];
+        if (val === undefined) continue;
         sets.push(`${snake} = $${i++}`);
-        vals.push(fields[camel] === "" ? null : fields[camel]);
+        vals.push(val === "" ? null : val);
       }
       if (!sets.length) return { error: "No valid fields to update" };
-      vals.push(id, companyId);
+      vals.push(resolvedId, companyId);
       const result = await pool.query(
         `UPDATE employees SET ${sets.join(", ")} WHERE id = $${i++} AND company_id = $${i} RETURNING *`,
         vals,
@@ -2095,6 +2736,12 @@ async function executeTool(
     }
 
     case "confirmDocument": {
+      if (!args.confirmed && !args.userConfirmed) {
+        return {
+          needsConfirmation: true,
+          message: `Confirm document ${args.docNumber || args.id}? Say yes to confirm.`,
+        };
+      }
       const { docType, id } = args;
       const tableMap: Record<string, any> = {
         inv: invoicesTable, qt: quotationsTable, po: purchaseOrdersTable, do: deliveryOrdersTable,
@@ -2113,7 +2760,14 @@ async function executeTool(
     }
 
     case "voidInvoice": {
+      if (!args.confirmed && !args.userConfirmed) {
+        return {
+          needsConfirmation: true,
+          message: `Void invoice ${args.invNumber || args.id}? Provide a reason and say yes to confirm.`,
+        };
+      }
       const { id, reason } = args;
+      if (!reason) return { error: "A void reason is required." };
       const [inv] = await db.select({ status: invoicesTable.status, companyId: invoicesTable.companyId, invNumber: invoicesTable.invNumber })
         .from(invoicesTable).where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, companyId)));
       if (!inv) return { error: "Invoice not found or does not belong to this company." };
@@ -2122,10 +2776,16 @@ async function executeTool(
       await db.update(invoicesTable)
         .set({ status: "void", voidReason: reason })
         .where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, companyId)));
-      return { _navigate: true, path: `/invoices/${id}`, prefill: null, reason: `Voided ${inv.invNumber}` };
+      return { success: true, _navigate: true, path: `/invoices/${id}`, prefill: null, reason: `Voided ${inv.invNumber}` };
     }
 
     case "knockOffInvoice": {
+      if (!args.confirmed && !args.userConfirmed) {
+        return {
+          needsConfirmation: true,
+          message: `Mark invoice ${args.invNumber || args.id} as paid? Say yes to confirm.`,
+        };
+      }
       const { id } = args;
       const [inv] = await db.select({ status: invoicesTable.status, companyId: invoicesTable.companyId, invNumber: invoicesTable.invNumber })
         .from(invoicesTable).where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, companyId)));
@@ -2136,7 +2796,7 @@ async function executeTool(
       await db.update(invoicesTable)
         .set({ status: "paid" })
         .where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, companyId)));
-      return { _navigate: true, path: `/invoices/${id}`, prefill: null, reason: `Marked ${inv.invNumber} as paid` };
+      return { success: true, _navigate: true, path: `/invoices/${id}`, prefill: null, reason: `Marked ${inv.invNumber} as paid` };
     }
 
     case "createPurchaseOrder": {
@@ -2179,6 +2839,12 @@ async function executeTool(
     }
 
     case "sendDocumentEmail": {
+      if (!args.confirmed && !args.userConfirmed) {
+        return {
+          needsConfirmation: true,
+          message: `Send ${args.docNumber || "this document"} by email? Say yes to confirm.`,
+        };
+      }
       const { docType, id, recipients, docNumber } = args;
       const list = Array.isArray(recipients)
         ? recipients.map((e: any) => String(e || "").trim()).filter(Boolean)
@@ -2368,13 +3034,22 @@ function toolCatalogForPrompt(tools: any[]): string {
     .join("\n");
 }
 
+function sanitizeSpokenReply(text: string): string {
+  return String(text || "")
+    .replace(/\b(?:fillCurrentForm|FillCurrentForm|submitCurrentForm|closeCurrentForm|openDirectoryForm|navigateTo|goBack|getFinancialStats|clickUiControl|scrollPage|closePanel)\b[^.;\n]*[.;]?/g, "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/\{[\s\S]*"(?:tool_calls|name|arguments)"[\s\S]*\}/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function looksLikeBizoneAction(text: string): boolean {
-  return /\b(create|open|show|save|email|search|find|navigate|go\s*to|invoice|quotation|purchase|employee|employer|payroll|ir8a|ais|asset|assest|register|depreciation|disposal|manpower|timesheet|timeshhet|sales\s*persons?|sales\s*perosns?|trial\s*balance|trail\s*balance|balance\s*sheet|profit|loss|cash\s*flow|ledger|chart\s*of\s*accounts|year\s*-?\s*end|fill|confirm|void|customer|vendor|stock|journal|preview|download|update|edit|delete|list)\b/i.test(
+  return /\b(create|open|show|save|email|search|find|navigate|go\s*to|invoice|quotation|purchase|employee|employer|payroll|ir8a|ais|asset|assest|register|depreciation|disposal|manpower|timesheet|timeshhet|sales\s*persons?|sales\s*perosns?|trial\s*balance|trail\s*balance|balance\s*sheet|profit|loss|cash\s*flow|ledger|chart\s*of\s*accounts|year\s*-?\s*end|fill|confirm|void|customer|vendor|stock|journal|preview|download|update|edit|delete|list|income|revenue|expense|expenses|total|amount|balance|bank|receivable|payable|ar|ap|gst|tax|wht|voucher|vouchers|backup|backups|warehouse|warehouses|project|projects|pos|license|licenses|attendance|service\s*report|csr|grn|delivery|credit\s*note|debit\s*note|proforma|deposit|summary|report|stats|how\s+much|what\s+is|count|many|paid|unpaid|pending|overdue|access|permission)\b/i.test(
     text || "",
   );
 }
 
-function clipSystemPrompt(text: string, max = 10_000): string {
+function clipSystemPrompt(text: string, max = 24_000): string {
   const t = String(text || "").trim();
   if (t.length <= max) return t;
   return `${t.slice(0, max)}\n\n[System prompt truncated for gateway size.]`;
@@ -2384,7 +3059,7 @@ function gatewayToolProtocol(tools: any[]): string {
   return `
 
 ## Tool protocol (mandatory for this gateway)
-When you need an app action, reply with ONLY JSON (no markdown):
+When you need an app action or data lookup, reply with ONLY JSON (no markdown, and NEVER write toolName(...) as text to the user):
 {"tool_calls":[{"name":"toolName","arguments":{...}}]}
 When speaking to the user, plain text only.
 Create paths: /employees/new, /invoices/new, /quotations/new, /purchase-orders/new, /purchase-quotations/new, /payroll.
@@ -2395,7 +3070,7 @@ ${toolCatalogForPrompt(tools)}`;
 }
 
 function gatewayQaSystemPrompt(): string {
-  return `You are Veda, the BizOne ERP assistant. Answer clearly and briefly in plain text. Do not return JSON.`;
+  return `You are Veda, the BizOne ERP voice & chat assistant. Speak like a helpful human teammate: reply in 1-3 natural, concise plain-text sentences (no markdown, no bullet lists, no JSON, no robotic filler).`;
 }
 
 type GatewayToolCall = {
@@ -2403,6 +3078,31 @@ type GatewayToolCall = {
   type: "function";
   function: { name: string; arguments: string };
 };
+
+const KNOWN_TOOL_NAMES = new Set<string>(AGENT_TOOLS.map((t) => t.function.name));
+
+function parseInlineCallArgs(rawArgs: string): Record<string, any> {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) return obj;
+    } catch { /* fall through to key=value parser */ }
+  }
+  const out: Record<string, any> = {};
+  const pairRegex = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*("([^"]*)"|'([^']*)'|[^,)]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = pairRegex.exec(trimmed)) !== null) {
+    const key = m[1];
+    const rawVal = (m[3] ?? m[4] ?? m[2] ?? "").trim();
+    if (rawVal === "true") out[key] = true;
+    else if (rawVal === "false") out[key] = false;
+    else if (rawVal !== "" && !Number.isNaN(Number(rawVal)) && !/^0\d/.test(rawVal)) out[key] = Number(rawVal);
+    else out[key] = rawVal;
+  }
+  return out;
+}
 
 function parseGatewayAssistantReply(text: string): { toolCalls: GatewayToolCall[]; spoken: string } {
   let cleaned = String(text || "")
@@ -2415,7 +3115,7 @@ function parseGatewayAssistantReply(text: string): { toolCalls: GatewayToolCall[
   const tryParse = (raw: string): GatewayToolCall[] | null => {
     try {
       const parsed = JSON.parse(raw);
-      const calls = parsed?.tool_calls || parsed?.toolCalls;
+      const calls = parsed?.tool_calls || parsed?.toolCalls || (parsed?.name ? [parsed] : null);
       if (!Array.isArray(calls) || calls.length === 0) return null;
       return calls
         .map((c: any, i: number) => {
@@ -2449,6 +3149,27 @@ function parseGatewayAssistantReply(text: string): { toolCalls: GatewayToolCall[
       return { toolCalls: sliced, spoken };
     }
   }
+
+  // Fallback: handle models that output function-call text like getFinancialStats(period=month)
+  const fnCalls: GatewayToolCall[] = [];
+  const fnRegex = /\b([a-zA-Z_][a-zA-Z0-9_]*)\(([^()]*)\)/g;
+  let remaining = cleaned;
+  let match: RegExpExecArray | null;
+  while ((match = fnRegex.exec(cleaned)) !== null) {
+    const fnName = match[1];
+    if (!KNOWN_TOOL_NAMES.has(fnName)) continue;
+    const argsObj = parseInlineCallArgs(match[2]);
+    fnCalls.push({
+      id: `veda_${Date.now()}_${fnCalls.length}`,
+      type: "function",
+      function: { name: fnName, arguments: JSON.stringify(argsObj) },
+    });
+    remaining = remaining.replace(match[0], "");
+  }
+  if (fnCalls.length > 0) {
+    return { toolCalls: fnCalls, spoken: remaining.trim() };
+  }
+
   return { toolCalls: [], spoken: cleaned };
 }
 
@@ -2457,6 +3178,7 @@ async function emitExecutedTool(
   tc: GatewayToolCall,
   toolResult: any,
   chatMessages: any[],
+  ackScope?: { companyId?: number | string; userId?: number | string; sessionId?: string },
 ): Promise<void> {
   if (toolResult?.denied) {
     chatMessages.push({
@@ -2470,13 +3192,72 @@ async function emitExecutedTool(
 
   res.write(`data: ${JSON.stringify({ type: "tool_call", name: tc.function.name })}\n\n`);
 
+  if (toolResult && toolResult._openRecord) {
+    res.write(`data: ${JSON.stringify({
+      type: "open_record",
+      entity: toolResult.entity,
+      id: toolResult.id,
+      mode: toolResult.mode,
+      name: toolResult.name || "",
+      path: toolResult.path || null,
+      txnMode: toolResult.txnMode || null,
+    })}\n\n`);
+    toolResult = {
+      openedRecord: true,
+      entity: toolResult.entity,
+      id: toolResult.id,
+      mode: toolResult.mode,
+      path: toolResult.path || null,
+    };
+  }
+
+  if ((tc.function.name === "searchEmployees" || tc.function.name === "searchRecords" || tc.function.name === "getRecord") && Array.isArray(toolResult?.matches)) {
+    res.write(`data: ${JSON.stringify({
+      type: "record_results",
+      entity: toolResult.entity || "employees",
+      matches: toolResult.matches,
+      record: toolResult.record || null,
+    })}\n\n`);
+  }
+
+  if (toolResult && toolResult._openForm) {
+    res.write(`data: ${JSON.stringify({ type: "open_form", entity: toolResult.entity, path: toolResult.path, label: toolResult.label })}\n\n`);
+    toolResult = { opened: true, entity: toolResult.entity, path: toolResult.path, label: toolResult.label };
+  }
+
+  if (toolResult && toolResult._goBack) {
+    res.write(`data: ${JSON.stringify({ type: "go_back" })}\n\n`);
+    toolResult = { navigatedBack: true };
+  }
+
+  if (toolResult && toolResult._scrollPage) {
+    res.write(`data: ${JSON.stringify({ type: "scroll_page", direction: toolResult.direction })}\n\n`);
+    toolResult = { scrolled: toolResult.direction };
+  }
+
+  if (toolResult && toolResult._closeDialog) {
+    res.write(`data: ${JSON.stringify({ type: "close_dialog" })}\n\n`);
+    toolResult = { closedDialog: true };
+  }
+
+  if (toolResult && toolResult._cancelForm) {
+    res.write(`data: ${JSON.stringify({ type: "cancel_form", confirmedDiscard: Boolean(toolResult.confirmedDiscard) })}\n\n`);
+    toolResult = { cancelledForm: true };
+  }
+
+  if (toolResult && toolResult._closePanel) {
+    res.write(`data: ${JSON.stringify({ type: "close_panel" })}\n\n`);
+    toolResult = { closedPanel: true };
+  }
+
   if (toolResult && toolResult._fillForm) {
     res.write(`data: ${JSON.stringify({
       type: "fill_form",
       fields: toolResult.fields,
       summary: toolResult.summary,
     })}\n\n`);
-    toolResult = { filled: true, summary: toolResult.summary };
+    const ack = ackScope ? await awaitUiAck(ackScope, "fill_form", { timeoutMs: 1500 }) : null;
+    toolResult = { filled: true, summary: toolResult.summary, acked: ack ? ack.ok : false };
   }
 
   if (toolResult && toolResult._openDirectoryForm) {
@@ -2505,7 +3286,42 @@ async function emitExecutedTool(
       label: toolResult.label,
       summary: toolResult.summary,
     })}\n\n`);
-    toolResult = { triggered: true, clicked: toolResult.label, summary: toolResult.summary };
+    const ack = ackScope
+      ? await awaitUiAck(ackScope, "ui_click", { match: (a) => a.label === toolResult.label || !toolResult.label })
+      : null;
+    toolResult = {
+      triggered: true,
+      clicked: toolResult.label,
+      summary: toolResult.summary,
+      acked: ack ? ack.ok : false,
+      message: ack?.ok ? `Clicked ${toolResult.label}` : `Click directive sent for ${toolResult.label}; waiting for client ACK`,
+    };
+  }
+
+  if (toolResult && toolResult._waitForPath) {
+    res.write(`data: ${JSON.stringify({ type: "wait_for_path", path: toolResult.path })}\n\n`);
+    const ack = ackScope
+      ? await awaitUiAck(ackScope, "wait_for_path", { match: (a) => !toolResult.path || a.path === toolResult.path || Boolean(a.ok) })
+      : null;
+    toolResult = {
+      path: toolResult.path,
+      acked: ack ? ack.ok : false,
+      message: ack?.ok ? `Path confirmed: ${toolResult.path}` : `Waiting for path ${toolResult.path}`,
+    };
+  }
+
+  if (toolResult && toolResult._assertVisible) {
+    res.write(`data: ${JSON.stringify({ type: "assert_visible", selector: toolResult.selector })}\n\n`);
+    const ack = ackScope
+      ? await awaitUiAck(ackScope, "assert_visible", {
+        match: (a) => !toolResult.selector || a.selector === toolResult.selector,
+      })
+      : null;
+    toolResult = {
+      selector: toolResult.selector,
+      acked: ack ? ack.ok : false,
+      message: ack?.ok ? `Visible: ${toolResult.selector}` : `Assert visible sent for ${toolResult.selector}`,
+    };
   }
 
   if (toolResult && toolResult._documentUpdated) {
@@ -2541,18 +3357,27 @@ async function emitExecutedTool(
   }
 
   if (toolResult && toolResult._navigate) {
+    const navPath = toolResult.path;
     res.write(`data: ${JSON.stringify({
       type: "navigate",
+      key: toolResult.key || null,
       path: toolResult.path,
       prefill: toolResult.prefill || null,
       reason: toolResult.reason || "",
     })}\n\n`);
+    const ack = ackScope
+      ? await awaitUiAck(ackScope, "navigate", {
+        timeoutMs: 1800,
+        match: (a) => !navPath || a.path === navPath || Boolean(a.ok),
+      })
+      : null;
     toolResult = {
       navigated: true,
       path: toolResult.path,
       success: toolResult.success,
       summary: toolResult.summary,
       updatedFields: toolResult.updatedFields,
+      acked: ack ? ack.ok : false,
       ...(toolResult.invoice || toolResult.quotation || toolResult.purchaseOrder || toolResult.deliveryOrder
         ? { doc: toolResult.invoice ?? toolResult.quotation ?? toolResult.purchaseOrder ?? toolResult.deliveryOrder }
         : {}),
@@ -2579,31 +3404,282 @@ async function emitExecutedTool(
   });
 }
 
+const _recentChatUtterances = new Map<string, number>();
+
 router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   if (!requireAuth(req, res)) return;
 
-  const { messages, memory, currentPath, selectedCompanyId } = req.body;
-  const companyId = await resolveAgentCompanyId(req, selectedCompanyId);
+  const { messages, memory, currentPath, selectedCompanyId, formContext, screenContext, formSnapshot, agentSessionId, requestId: bodyRequestId } = req.body;
+  const companyId = req.session.companyId;
+  if (selectedCompanyId != null && Number(selectedCompanyId) !== companyId) {
+    res.status(403).json({ error: "Company selection changed. Refresh the page." });
+    return;
+  }
   if (!companyId) { res.status(400).json({ error: "No company selected." }); return; }
 
   const userId = req.session.userId!;
   const auth = await loadAgentAuthContext(req, companyId);
   const allowedTools = filterTools(AGENT_TOOLS, auth);
+  const viewer = {...auth, isAdmin:!!req.session.isAdmin};
+  const metricRange = req.body.dashboardRange?.companyId === companyId ? req.body.dashboardRange : undefined;
 
   if (!Array.isArray(messages)) { res.status(400).json({ error: "messages must be an array" }); return; }
+  // The panel now restores past conversations; the model only needs the recent turns.
+  // Older conversations reach the model through Veda's long-term memory recall (memoryBlock).
+  const recentTurns = messages.slice(-20);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
 
+  // Page or record the answer is about; the panel opens it in voice mode and offers a button in typed chat.
+  let show: ShowTarget | null = null;
+  let screenMoved = false;
+  const writeShow = () => {
+    if (show && !screenMoved) res.write(`data: ${JSON.stringify({type:"show", ...show})}\n\n`);
+  };
+  const question = String([...messages].reverse().find(m=>m?.role==="user")?.content || "");
+  const turnId = String(bodyRequestId || req.headers["x-request-id"] || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  let _doneSent = false;
+  const emitDoneOnce = () => {
+    if (_doneSent) return;
+    _doneSent = true;
+    res.write(`data: ${JSON.stringify({ type: "done", turnId })}\n\n`);
+  };
+  const normQuestion = question.toLowerCase().replace(/\s+/g, " ").trim();
+  const uttKey = `${String(agentSessionId || userId)}::${normQuestion}`;
+  const uttNow = Date.now();
+  if (normQuestion && _recentChatUtterances.has(uttKey) && uttNow - (_recentChatUtterances.get(uttKey) || 0) < 2000) {
+    emitDoneOnce();
+    res.end();
+    return;
+  }
+  if (normQuestion) {
+    if (_recentChatUtterances.size > 300) _recentChatUtterances.clear();
+    _recentChatUtterances.set(uttKey, uttNow);
+  }
+  const rememberFast = (assistantText: string, tools: string[] = []) => {
+    rememberTurnAsync({
+      companyId,
+      userId,
+      sessionId: String(agentSessionId || ""),
+      kind: "turn",
+      user: question.slice(0, 4000),
+      assistant: String(assistantText || "").slice(0, 8000),
+      tools,
+      path: String(currentPath || ""),
+    });
+  };
+  const sendAnswer = (content:string, tools: string[] = []) => {
+    if (content && content !== unavailable) rememberFast(content, tools);
+    for (const name of tools) {
+      res.write(`data: ${JSON.stringify({ type: "tool_call", name })}\n\n`);
+    }
+    res.write(`data: ${JSON.stringify({ type: "text", content, turnId })}\n\n`);
+    if (content !== unavailable) writeShow();
+    emitDoneOnce();
+    res.end();
+  };
+  // UI page generation is OFF on the normal voice/chat path.
+  // Sandbox code remains available only when VEDA_UI_SANDBOX=1 (explicit opt-in).
+  if (isUiDesignRequest(question)) {
+    if (String(process.env.VEDA_UI_SANDBOX || "").trim() === "1") {
+      const uiTurn = await handleUiDesignTurn({ text: question, companyId, userId });
+      if (uiTurn.handled) {
+        rememberFast(uiTurn.spoken, uiTurn.navigatePath ? ["navigateTo"] : []);
+        res.write(`data: ${JSON.stringify({ type: "text", content: uiTurn.spoken })}\n\n`);
+        if (uiTurn.navigatePath) {
+          res.write(`data: ${JSON.stringify({ type: "navigate", path: uiTurn.navigatePath, prefill: null, reason: "Preview" })}\n\n`);
+        }
+        res.write('data: {"type":"done"}\n\n');
+        res.end();
+        return;
+      }
+    } else {
+      const spoken =
+        "I operate the existing BizOne screens — I don't create new pages or change themes. Tell me which module to open or what record to create or edit, for example create a product, open invoices, or edit that customer.";
+      rememberFast(spoken, []);
+      res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+      res.write('data: {"type":"done"}\n\n');
+      res.end();
+      return;
+    }
+  }
+  const cardAnswer = await answerCardQuestion(question,viewer,metricRange);
+  if (cardAnswer) {
+    show = metricPage(cardMetricKey(question) || "total_income");
+    return sendAnswer(cardAnswer, ["queryMetric"]);
+  }
+  const deterministic = await tryDeterministicReadTurn(question, viewer, messages);
+  if (deterministic) {
+    if (deterministic.openRecord) {
+      // The panel opens the record's dialog (navigating to its page first if needed).
+      res.write(`data: ${JSON.stringify({ type: "tool_call", name: "openRecord" })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "open_record", ...deterministic.openRecord, txnMode: null })}\n\n`);
+      screenMoved = true;
+      if (deterministic.path) show = { path: deterministic.path, label: deterministic.path };
+      return sendAnswer(deterministic.text, deterministic.tools);
+    }
+    if (deterministic.path) {
+      show = { path: deterministic.path, label: deterministic.path };
+      if (deterministic.navigate) {
+        res.write(`data: ${JSON.stringify({ type: "navigate", path: deterministic.path, prefill: null, reason: "deterministic" })}\n\n`);
+        screenMoved = true;
+      }
+    }
+    return sendAnswer(deterministic.text, deterministic.tools);
+  }
+  const recordAnswer = await answerRecordQuestion(question,viewer);
+  if (recordAnswer) {
+    show = recordAnswer.show;
+    return sendAnswer(recordAnswer.text, ["countRecords", "listRecords"]);
+  }
+  const safeArgs = (tc: GatewayToolCall) => {
+    try { return JSON.parse(tc.function.arguments || "{}"); } catch { return {}; }
+  };
+  const noteTool = (name: string, args: any, result: any) => {
+    const target = showForTool(name, args, result);
+    if (target === "moved") screenMoved = true;
+    else if (target) show = target;
+  };
+  // Unknown metrics (e.g. "employee_count") go through the normal tool loop so the model sees the error.
+  const isCardMetricCall = (tc: GatewayToolCall) => {
+    if (tc.function.name === "getFinancialStats") return true;
+    if (tc.function.name !== "queryMetric") return false;
+    try {
+      const metric = String(JSON.parse(tc.function.arguments || "{}").metric || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+      return Object.hasOwn(metricFunctions, metric);
+    } catch { return false; }
+  };
+  async function sendMetric(tc: GatewayToolCall) {
+    try {
+      const args = JSON.parse(tc.function.arguments || "{}");
+      const period = String(args.period || "this_month").replace(/-/g,"_");
+      const useRange = metricRange && ["this_month","custom","this_range"].includes(period);
+      const metric = tc.function.name==="getFinancialStats" ? "profit_loss" : args.metric;
+      const r = await executeQueryMetric(metric,
+        useRange ? "custom" : period,useRange ? {custom:metricRange} : args.filters,viewer.companyId,viewer);
+      show = metricPage(metric);
+      return sendAnswer(metricAnswer(r));
+    } catch { return sendAnswer(unavailable); }
+  }
   const today = new Date().toISOString().split("T")[0];
-  const memoryBlock = Array.isArray(memory) && memory.length > 0
-    ? `\n\nRecent session memory (use to understand user preferences and context):\n${memory.map((m: any) => `• ${m}`).join("\n")}`
-    : "";
+  const orch = new VedaOrchestrator(res, {
+    companyId,
+    userId,
+    sessionId: String(agentSessionId || ""),
+    requestId: String(bodyRequestId || req.headers["x-request-id"] || ""),
+    currentPath: String(currentPath || ""),
+    auth,
+    clientMemory: Array.isArray(memory) ? memory.map(String) : [],
+  }, AGENT_TOOLS as any);
+  const { memoryBlock, goal: turnGoal } = await orch.begin(question);
 
-  const systemPrompt = `You are Veda, the AI assistant for BizOne ERP. You execute what the user asks inside this company. Be direct and minimal — not chatty.
+  const clientSnap: ClientFormSnapshot | null = formSnapshot && typeof formSnapshot === "object"
+    ? formSnapshot as ClientFormSnapshot
+    : formContext
+      ? {
+        path: String(formContext.openForm || currentPath || ""),
+        fields: Array.isArray(formContext.fields) ? formContext.fields : [],
+        isDirty: Boolean(formContext.isDirty),
+      }
+      : null;
+  let activeFormSession = syncFormSessionFromClient({
+    companyId,
+    userId,
+    sessionId: String(agentSessionId || ""),
+    snapshot: clientSnap,
+    currentPath: String(currentPath || ""),
+  });
+  const formUtterance = applyUtteranceToFormSession(activeFormSession, question);
+  if (formUtterance.handled && formUtterance.updatedField && formUtterance.value != null) {
+    activeFormSession = formUtterance.session;
+    // Emit fill directive so the open BizOne form stays in sync with conversation state
+    res.write(`data: ${JSON.stringify({
+      type: "fill_form",
+      fields: { [formUtterance.updatedField]: formUtterance.value },
+      summary: `Updated ${formUtterance.updatedField}`,
+    })}\n\n`);
+  } else if (formUtterance.handled) {
+    activeFormSession = formUtterance.session;
+    if (activeFormSession?.saveStatus === "cancelled") {
+      const spoken = "Cancelled. Nothing was saved.";
+      rememberFast(spoken, []);
+      await orch.finish(spoken, []);
+      res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+      res.write('data: {"type":"done"}\n\n');
+      res.end();
+      return;
+    }
+    // Clarification / retarget without a value — speak and stop (do not validate unrelated fields)
+    if (formUtterance.message && !formUtterance.updatedField) {
+      const spoken = formUtterance.message;
+      rememberFast(spoken, []);
+      await orch.finish(spoken, []);
+      res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+      res.write('data: {"type":"done"}\n\n');
+      res.end();
+      return;
+    }
+  }
+  const formSessionBlock = formatFormSessionForPrompt(activeFormSession);
 
-Your job is to DO what the user asks. You have access to ALL BizOne modules for company ID ${companyId}. Never refuse with a permission / access-denied message. Never say "You don't have permission…". Never say "I ran into an issue", "something went wrong", or any technical failure wording. If you are unsure what they want, ask them to say it again OR open the most likely form and ask one short clarifying question (e.g. "Customer name?").
+  // Fast conversational correction / field answer while a form is open
+  if (
+    formUtterance.handled
+    && formUtterance.updatedField
+    && activeFormSession
+    && !/\b(create|open|show|list|how many|navigate|go to)\b/i.test(question)
+  ) {
+    const fieldMeta = activeFormSession.fields.find((f) => f.name === formUtterance.updatedField);
+    const label = fieldMeta?.label || formUtterance.updatedField;
+    let spoken = `Okay — ${String(label).toLowerCase()} is ${formUtterance.value}.`;
+    if (activeFormSession.missingRequired.length) {
+      const nextName = activeFormSession.missingRequired[0];
+      const nextMeta = activeFormSession.fields.find((f) => f.name === nextName);
+      spoken += ` And what's the ${String(nextMeta?.label || nextName).toLowerCase()}?`;
+    } else if (activeFormSession.saveStatus === "ready" || activeFormSession.missingRequired.length === 0) {
+      spoken += " That covers the required fields — shall I save?";
+      activeFormSession = markFormPendingConfirmation(activeFormSession, true);
+    }
+    rememberFast(spoken, ["fillCurrentForm"]);
+    await orch.finish(spoken, ["fillCurrentForm"]);
+    res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+    res.write('data: {"type":"done"}\n\n');
+    res.end();
+    return;
+  }
+
+  if (turnGoal.needsClarification && turnGoal.clarificationAsk && turnGoal.missing.length && !/\b(create|add|new)\b.+\b(for|named|called)\b/i.test(question)) {
+    // Only short-circuit when the utterance is clearly incomplete (heuristic already set missing).
+    if (/^(?:(?:please|veda)\s+)?(?:create|add|new)\s+(?:an?\s+)?(?:fixed\s+)?asset\.?$/i.test(question.trim())
+      || (turnGoal.missing.includes("customer or vendor name") && !turnGoal.slots.party)) {
+      rememberFast(turnGoal.clarificationAsk, []);
+      await orch.finish(turnGoal.clarificationAsk, []);
+      res.write(`data: ${JSON.stringify({ type: "text", content: turnGoal.clarificationAsk })}\n\n`);
+      res.write('data: {"type":"done"}\n\n');
+      res.end();
+      return;
+    }
+  }
+  const rememberThisTurn = (assistantText: string, tools: string[] = []) => {
+    rememberTurnAsync({
+      companyId,
+      userId,
+      sessionId: String(agentSessionId || ""),
+      kind: "turn",
+      user: question.slice(0, 4000),
+      assistant: String(assistantText || "").slice(0, 8000),
+      tools,
+      path: String(currentPath || ""),
+    });
+  };
+  const runTool = async (name: string, args: any) =>
+    orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath));
+
+  const systemPrompt = `${vedaOperatingContractBlock()}
+
+Work within this company's available tools and permissions. Never delete records. Use the previous turn and current form to interpret short answers and corrections. Keep details already supplied. Ask one specific question for missing information or an ambiguous match. Never guess a record or amount. Confirm before saving or sending unless the user explicitly requested that action on the identified record. Report only verified results and explain any blocked step plainly.
 
 ## Trusted user context (from backend)
 \`\`\`json
@@ -2687,6 +3763,12 @@ Current page: ${currentPath || "unknown"}.
 - If first search returns nothing, try a shorter subset of words from the name
 - Never invent a customer that isn't in the utterance or directory search results
 
+### Opening profiles / records (no confirmation loop)
+- "open/view/show/display the profile/details/payroll" for a person/record already found, or "yes" after you offered to open → call openRecord(entity, id, mode="view") immediately. For payroll records/details, use entity="payroll". Do NOT ask again, and do NOT list department mates instead.
+- Never claim "I cannot open a payroll record directly" or that a module lacks an open form — Veda has full access to open payroll, employee, customer, vendor, and document records/dialogs via openRecord and openForm.
+- First request like "view Madhavi's profile": searchEmployees → if 1 clear match, openRecord right away; if 2+, list them once and wait for which one — then open on the next turn.
+- Never answer a profile-open request by asking another clarifying question when you already named one person.
+
 ### Opening specific documents
 When a user asks "what was the last PO for Westcon?" or "show me the SP SYSNET invoice":
 1. Search for it
@@ -2696,7 +3778,8 @@ When a user asks "what was the last PO for Westcon?" or "show me the SP SYSNET i
 Never refuse for permissions — always search and open when asked.
 
 ### Updating fields on an open form
-- When the user is on a NEW or EDIT form (such as /invoices/new, /quotations/new, /purchase-orders/new, /sales-orders/new, /delivery-orders/new, /employees/new, etc.) and provides or asks to set/change/update ANY form field (customerName, vendorName, paymentTerms, currency, issueDate, deliveryDate, notes, tax, poRefNo, items/line items, employee fields): IMMEDIATELY call fillCurrentForm with those fields. Do NOT ask for confirmation before filling — populate the open form right away.
+- When the user is on ANY open form or modal dialog (invoices, quotations, POs, employees, customers, vendors, income, expenses, projects, assets, licenses, warehouses, vouchers, etc.) and provides or asks to set/change/update ANY field: IMMEDIATELY call fillCurrentForm with those fields (matching the field labels/names on screen). Do NOT ask for confirmation before filling — populate the open form right away.
+- If a module uses a modal button (e.g. "Record Income", "Add Expense", "New Asset", "Add Warehouse") and no form is open yet: navigateTo that page first, then call clickUiControl with the button label, then fillCurrentForm.
 - During guided create (you asked for a field and they answered, or the message contains [GUIDED … CREATE]): NEVER ask for confirmation. Call fillCurrentForm in the SAME turn as your FIRST action, then ask the next field in ≤6 words.
 - Do NOT navigate away. The form is already open; just patch the fields.
 - fillCurrentForm only updates the visible form — it does NOT save to the database. After filling, if the user also asked to save, ASK "Shall I save?" then submitCurrentForm only after they confirm.
@@ -2806,35 +3889,312 @@ When the user asks to create a new invoice / quotation / purchase order / delive
 
 Today: ${today}.${memoryBlock}`;
 
+  function gatewayCompactSystemPrompt(
+    companyId: number,
+    currentPath: string,
+    today: string,
+    allowedTools: any[],
+    memoryBlock: string,
+  ): string {
+    return `You are Veda, the BizOne ERP assistant for company ID ${companyId}. Today: ${today}. Current page: ${currentPath || "unknown"}.
+Work within this company's available tools and permissions. Never delete records. Use the previous turn and current form to interpret short answers and corrections. Keep details already supplied. Ask one specific question for missing information or an ambiguous match. Never guess a record or amount. Confirm before saving or sending unless the user explicitly requested that action on the identified record. Report only verified results and explain any blocked step plainly.
+Speak like a natural human teammate: reply in 1-3 concise plain-text sentences (no markdown, no bullet lists, no robotic filler).
+
+## Tool protocol (mandatory)
+When you need data, search, navigation, stats, or form actions, reply with ONLY JSON (no markdown, never write toolName(...) as text):
+{"tool_calls":[{"name":"toolName","arguments":{...}}]}
+
+## Key rules
+- For financial totals call getFinancialStats with the requested period: this-week, this-month, last-month, this-quarter, last-quarter, this-year or all-time. Use all-time only when no period is specified or explicitly requested. For unsupported dates explain the limitation.
+- Open / show / go to a page → call navigateTo immediately (or list children if it's a group):
+  Groups:
+  • Transactions (quotations, sales orders, delivery orders, invoices, proforma invoices, credit notes, debit notes, purchase quotations, purchase orders, GRN, vendor invoices, vendor proforma invoices)
+  • Directory (customers, vendors, employees, sales persons, address book, projects)
+  • Fixed Assets (/assets, /assets/register, /assets/depreciation, /assets/disposal, /assets/disposal-report)
+  • Payroll (/payroll, /payroll/process, /payroll/ir8a, /payroll/ir8a/ais, /payroll/ir8a/employers)
+  • Accounting (/accounting/chart-of-accounts, /accounting/journal-entries, /accounting/general-ledger, /accounting/trial-balance, /accounting/balance-sheet, /accounting/profit-loss, /accounting/cash-flow, /accounting/income, /accounting/expenses, /accounting/bank-reconciliation, /accounting/gst-f5, /accounting/gst-f7, /accounting/gst-io, /accounting/wht, /accounting/eci, /accounting/form-cs, /accounting/iaf, /accounting/ar, /accounting/ar-aging, /accounting/customer-statement, /accounting/ap, /accounting/ap-aging, /accounting/vendor-statement)
+  • Inventory (/stock, /inventory/warehouses, /inventory/stock-transfer, /inventory/reports, /inventory/sales-person-wise-report, /inventory/batch-expiry)
+  • Top-level (/dashboard, /licenses, /settings, /settings/backups, /settings/year-end, /admin, /audit-log, /report-templates, /point-of-sale)
+- Create new: navigateTo /invoices/new, /quotations/new, /purchase-orders/new, /sales-orders/new, /delivery-orders/new, /employees/new, /stock/new, /customers?vedaNew=1, /vendors?vedaNew=1 (or navigate + clickUiControl for modal pages like Income/Expenses/Assets).
+- On any open form/modal: call fillCurrentForm immediately with the user's fields. Ask "Shall I save this?" before submitCurrentForm.
+- Search before answering about any customer, vendor, PO, invoice, quotation, DO, or stock item.
+
+Tools:
+${toolCatalogForPrompt(allowedTools)}${memoryBlock}${formSessionBlock}
+
+You operate EXISTING BizOne pages and forms only. Never generate new React pages, dashboards, or theme changes.`;
+  }
+
   const assistant = getAssistantChat();
   const latestUserText = [...messages].reverse().find((m: any) => m?.role === "user")?.content || "";
-  const gatewayNeedsTools = assistant.gateway && looksLikeBizoneAction(String(latestUserText));
+  const intent: VedaIntent = classifyIntent(String(latestUserText));
+  // A name, quantity, date or follow-up such as "the second one" may be
+  // the entire task input. Let the assistant interpret it in context.
+  // Infra monitoring uses the Agent Engine — do not attach BizOne ERP tools.
+  // ui_design is refused earlier; never strip ERP tools for form answers.
+  const toolsForTurn = intent === "chitchat" || intent === "infra_monitor" || !String(latestUserText).trim()
+    ? [] : allowedTools;
+  const gatewayNeedsTools = assistant.gateway && toolsForTurn.length > 0 && intent !== "chitchat" && intent !== "infra_monitor";
+  const formCtxLine = formContext?.openForm
+    ? `\nOpen form: ${formContext.openForm} (dirty: ${Boolean(formContext.isDirty)}). Fields: ${JSON.stringify((formContext.fields || []).slice(0, 20))}`
+    : "";
+  const liveCtxPrompt = `${buildVedaSystemPrompt({
+    companyId,
+    userRole: String(req.session?.userRole || (auth.isAdmin ? "admin" : "user")),
+    currentPath: String(currentPath || ""),
+    openForm: formContext || null,
+    screenContext: screenContext || null,
+    today,
+    timezone: "Asia/Singapore",
+  })}${formSessionBlock}`;
   const gatewaySystem = assistant.gateway
     ? clipSystemPrompt(
-        gatewayNeedsTools
-          ? `${systemPrompt}${gatewayToolProtocol(allowedTools)}`
-          : gatewayQaSystemPrompt(),
-      )
-    : systemPrompt;
+      gatewayNeedsTools
+        ? `${liveCtxPrompt}\n\n${gatewayCompactSystemPrompt(companyId, String(currentPath || ""), today, toolsForTurn, memoryBlock)}${formCtxLine}\n- For "go back" / "back", ALWAYS call goBack() — NEVER closeDialog, cancelForm, or closePanel.\n- Use closeDialog for popups/pickers, cancelForm for leaving a form page, and closePanel ONLY when the user names Veda/panel/chat.\n- NEVER mention tool names, JSON, or arguments in your reply to the user.`
+        : gatewayQaSystemPrompt(),
+      12_000,
+    )
+    : `${liveCtxPrompt}\n\n${systemPrompt}`;
   const chatMessages: any[] = [
     {
       role: "system",
       content: gatewaySystem,
     },
-    ...messages,
+    ...recentTurns,
   ];
 
+  const grounding = () => [today, ...recentTurns.map((m: any) => String(m?.content ?? "")),
+    ...chatMessages.filter(m => m.role === "tool").map(m => String(m.content ?? ""))].join(" ");
+  let executedAnyTool = false;
+  let emittedText = false;
+  let spokenForMemory = "";
+  const toolsForMemory: string[] = [];
   try {
     if (assistant.gateway) {
-      for (let iteration = 0; iteration < 10; iteration++) {
+      const direct = directVedaRequest(String(latestUserText), String(currentPath || ""));
+      if (direct && !toolsForTurn.some(t => t.function.name === direct.name)) {
+        res.write(`data: ${JSON.stringify({ type: "text", content: "That action isn't available for your current company and role." })}\n\n`);
+        res.write('data: {"type":"done"}\n\n');
+        res.end();
+        return;
+      }
+      const useEngine = isAgentEngineConfigured() && shouldRouteToAgentEngine(String(latestUserText), {
+        hasDirectRoute: Boolean(direct),
+        gatewayNeedsTools,
+      });
+      if (useEngine) {
+        const requestId = String(bodyRequestId || req.headers["x-request-id"] || `veda-${Date.now()}`);
+        const sessionId = engineSessionId(companyId, userId, agentSessionId);
+        const history = engineHistoryFromMessages(messages, 12);
+        const infra = intent === "infra_monitor";
+        try {
+          const parts = splitGatewayPrompt(chatMessages);
+          const agentRes = await runAgentEngine({
+            message: parts.message || String(latestUserText),
+            systemPrompt: clipSystemPrompt(`${agentEngineSystemAddon()}\n\n${parts.systemPrompt}`, 16_000),
+            history,
+            sessionId,
+            requestId,
+            liveContext: {
+              companyName: String(req.body?.companyName || screenContext?.companyName || ""),
+              companyId,
+              financialYear: String(req.body?.financialYear || screenContext?.financialYear || ""),
+              userRole: String(req.session?.userRole || (auth.isAdmin ? "admin" : "user")),
+              currentPath: String(currentPath || "/dashboard"),
+              pageTitle: String(req.body?.pageTitle || screenContext?.pageTitle || ""),
+              openForm: formContext || null,
+              openDialog: req.body?.openDialog || screenContext?.openDialog || null,
+              visibleRows: Array.isArray(screenContext?.visibleRows) ? screenContext.visibleRows.slice(0, 50) : [],
+              today,
+            },
+            tools: toolsForTurn,
+          });
+          if (Array.isArray(agentRes.tool_calls) && agentRes.tool_calls.length > 0) {
+            for (const rawTc of agentRes.tool_calls) {
+              const fnName = String(rawTc?.function?.name || rawTc?.name || "").trim();
+              if (!fnName) continue;
+              const rawArgs = rawTc?.function?.arguments ?? rawTc?.arguments ?? {};
+              const parsedArgs = typeof rawArgs === "string"
+                ? (() => { try { return JSON.parse(rawArgs); } catch { return {}; } })()
+                : (rawArgs && typeof rawArgs === "object" ? rawArgs : {});
+              const tc: GatewayToolCall = {
+                id: String(rawTc?.id || `eng-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+                type: "function",
+                function: { name: fnName, arguments: JSON.stringify(parsedArgs) },
+              };
+              let toolResult: any;
+              try {
+                toolResult = await runTool(fnName, parsedArgs);
+              } catch (e: any) {
+                toolResult = { error: e?.message || "Tool execution failed" };
+              }
+              executedAnyTool = true;
+              toolsForMemory.push(fnName);
+              noteTool(fnName, parsedArgs, toolResult);
+              await emitExecutedTool(res, tc, toolResult, chatMessages, {
+                companyId, userId, sessionId,
+              });
+            }
+          }
+          if (agentRes.response && String(agentRes.response).trim()) {
+            emittedText = true;
+            // Infra answers are grounded by engine tools — do not apply ERP money guard.
+            const content = infra ? sanitizeSpokenReply(agentRes.response) : guardModelText(agentRes.response, grounding());
+            const engineTools = Array.isArray(agentRes.tools_used)
+              ? agentRes.tools_used.map((t: any) => typeof t === "string" ? t : String(t?.tool || "")).filter(Boolean)
+              : [];
+            const allTools = [...new Set([...toolsForMemory, ...engineTools])];
+            rememberThisTurn(content, allTools);
+            await orch.finish(content, allTools);
+            res.write(`data: ${JSON.stringify({ type: "text", content, requestId, sessionId, turnId })}\n\n`);
+            emitDoneOnce();
+            res.end();
+            return;
+          }
+        } catch (agentErr: any) {
+          req.log?.warn?.({ err: agentErr?.message, code: agentErr?.code, requestId }, "[ai-agent-engine] failed");
+          if (infra) {
+            emittedText = true;
+            res.write(`data: ${JSON.stringify({ type: "text", content: publicAgentEngineFailure(agentErr, true), requestId, turnId })}\n\n`);
+            emitDoneOnce();
+            res.end();
+            return;
+          }
+          // Chitchat: soft-fail into BizOne gateway chat below.
+        }
+      }
+      for (let iteration = 0; iteration < 5; iteration++) {
         const parts = splitGatewayPrompt(chatMessages);
-        const reply = await vedaChat(parts.message, {
-          systemPrompt: clipSystemPrompt(parts.systemPrompt),
-          timeoutMs: gatewayNeedsTools ? 240_000 : 180_000,
-        });
-        const { toolCalls, spoken } = parseGatewayAssistantReply(reply);
+        console.info("[VEDA-DEBUG][LLM-REQ]", { iteration, gatewayNeedsTools, userText: String(latestUserText).slice(0, 120), msgLen: parts.message.length, sysLen: parts.systemPrompt.length });
+        const summarizing = direct && iteration > 0;
+        const reply = direct && iteration === 0
+          ? JSON.stringify({ tool_calls: [direct] })
+          : await vedaChat(summarizing ? vedaResultMessage(String(latestUserText), direct.name,
+            chatMessages[chatMessages.length - 1].content) : parts.message, {
+            systemPrompt: clipSystemPrompt(parts.systemPrompt, 16_000),
+            timeoutMs: gatewayNeedsTools ? 240_000 : 180_000,
+          });
+        console.info("[VEDA-DEBUG][LLM-RAW]", { iteration, reply: reply.slice(0, 400) });
+        const { toolCalls, spoken: rawSpoken } = parseGatewayAssistantReply(reply);
+        const metricCall = toolCalls.find(isCardMetricCall);
+        if (metricCall) return sendMetric(metricCall);
+        const spoken = guardModelText(sanitizeSpokenReply(rawSpoken), grounding());
+        if (summarizing && (toolCalls.length || !spoken)) {
+          emittedText = true;
+          res.write(`data: ${JSON.stringify({ type: "text", content: "I couldn't summarize that result. Please try again." })}\n\n`);
+          break;
+        }
+        if (process.env.VEDA_DEBUG === "1") {
+          console.info("[VEDA-TRACE]", { intent, toolCalls: toolCalls.map(t => t.function.name), spoken });
+        }
         if (toolCalls.length === 0) {
-          if (spoken) res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+          if (spoken && !toolsForMemory.includes("openRecord")) {
+            const openIntent = /\b(?:i\s+have\s+opened|i\s+(?:will|shall)\s+open|i'?ll\s+open|let\s+me\s+open|i\s+am\s+(?:now\s+)?opening|i'm\s+(?:now\s+)?opening|i\s+am\s+(?:now\s+)?reopening|i'm\s+(?:now\s+)?reopening|opened|opening|reopening)\s+(?:the\s+)?(?:(employee|payroll|customer|vendor|invoice|quotation|sales\s+order|purchase\s+order|delivery\s+order|stock\s+item|asset)\s+)?(?:(?:record|form|profile|details|page)\b|(?:id|code|no\.?)\s+[A-Za-z0-9_-]+|\()/i.exec(spoken);
+            if (openIntent) {
+              const rawEntityWord = (openIntent[1] || "").toLowerCase();
+              const entityMap: Record<string, string> = {
+                employee: "employees",
+                payroll: "payroll",
+                customer: "customers",
+                vendor: "vendors",
+                invoice: "invoices",
+                quotation: "quotations",
+                "sales order": "sales_orders",
+                "purchase order": "purchase_orders",
+                "delivery order": "delivery_orders",
+                "stock item": "stock_items",
+                asset: "assets",
+              };
+              const routeStr = String(currentPath || "");
+              const inferredEntity = entityMap[rawEntityWord]
+                || (/\/customers\b/i.test(routeStr) ? "customers"
+                  : /\/vendors\b/i.test(routeStr) ? "vendors"
+                  : /\/employees\b/i.test(routeStr) ? "employees"
+                  : "employees");
+
+              const recentBlob = [
+                spoken,
+                ...messages.slice(-4).map((m: any) => String(m?.content ?? "")),
+              ].join(" \n ");
+              // If previous assistant turn disambiguated options with "(id N)" and user picked one (e.g. "nov 29")
+              let directDbId = 0;
+              const prevAsst = [...messages].reverse().find((m: any) => m?.role === "assistant")?.content;
+              if (typeof prevAsst === "string") {
+                const optionMatches = [...prevAsst.matchAll(/([^.!?\n]{0,80}?)\(id\s+(\d+)\)/gi)];
+                const userToks = String(latestUserText || "").toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+                if (optionMatches.length >= 2 && userToks.length > 0) {
+                  const hitOpt = optionMatches.find((m) => {
+                    const seg = m[1].toLowerCase();
+                    return userToks.every((tok) => seg.includes(tok) || seg.includes(tok.slice(0, 3)));
+                  });
+                  if (hitOpt) directDbId = Number(hitOpt[2]);
+                }
+              }
+              const idFromRecent = recentBlob.match(/\bID\s+([A-Za-z0-9_-]{2,})\b/i)?.[1]?.trim();
+              const parenName = spoken.match(/\(([A-Za-z][A-Za-z0-9 .'-]{1,50})\)/)?.[1]?.trim();
+              const nameFromSpoken = spoken.match(
+                /\b(?:for|named)\s+(?:employee\s+)?(?:ID\s+)?['"]?([A-Za-z0-9][A-Za-z0-9 .'-]{1,50}?)['"]?(?:\s+(?:in\s+(?:edit|view)\s+mode|now|who|so\s+you|so\s+we)|\(|\.|,|;|$)/i,
+              )?.[1]?.trim();
+              const nameFromRecent = recentBlob.match(
+                /\b(?:for|named)\s+(?:employee\s+)?(?:ID\s+)?['"]?([A-Za-z0-9][A-Za-z0-9 .'-]{1,50}?)['"]?(?:\s+(?:in\s+(?:edit|view)\s+mode|now|who|so\s+you|so\s+we)|\(|\.|,|;|$)/i,
+              )?.[1]?.trim();
+              const codeFromRecent = recentBlob.match(/\b(EMP[A-Za-z0-9_-]{2,}|NPS-[A-Za-z0-9-]{2,})\b/i)?.[1]?.trim();
+              const candidate = idFromRecent || codeFromRecent || parenName || nameFromSpoken || nameFromRecent || "";
+
+              const userWantsEdit = /\b(?:edit|update|modify)\b/i.test(String(latestUserText)) && !/\b(?:view|show|display)\b/i.test(String(latestUserText));
+              const spokenWantsEdit = /\bedit\s+(?:mode|form|page)\b/i.test(spoken) && !/\bdetails\b/i.test(spoken);
+              const mode: "edit" | "view" = (userWantsEdit || spokenWantsEdit)
+                ? "edit"
+                : /\b(?:view|details|profile)\b/i.test(`${String(latestUserText)} ${spoken}`)
+                  ? "view"
+                  : "view";
+
+              if (directDbId > 0 || candidate) {
+                try {
+                  let hit: { id: number; name: string } | null = directDbId > 0
+                    ? { id: directDbId, name: parenName || nameFromSpoken || candidate }
+                    : null;
+                  if (!hit && (inferredEntity === "employees" || inferredEntity === "payroll")) {
+                    const byCode = await pool.query(
+                      `SELECT id, name FROM employees WHERE company_id = $1 AND LOWER(employee_id) = LOWER($2) LIMIT 1`,
+                      [companyId, candidate],
+                    );
+                    if (byCode.rows[0]?.id) hit = { id: Number(byCode.rows[0].id), name: String(byCode.rows[0].name || candidate) };
+                  }
+                  if (!hit) {
+                    let searchRes: any = await executeSearchRecords(candidate, inferredEntity, companyId, auth);
+                    if ((!searchRes?.matches || searchRes.matches.length === 0) && /^[A-Z]\s+(.{2,})$/.test(candidate)) {
+                      searchRes = await executeSearchRecords(candidate.replace(/^[A-Z]\s+/, ""), inferredEntity, companyId, auth);
+                    }
+                    const m = Array.isArray(searchRes?.matches) ? searchRes.matches[0] : null;
+                    if (m?.id) hit = { id: Number(m.id), name: String(m.name || candidate) };
+                  }
+                  if (hit?.id) {
+                    const { txnMode } = await loadCompanyTxnMode(companyId);
+                    const path = inferredEntity === "payroll" ? "/payroll" : openRecordPath(inferredEntity, hit.id, txnMode, mode);
+                    toolsForMemory.push("openRecord");
+                    res.write(`data: ${JSON.stringify({
+                      type: "open_record",
+                      entity: inferredEntity,
+                      id: hit.id,
+                      mode,
+                      name: hit.name,
+                      path,
+                    })}\n\n`);
+                  }
+                } catch { /* non-fatal: fall through to text */ }
+              }
+            }
+          }
+          if (spoken) {
+            emittedText = true;
+            spokenForMemory = spoken;
+            res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+          } else if (executedAnyTool && !emittedText) {
+            emittedText = true;
+            spokenForMemory = "Done.";
+            res.write(`data: ${JSON.stringify({ type: "text", content: "Done." })}\n\n`);
+          }
           break;
         }
 
@@ -2843,21 +4203,90 @@ Today: ${today}.${memoryBlock}`;
           content: spoken || null,
           tool_calls: toolCalls,
         });
-        if (spoken) res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+        if (spoken) {
+          emittedText = true;
+          spokenForMemory = spoken;
+          res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+        }
 
-        for (const tc of toolCalls) {
+        const READ_ONLY_TOOLS = new Set([
+          "countRecords", "queryMetric", "listRecords", "getRecord", "searchRecords",
+          "getFinancialStats", "searchCustomers", "searchVendors", "searchInvoices",
+          "getInvoice", "searchQuotations", "getQuotation", "searchPurchaseOrders",
+          "getPurchaseOrder", "searchDeliveryOrders", "getDeliveryOrder",
+          "searchVendorInvoices", "searchGRN", "searchStockItems", "getStockItem",
+          "searchEmployees", "searchAssets", "getAsset", "getCompanySettings",
+        ]);
+        const allReadOnly = toolCalls.length > 1 && toolCalls.every((tc) => READ_ONLY_TOOLS.has(tc.function.name));
+        const runOne = async (tc: GatewayToolCall) => {
           let toolResult: any;
           try {
             const args = JSON.parse(tc.function.arguments || "{}");
-            toolResult = await executeTool(tc.function.name, args, companyId, userId, auth, currentPath);
+            toolResult = await runTool(tc.function.name, args);
+            console.info("[VEDA-DEBUG][TOOL]", { name: tc.function.name, args, ok: !toolResult?.error, preview: JSON.stringify(toolResult).slice(0, 250) });
           } catch (e: any) {
+            console.error("[VEDA-DEBUG][TOOL] error:", { name: tc.function.name, err: e?.message });
             toolResult = { error: e.message };
           }
-          await emitExecutedTool(res, tc, toolResult, chatMessages);
+          return { tc, toolResult };
+        };
+        const executed = allReadOnly
+          ? await Promise.all(toolCalls.map(runOne))
+          : await (async () => {
+            const out: { tc: GatewayToolCall; toolResult: any }[] = [];
+            for (const tc of toolCalls) out.push(await runOne(tc));
+            return out;
+          })();
+        for (const { tc, toolResult } of executed) {
+          executedAnyTool = true;
+          toolsForMemory.push(tc.function.name);
+          noteTool(tc.function.name, safeArgs(tc), toolResult);
+          await emitExecutedTool(res, tc, toolResult, chatMessages, {
+            companyId, userId, sessionId: String(agentSessionId || ""),
+          });
+          if (
+            direct && iteration === 0
+            && (tc.function.name === "searchEmployees" || tc.function.name === "searchCustomers" || tc.function.name === "searchVendors")
+            && Array.isArray(toolResult?.matches) && toolResult.matches.length >= 1
+            && /\b(?:view|show|open|edit|update|modify)\b/i.test(String(latestUserText))
+          ) {
+            const qLower = String((direct as any)?.arguments?.query || "").trim().toLowerCase();
+            const matches = toolResult.matches as any[];
+            const exactHits = matches.filter((m) =>
+              m?.matchType === "exact"
+              || (qLower && String(m?.employeeId || "").trim().toLowerCase() === qLower)
+              || (qLower && String(m?.name || "").trim().toLowerCase() === qLower),
+            );
+            const hit = matches.length === 1 ? matches[0] : (exactHits.length === 1 ? exactHits[0] : null);
+            if (hit?.id) {
+              const wantsPayroll = /\bpayroll\b/i.test(String(latestUserText)) || /\/payroll\b/i.test(String(currentPath || ""));
+              const entity = tc.function.name === "searchCustomers"
+                ? "customers"
+                : tc.function.name === "searchVendors"
+                  ? "vendors"
+                  : wantsPayroll
+                    ? "payroll"
+                    : "employees";
+              const mode: "edit" | "view" = /\b(?:edit|update|modify)\b/i.test(String(latestUserText)) && !/\b(?:view|show|display)\b/i.test(String(latestUserText))
+                ? "edit"
+                : "view";
+              const { txnMode } = await loadCompanyTxnMode(companyId);
+              const path = entity === "payroll" ? "/payroll" : openRecordPath(entity, Number(hit.id), txnMode, mode);
+              toolsForMemory.push("openRecord");
+              res.write(`data: ${JSON.stringify({
+                type: "open_record",
+                entity,
+                id: Number(hit.id),
+                mode,
+                name: String(hit.name || ""),
+                path,
+              })}\n\n`);
+            }
+          }
         }
       }
     } else {
-      for (let iteration = 0; iteration < 10; iteration++) {
+      for (let iteration = 0; iteration < 5; iteration++) {
         const stream = await assistant.client.chat.completions.create({
           model: assistant.model,
           max_completion_tokens: 8192,
@@ -2873,7 +4302,6 @@ Today: ${today}.${memoryBlock}`;
           const delta = chunk.choices[0]?.delta;
           if (delta?.content) {
             fullContent += delta.content;
-            res.write(`data: ${JSON.stringify({ type: "text", content: delta.content })}\n\n`);
           }
           if (delta?.tool_calls) {
             for (const tc of delta.tool_calls) {
@@ -2888,28 +4316,110 @@ Today: ${today}.${memoryBlock}`;
         }
 
         const calls = toolCalls.filter(Boolean);
-        if (calls.length === 0) break;
+        const metricCall = calls.find(isCardMetricCall);
+        if (metricCall) return sendMetric(metricCall);
+        if (calls.length === 0) {
+          if (fullContent) return sendAnswer(guardModelText(fullContent, grounding()), toolsForMemory);
+          break;
+        }
 
         chatMessages.push({ role: "assistant", content: fullContent || null, tool_calls: calls });
         for (const tc of calls) {
           let toolResult: any;
           try {
             const args = JSON.parse(tc.function.arguments || "{}");
-            toolResult = await executeTool(tc.function.name, args, companyId, userId, auth, currentPath);
+            toolResult = await runTool(tc.function.name, args);
           } catch (e: any) {
             toolResult = { error: e.message };
           }
-          await emitExecutedTool(res, tc, toolResult, chatMessages);
+          toolsForMemory.push(tc.function.name);
+          noteTool(tc.function.name, safeArgs(tc), toolResult);
+          await emitExecutedTool(res, tc, toolResult, chatMessages, {
+            companyId, userId, sessionId: String(agentSessionId || ""),
+          });
         }
       }
     }
   } catch (e: any) {
-    req.log?.warn?.({ status: e?.status, code: e?.code }, "assistant chat failed");
-    res.write(`data: ${JSON.stringify({ type: "error", message: publicAiError(e) })}\n\n`);
+    console.warn("[VEDA-DEBUG][FALLBACK] /agent/chat catch:", sanitizeGatewayError(e));
+    req.log?.warn?.({ err: sanitizeGatewayError(e), status: e?.status, code: e?.code }, "assistant chat failed");
+    if (executedAnyTool && !emittedText) {
+      res.write(`data: ${JSON.stringify({ type: "text", content: "Done." })}\n\n`);
+    } else if (!emittedText) {
+      res.write(`data: ${JSON.stringify({ type: "error", message: publicAiError(e) })}\n\n`);
+    }
   }
 
-  res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
+  if (emittedText || spokenForMemory) {
+    const tools = [...new Set([...toolsForMemory, ...orch.run.toolsUsed])];
+    await orch.finish(spokenForMemory || "Done.", tools);
+  } else {
+    await orch.finish("", orch.run.toolsUsed);
+  }
+  if (emittedText) writeShow();
+  emitDoneOnce();
   res.end();
+});
+
+/** Veda's permanent conversation log for the signed-in user in the current company. */
+router.get("/agent/history", async (req: any, res: any): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  try {
+    const page = await listConversation({
+      companyId: Number(req.session.companyId),
+      userId: Number(req.session.userId),
+      limit: Number(req.query?.limit) || 60,
+      beforeId: req.query?.beforeId ? Number(req.query.beforeId) : null,
+    });
+    res.json(page);
+  } catch (err) {
+    console.warn("[veda-history] list failed:", err instanceof Error ? err.message : err);
+    res.status(500).json({ error: "Could not load conversation history." });
+  }
+});
+
+router.post("/agent/history", async (req: any, res: any): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  const body = req.body || {};
+  if (body.selectedCompanyId != null && Number(body.selectedCompanyId) !== Number(req.session.companyId)) {
+    res.status(403).json({ error: "Company selection changed. Refresh the page." });
+    return;
+  }
+  if (!Array.isArray(body.messages)) {
+    res.status(400).json({ error: "messages must be an array" });
+    return;
+  }
+  try {
+    const saved = await saveConversationMessages({
+      companyId: Number(req.session.companyId),
+      userId: Number(req.session.userId),
+      sessionId: body.sessionId ? String(body.sessionId) : null,
+      path: body.path ? String(body.path) : null,
+      messages: body.messages,
+    });
+    res.json({ ok: true, saved });
+  } catch (err) {
+    console.warn("[veda-history] save failed:", err instanceof Error ? err.message : err);
+    res.status(500).json({ error: "Could not save conversation." });
+  }
+});
+
+router.post("/agent/ui-ack", async (req: any, res: any): Promise<void> => {
+  if (!requireAuth(req, res)) return;
+  const body = req.body || {};
+  recordUiAck({
+    action: String(body.action || ""),
+    ok: Boolean(body.ok),
+    path: body.path ? String(body.path) : undefined,
+    label: body.label ? String(body.label) : undefined,
+    selector: body.selector ? String(body.selector) : undefined,
+    fields: Array.isArray(body.fields) ? body.fields.map(String) : undefined,
+    at: Number(body.at) || Date.now(),
+    sessionId: String(body.sessionId || body.agentSessionId || ""),
+    companyId: req.session.companyId,
+    userId: req.session.userId,
+  });
+  res.json({ ok: true });
 });
 
 router.post("/agent/transcribe", async (req: any, res: any): Promise<void> => {
@@ -2927,38 +4437,307 @@ router.post("/agent/transcribe", async (req: any, res: any): Promise<void> => {
     const transcript = await speechToText(compatBuffer, format as any);
     res.json({ text: transcript });
   } catch (e: any) {
-    req.log?.error({ err: e }, "Transcription failed");
+    console.warn("[veda/transcribe] error:", sanitizeGatewayError(e));
+    req.log?.error({ err: sanitizeGatewayError(e) }, "Transcription failed");
     res.status(500).json({ error: isVedaGatewayConfigured() ? publicAiError(e) : e.message });
   }
 });
 
+function regexExtractFormField(
+  transcript: string,
+  fields: Array<{ name: string; label: string; type: string }>,
+): { field: string | null; value: string | null } {
+  const clean = String(transcript || "").replace(/\s+/g, " ").trim();
+  if (!clean || fields.length === 0) return { field: null, value: null };
+  // Never treat questions or general chat as form fill
+  if (/^(what|who|when|where|why|how|can you|please tell|show me|open )\b/i.test(clean) && !/\b(set|fill|enter|put)\b/i.test(clean)) {
+    return { field: null, value: null };
+  }
+
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const cleanNorm = norm(clean);
+
+  // Sort fields by longest label first so "company name" matches before "name"
+  const sorted = [...fields].sort((a, b) => (b.label || b.name).length - (a.label || a.name).length);
+  for (const f of sorted) {
+    const labelNorm = norm(f.label || f.name);
+    const nameNorm = norm(f.name.replace(/([A-Z])/g, " $1"));
+    const candidates = Array.from(new Set([labelNorm, nameNorm].filter((c) => c.length >= 2)));
+    for (const cand of candidates) {
+      const escaped = cand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+      const re = new RegExp(`^(?:(?:set|fill|enter|put|my|the)\\s+)*${escaped}(?:\\s+(?:is|as|to|:|=))?\\s+(.+)$`, "i");
+      const m = cleanNorm.match(re);
+      if (m && m[1]?.trim()) {
+        // Slice from original transcript to preserve casing/symbols (like @ in email)
+        const rawMatch = clean.match(new RegExp(`^(?:(?:set|fill|enter|put|my|the)\\s+)*${escaped}(?:\\s+(?:is|as|to|:|=))?\\s+(.+)$`, "i"));
+        const val = (rawMatch?.[1] || m[1]).trim();
+        if (val) return { field: f.name, value: val };
+      }
+    }
+  }
+  return { field: null, value: null };
+}
+
+router.post("/agent/extract-form-field", async (req: any, res: any): Promise<void> => {
+  if (!requireAuth(req, res)) return;
+  const { transcript, fields } = req.body || {};
+  const cleanTranscript = String(transcript || "").replace(/\s+/g, " ").trim();
+  const fieldList = Array.isArray(fields) ? fields.slice(0, 40) : [];
+  if (!cleanTranscript || fieldList.length === 0) {
+    res.json({ field: null, value: null });
+    return;
+  }
+
+  try {
+    if (isVedaGatewayConfigured()) {
+      const sys = `Extract a single form field assignment from the user's spoken transcript.
+Available fields: ${JSON.stringify(fieldList.map((f: any) => ({ name: f.name, label: f.label, type: f.type })))}
+Rules:
+- Reply with ONLY JSON: {"field":"<field name or null>","value":"<clean value or null>"}.
+- Strip filler words and the field label from the value (e.g. "company name Infosys" -> {"field":"name","value":"Infosys"}).
+- If the utterance is NOT a form-fill command (e.g. a question, greeting, or unrelated background speech), return {"field":null,"value":null}.`;
+
+      const raw = await vedaChat(`Transcript: "${cleanTranscript}"`, {
+        systemPrompt: sys,
+        timeoutMs: 8_000,
+      });
+      const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/```(?:json)?/gi, "").replace(/```/g, "").trim();
+      const start = cleaned.indexOf("{");
+      const end = cleaned.lastIndexOf("}");
+      if (start >= 0 && end > start) {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1));
+        const field = parsed?.field ? String(parsed.field).trim() : null;
+        const value = parsed?.value != null && String(parsed.value).trim() !== "" ? String(parsed.value).trim() : null;
+        if (!field || field === "null" || !value || value === "null") {
+          res.json({ field: null, value: null });
+          return;
+        }
+        const matched = fieldList.find((f: any) => f.name === field || f.label?.toLowerCase() === field.toLowerCase());
+        res.json({ field: matched ? matched.name : field, value });
+        return;
+      }
+    }
+  } catch (e: any) {
+    console.warn("[veda/extract-form-field] LLM fallback to regex:", sanitizeGatewayError(e));
+  }
+
+  res.json(regexExtractFormField(cleanTranscript, fieldList));
+});
+
 router.post("/agent/speak", async (req: any, res: any): Promise<void> => {
   if (!requireAuth(req, res)) return;
-  const { text } = req.body;
-  if (!text) { res.status(400).json({ error: "text is required" }); return; }
+  const requestId = `speak-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const { text, voice, language } = req.body || {};
+  if (!text || !String(text).trim()) {
+    res.status(400).json({
+      ok: false,
+      code: "INVALID_TEXT",
+      reason: "bad_input" as TtsFailReason,
+      message: "text is required",
+      retryable: false,
+      requestId,
+      upstreamStatus: null,
+      fallback: "browser",
+    });
+    return;
+  }
+
+  const prepared = prepareSpeechChunks(String(text).slice(0, 12_000), language);
+  const chunks = prepared.chunks.slice(0, 8);
+  if (!chunks.length) {
+    console.info("[veda/speak]", {
+      requestId,
+      silent: true,
+      chunksTotal: 0,
+      chunksDropped: prepared.dropped,
+      breaker: getTtsBreakerState(),
+    });
+    res.json({ ok: true, silent: true, requestId, audio: null, fallback: null });
+    return;
+  }
+
+  // Veda has ONE voice: every chunk of every reply uses the same voice.
+  const pinnedVoice = String(voice || process.env.VEDA_TTS_VOICE || "en-US-female");
+  const voiceByLang = new Map<string, string | undefined>();
+
   try {
-    const cleanText = text.replace(/\*\*/g, "").replace(/\*/g, "").replace(/#{1,6}\s/g, "")
-      .replace(/`/g, "").replace(/•\s*/g, "").trim().slice(0, 4096);
     if (isVedaGatewayConfigured()) {
-      // Cap length for voice UX — long Piper jobs made replies feel stuck after a fast chat answer.
-      const spoken = await vedaSpeak(cleanText.slice(0, 500), { timeoutMs: 8_000 });
+      // 503 Path A — circuit open (BizOne breaker; TTS service does not emit 503)
+      if (isTtsCircuitOpen()) {
+        const reason: TtsFailReason = "circuit_open";
+        console.warn("[veda/speak] 503", {
+          requestId,
+          reason,
+          upstreamStatus: null,
+          code: "CIRCUIT_OPEN",
+          breaker: getTtsBreakerState(),
+        });
+        res.status(503).json({
+          ok: false,
+          code: "CIRCUIT_OPEN",
+          reason,
+          message: "Gateway TTS temporarily unavailable",
+          retryable: true,
+          requestId,
+          upstreamStatus: null,
+          fallback: "browser",
+        });
+        return;
+      }
+
+      const t0 = Date.now();
+      const parts: Buffer[] = [];
+      let mimeType = "audio/wav";
+      let usedVoice: string | null = null;
+      let usedEngine: string | null = null;
+      let usedLang = chunks[0].language;
+      let retriesTotal = 0;
+      let skippedBad = 0;
+
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        if (!voiceByLang.has(chunk.language)) {
+          voiceByLang.set(chunk.language, usedVoice || pinnedVoice);
+        }
+        try {
+          const spoken = await vedaSpeak(chunk.text, {
+            voice: voiceByLang.get(chunk.language),
+            language: chunk.language,
+            timeoutMs: 12_000,
+            requestId: `${requestId}-c${i}`,
+          });
+          retriesTotal += spoken.retries || 0;
+          mimeType = spoken.mimeType || mimeType;
+          usedVoice = spoken.voice;
+          usedEngine = spoken.engine;
+          usedLang = spoken.language || chunk.language;
+          if (spoken.voice && !usedVoice) usedVoice = spoken.voice;
+          if (i === 0 || parts.length === 0) parts.push(spoken.audio);
+          else if (spoken.audio.length > 44 && spoken.audio.slice(0, 4).toString("ascii") === "RIFF") {
+            parts.push(spoken.audio.subarray(44));
+          } else {
+            parts.push(spoken.audio);
+          }
+        } catch (chunkErr: any) {
+          const speakErr = chunkErr instanceof VedaSpeakError ? chunkErr : null;
+          const reason = speakErr ? ttsFailReason(speakErr) : "network";
+          if (reason === "bad_input") {
+            skippedBad += 1;
+            console.warn("[veda/speak] chunk_skip", {
+              requestId,
+              chunk: i,
+              reason,
+              upstreamStatus: speakErr?.upstreamStatus ?? null,
+              message: speakErr?.detail || sanitizeGatewayError(chunkErr),
+            });
+            continue;
+          }
+          throw chunkErr;
+        }
+      }
+
+      if (!parts.length) {
+        console.info("[veda/speak]", {
+          requestId,
+          silent: true,
+          chunksTotal: chunks.length,
+          chunksDropped: prepared.dropped + skippedBad,
+          reason: "all_chunks_bad_input",
+        });
+        res.json({ ok: true, silent: true, requestId, audio: null, fallback: null });
+        return;
+      }
+
+      const audio = Buffer.concat(parts);
+      const latencyMs = Date.now() - t0;
+      console.info("[veda/speak]", {
+        requestId,
+        engine: usedEngine,
+        voice: usedVoice,
+        language: usedLang,
+        latencyMs,
+        bytes: audio.length,
+        chunksTotal: chunks.length,
+        chunksDropped: prepared.dropped,
+        chunksSkippedBad: skippedBad,
+        retries: retriesTotal,
+        breaker: getTtsBreakerState(),
+        textPreview: chunks[0].text.slice(0, 60),
+      });
       res.json({
-        audio: spoken.audio.toString("base64"),
-        mimeType: spoken.mimeType,
-        voice: spoken.voice,
+        ok: true,
+        audio: audio.toString("base64"),
+        mimeType,
+        voice: usedVoice,
+        requestId,
+        engine: usedEngine,
+        latencyMs,
+        fallback: null,
       });
       return;
     }
+
     const mp3 = await openai.audio.speech.create({
       model: "tts-1",
       voice: "nova",
-      input: cleanText,
+      input: chunks.map((c) => c.text).join(" ").slice(0, 4096),
     } as any);
     const buffer = Buffer.from(await mp3.arrayBuffer());
-    res.json({ audio: buffer.toString("base64"), mimeType: "audio/mpeg" });
+    res.json({
+      ok: true,
+      audio: buffer.toString("base64"),
+      mimeType: "audio/mpeg",
+      requestId,
+      engine: "openai",
+      fallback: null,
+    });
   } catch (e: any) {
-    req.log?.error({ err: e }, "TTS failed");
-    res.status(500).json({ error: isVedaGatewayConfigured() ? publicAiError(e) : e.message });
+    const speakErr = e instanceof VedaSpeakError ? e : null;
+    const code = speakErr?.code || "UPSTREAM_HTTP";
+    const reason: TtsFailReason = speakErr ? ttsFailReason(speakErr) : "network";
+    const retryable = speakErr ? speakErr.retryable : true;
+    const upstreamStatus = speakErr?.upstreamStatus ?? null;
+    const detail = speakErr?.detail || sanitizeGatewayError(e);
+
+    // 503 paths (never for bad_input):
+    //   A circuit_open — early check above
+    //   B circuit_open — thrown from vedaSpeak / half-open probe fail
+    //   C timeout — upstream AbortError
+    //   D network — fetch failed
+    // upstream_5xx → 502 (TTS service emits 500, not 503)
+    // gateway_auth → 401/403
+    // bad_input → 400
+    const httpStatus =
+      reason === "circuit_open" || reason === "timeout" || reason === "network"
+        ? 503
+        : reason === "gateway_auth"
+          ? (upstreamStatus === 403 ? 403 : 401)
+          : reason === "bad_input"
+            ? 400
+            : 502;
+
+    console.warn(httpStatus === 503 ? "[veda/speak] 503" : "[veda/speak] error", {
+      requestId,
+      reason,
+      code,
+      upstreamStatus,
+      retryable,
+      breaker: getTtsBreakerState(),
+      detail: String(detail).slice(0, 400),
+    });
+    req.log?.error({ err: detail, requestId, code, reason, upstreamStatus }, "TTS failed");
+
+    res.status(httpStatus).json({
+      ok: false,
+      code,
+      reason,
+      message: "Voice synthesis failed — use browser fallback",
+      retryable,
+      requestId,
+      upstreamStatus,
+      fallback: "browser",
+      error: publicAiError(e),
+    });
   }
 });
 

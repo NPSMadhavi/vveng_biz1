@@ -9,6 +9,7 @@ import {
   makeAutofillBlockToken,
   neutralizeAutofillName,
   resolveBlockedAutocomplete,
+  withOriginalFieldName,
 } from "@/lib/block-browser-suggestions"
 
 type InputProps = React.ComponentProps<"input"> & {
@@ -16,7 +17,7 @@ type InputProps = React.ComponentProps<"input"> & {
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, autoComplete, name, id, readOnly, onFocus, onMouseDown, onWheel, ...props }, ref) => {
+  ({ className, type, autoComplete, name, id, readOnly, onFocus, onMouseDown, onWheel, onChange, onBlur, ...props }, ref) => {
     const innerRef = React.useRef<HTMLInputElement>(null)
     React.useImperativeHandle(ref, () => innerRef.current as HTMLInputElement)
 
@@ -42,6 +43,10 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [allowAutofill],
     )
+
+    // register() handlers need the real field name (see withOriginalFieldName)
+    const handleChange = allowAutofill ? onChange : withOriginalFieldName(name, onChange)
+    const handleBlur = allowAutofill ? onBlur : withOriginalFieldName(name, onBlur)
 
     const resolvedAutoComplete = resolveBlockedAutocomplete(autoComplete, {
       allowAutofill,
@@ -78,6 +83,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             type="date"
             id={id}
             name={safeName}
+            onChange={handleChange}
+            onBlur={handleBlur}
             autoComplete={AUTOFILL_BLOCK_TOKEN}
             className={cn(
               "flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] py-1 pl-3 pr-9 text-base shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
@@ -106,6 +113,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         id={id}
         type={renderedType}
         name={safeName}
+        onChange={handleChange}
+        onBlur={handleBlur}
         role={allowAutofill ? props.role : "presentation"}
         readOnly={allowAutofill ? readOnly : readOnly || !unlocked}
         data-autofill-lock={allowAutofill ? undefined : "1"}

@@ -293,8 +293,8 @@ export function applyPickedPartyToGuidedSalesOrder(
   if (party.contactEmail) session.filled.customerContactEmail = party.contactEmail;
   if (party.currency) session.filled.currency = party.currency;
 
-  while (session.index < session.fields.length) {
-    const field = session.fields[session.index];
+  while (session.index < SO_GUIDED_FIELDS.length) {
+    const field = SO_GUIDED_FIELDS[session.index];
     if (field.key === "customerName") {
       session.index += 1;
       continue;

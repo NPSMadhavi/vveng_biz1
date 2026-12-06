@@ -13,7 +13,7 @@ export const WAKE_WORD = "veda";
 
 // Transcript cleanup after wake detection (includes soft, slow, accented speech variants)
 export const WAKE_TOKEN_RE =
-  /\b(wake\s*up(?:\s*veda)?|wake\s*veda|wake\s*up\s*agent|wake\s*agent|wake\s*up|wake|veda|veeda|vida|vita|veta|veja|beda|vetta|weda|weeder|veeder|vader|feder|fader|vedaah|vedaa|vedas|vedha|veyda|veida|beeda|bheda|vada|vaada|vadaa|wada|waada|weather|whether|wait\s*a|waiter|way\s*that|way\s*the|way\s*da|wayda|where\s*the|wear\s*the|veena|veera|video|beta|vee\s*da|ve\s*da|v\s*da|veda\s*ji|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|okay\s*veda|yo\s*veda|oye\s*veda|agent|the\s*agent|hey\s*agent|hi\s*agent|hello\s*agent|call\s*agent|call\s*the\s*agent|bizone|biz\s*one|hey\s*bizone|assistant|hey\s*assistant)\b/gi;
+  /\b(wake\s*up(?:\s*veda)?|wake\s*veda|wake\s*up\s*agent|wake\s*agent|wake\s*up|wake|v+e+d+a+|veeda+|vida|vita|veta|vetha|veja|beda|vetta|weda|weeda|we\s*da|weeder|veeder|vader|feder|feda|feeda|fader|vedaah|vedaa|vedas|vedha|veyda|vey\s*da|vayda|vay\s*da|veida|beeda|bheda|vada|vaada|vadaa|wada|waada|weather|whether|wait\s*a|waiter|way\s*that|way\s*the|way\s*da|wayda|where\s*the|wear\s*the|veena|veera|video|beta|vee+\s*da+|ve+\s*da+|ved\s*a+|veed\s*a+|v\s*da|veda\s*ji|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|okay\s*veda|yo\s*veda|oye\s*veda|agent|the\s*agent|hey\s*agent|hi\s*agent|hello\s*agent|call\s*agent|call\s*the\s*agent|bizone|biz\s*one|hey\s*bizone|assistant|hey\s*assistant)\b/gi;
 export const LEAD_FILLER_RE = /^(hey|hi|ok|okay|please|um|uh|ah|oh|hmm|so|say|call|yo|oye|hello|and|then)\s+/i;
 export const ONLY_FILLER_RE =
   /^(um|uh|ah|oh|hmm|ha|la|na|aa|ee|the|a|an|so|hey|hi|veda|veeda|vida|vita|veta|vada|wada|weather|whether|wait|agent)+[.!?]?$/i;
@@ -239,7 +239,19 @@ export function dispatchOptimisticGuidedFill(
 
 /** Hint appended to user turns so the model fills immediately. */
 export function guidedAnswerHint(path: string | undefined | null): string {
-  if (!isGuidedCreatePath(path)) return "";
+  if (!isGuidedCreatePath(path) || /\/\d+\/edit\b/i.test(path || "")) return "";
+  // Assets / projects / licenses: ChatGPT-style — understand the full utterance, batch-fill.
+  if (/\/assets\/(?:register\/)?(?:new|\d+\/edit)/.test(path || "") || /\/(projects|licenses)\/(?:new|\d+\/edit)/.test(path || "")) {
+    return (
+      "\n\n[CONVERSATIONAL CREATE] If this turn is a DATA QUESTION (what/how many/list/do we have assets or other records), " +
+      "answer with countRecords/listRecords/searchAssets — do NOT continue creating and do NOT use prior employee names from chat. " +
+      "Otherwise listen to the full answer and call fillCurrentForm ONCE with every field you can extract " +
+      "(asset keys: type=name, category, serial, manufacturer, location, purchaseDate, cost, description, status, condition). " +
+      "Do NOT invent values. Do NOT walk fields one-by-one. " +
+      "Ask one natural clarifying question only if required fields are still missing. " +
+      "When ready, ask whether to save. Speak like a helpful colleague in 1–2 sentences."
+    );
+  }
   if (path?.includes("/employees")) {
     return (
       "\n\n[GUIDED EMPLOYEE CREATE — SPEED CRITICAL] " +

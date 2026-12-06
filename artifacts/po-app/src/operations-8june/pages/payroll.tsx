@@ -3,6 +3,7 @@ import { employeeActiveInWorkingYear, isoInBounds } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
+import { useVedaActions } from "@/hooks/useVedaActions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ManagementTableCard, ManagementTableContainer, ManagementEmptyState, ManagementPageHeader, ManagementToolbarRow } from "@/operations-8june/components/layout/ManagementPageUI";
 import { usePagination } from "@/hooks/use-pagination";
@@ -539,7 +540,7 @@ export default function PayrollPage() {
   });
   const configs = useMemo(() => onePayrollPerEmployee(payrollConfigs), [payrollConfigs]);
 
-  const { data: employees = [] } = useQuery<any[]>({
+  const { data: employees = [], isLoading: employeesLoading } = useQuery<any[]>({
     queryKey: ["/api/employees"],
   });
 
@@ -631,6 +632,42 @@ export default function PayrollPage() {
     setDetailOpen(false);
     setSelectedConfig(null);
   };
+
+  /** Veda: find an employee's payroll by employee id, then by name. */
+  const findPayrollForVeda = (id: number, name?: string): PayrollConfig | undefined => {
+    const byId = configs.find((c) => Number(c.employeeId) === Number(id));
+    if (byId) return byId;
+    const wantName = String(name || "").trim().toLowerCase();
+    if (!wantName) return undefined;
+    const nameOf = (c: PayrollConfig) =>
+      String(employees.find((e) => Number(e.id) === Number(c.employeeId))?.name || "").trim().toLowerCase();
+    return configs.find((c) => nameOf(c) === wantName)
+      || configs.find((c) => {
+        const n = nameOf(c);
+        return !!n && (n.includes(wantName) || wantName.includes(n));
+      });
+  };
+
+  // Returning false tells Veda the page is still loading, so it retries.
+  const openPayrollForVeda = (id: number, name: string | undefined, mode: "view" | "edit") => {
+    if (configsLoading || employeesLoading) return false;
+    const cfg = findPayrollForVeda(id, name);
+    if (cfg) {
+      if (mode === "edit") openConfigForm(cfg);
+      else openConfigDetails(cfg);
+      return true;
+    }
+    toast({
+      title: "No payroll set up yet",
+      description: `${name || "This employee"} doesn't have a payroll configuration. Use "Create Payroll" to set one up.`,
+    });
+    return true;
+  };
+
+  useVedaActions({
+    viewPayroll: (id, name) => openPayrollForVeda(id, name, "view"),
+    editPayroll: (id, name) => openPayrollForVeda(id, name, "edit"),
+  });
 
   const toggleSelectAll = (checked: boolean) => {
     setSelectedIds(checked ? configs.map((c) => c.id) : []);

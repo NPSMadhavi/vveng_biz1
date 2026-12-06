@@ -16,6 +16,8 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useVedaFormActions } from "@/hooks/useVedaFormActions";
 import { ArrowLeft, Upload, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
@@ -132,6 +134,9 @@ export default function ExpenseEdit() {
       status: "draft",
     },
   });
+  // Veda: let the assistant fill this form and press Save like a user would.
+  useVedaFormFill(form);
+  useVedaFormActions({ onSave: () => { void form.handleSubmit((d) => onSubmit(d))(); } });
 
   const { register, handleSubmit, watch, setValue, reset } = form;
   const expenseDate = watch("expenseDate");

@@ -116,7 +116,8 @@ export function inRange(iso: string | null | undefined, from: Date, to: Date) {
 }
 
 export function rangeForPreset(preset: PeriodPreset, customFrom: Date, customTo: Date): { from: Date; to: Date } {
-  const now = new Date();
+  const singapore = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Singapore",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const now = fromInputDate(singapore) ?? new Date();
   switch (preset) {
     case "last-month": {
       const ref = new Date(now.getFullYear(), now.getMonth() - 1, 1);
