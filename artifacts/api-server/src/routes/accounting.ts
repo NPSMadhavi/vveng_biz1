@@ -874,7 +874,6 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
       const rule = evaluateBox5Purchase({
         category: r.category,
         description: r.description,
-        vendorName: r.vendorName,
         gstTreatment: r.gstTreatment,
         gstAmount: gst,
       });
