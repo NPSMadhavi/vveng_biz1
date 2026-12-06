@@ -8,6 +8,7 @@ import { backfillExpenseJEs } from "../lib/expense-auto-post.js";
 import { backfillAssetDepreciationJEs } from "../lib/asset-depreciation-auto-post.js";
 import { backfillVendorInvoiceJEs, repointManpowerVendorCostOfServices } from "../lib/vendor-invoice-auto-post.js";
 import { backfillPayrollJEs, toIsoDate } from "../lib/payroll-auto-post.js";
+import { rebuildForeignCurrencyJEs } from "../lib/rebuild-fx-jes.js";
 import { isSingaporeCountry, isIndiaCountry, isAccountingSupportedCountry } from "../lib/singapore.js";
 import { assertPeriodWritable, findFyForDate } from "../lib/financial-year.js";
 import { ensureIncomeSchema } from "./income.js";
@@ -16,6 +17,20 @@ import { sanitizeErrorMessage, logServerError } from "../lib/safe-error.js";
 import { logger } from "../lib/logger.js";
 import { softDeleteById } from "../lib/soft-delete.js";
 import { hideJournalsForDeletedSources } from "../lib/journal-entry-remove.js";
+import {
+  contributeToF5,
+  emptyF5Contribution,
+  taxCodeFromTreatment,
+  evaluateBox5Purchase,
+  contributesToBox5,
+  contributesToBox7,
+  isExemptSupplyText,
+  shouldShowExpenseInGstF5,
+  shouldShowIncomeInGstF5,
+  shouldShowSalesInvoiceInGstF5,
+  shouldShowVendorInvoiceInGstF5,
+  isPayrollOrEmployeeExpense,
+} from "@workspace/gst-sg";
 
 const router: IRouter = Router();
 
@@ -414,8 +429,10 @@ router.get("/trial-balance", async (req, res): Promise<void> => {
   try {
     await hideJournalsForDeletedSources(companyId);
     await backfillAssetDepreciationJEs(companyId, req.session.userId!);
+    // Ensure foreign-currency docs are posted to the ledger in SGD
+    await rebuildForeignCurrencyJEs(companyId, req.session.userId!, req.log);
   } catch (err) {
-    req.log?.warn?.({ err }, "trial balance depreciation backfill failed");
+    req.log?.warn?.({ err }, "trial balance depreciation/FX backfill failed");
   }
 
   const accounts = await db.select()
@@ -508,6 +525,7 @@ router.get("/trial-balance", async (req, res): Promise<void> => {
   res.json({
     fromDate: fromDate || null,
     toDate: toDate || null,
+    currency: "SGD",
     rows,
     grandDebit,
     grandCredit,
@@ -533,6 +551,11 @@ router.get("/profit-loss", async (req, res): Promise<void> => {
   await hideJournalsForDeletedSources(companyId).catch(() => undefined);
   await repointManpowerVendorCostOfServices(companyId);
   await ensureAccountsSeeded(companyId);
+  try {
+    await rebuildForeignCurrencyJEs(companyId, req.session.userId!, req.log);
+  } catch (err) {
+    req.log?.warn?.({ err }, "profit & loss FX rebuild failed");
+  }
 
   // All revenue + expense accounts for this company
   const accounts = await db.select()
@@ -600,6 +623,7 @@ router.get("/profit-loss", async (req, res): Promise<void> => {
 
   res.json({
     period: { from: fromDate, to: toDate },
+    currency: "SGD",
     revenue,
     otherIncome,
     totalRevenue: parseFloat((totalRevenue + totalOtherIncome).toFixed(2)),
@@ -629,12 +653,15 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
     await ensureAccountsSeeded(companyId);
     await ensureIncomeSchema();
     await ensureExpensesSchema();
+    // Heal invoice GST classification columns (shared engine)
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_treatment text NOT NULL DEFAULT 'standard_rated'`).catch(() => undefined);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_tax_code text NOT NULL DEFAULT 'SR'`).catch(() => undefined);
 
     const [company] = await db.select().from(companiesTable).where(eq(companiesTable.id, companyId)).limit(1);
     const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.companyId, companyId)).limit(1);
     const gstRate = parseFloat((settings as any)?.gstRate ?? "9");
 
-    // ─ Box 1 + Box 6: standard-rated sales invoices (non-draft, non-void, GST > 0) ─
+    // ─ Sales invoices: classify by gstTreatment / tax code (legacy: tax>0 → SR) ─
     const invRows = await db.select({
       id: invoicesTable.id,
       invNumber: invoicesTable.invNumber,
@@ -647,25 +674,78 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
       currency: invoicesTable.currency,
       exchangeRate: (invoicesTable as any).exchangeRate,
       status: invoicesTable.status,
+      gstTreatment: (invoicesTable as any).gstTreatment,
+      gstTaxCode: (invoicesTable as any).gstTaxCode,
     })
       .from(invoicesTable)
       .where(and(
         eq(invoicesTable.companyId, companyId),
         sql`COALESCE(${invoicesTable.isDeleted}, 0) = 0`,
         sql`${invoicesTable.status} NOT IN ('draft', 'void')`,
-        sql`CAST(${invoicesTable.tax} AS numeric) > 0`,
         ...(fromDate ? [sql`${invoicesTable.issueDate} >= ${fromDate}`] : []),
         ...(toDate ? [sql`${invoicesTable.issueDate} <= ${toDate}`] : []),
       ));
 
-    const invBox1 = invRows.reduce((s, r) => {
+    function resolveInvoiceTreatment(r: { gstTreatment?: string | null; gstTaxCode?: string | null; tax?: string | null }) {
+      const tax = parseFloat(r.tax ?? "0");
+      const treatment = (r.gstTreatment || "").trim();
+      const code = (r.gstTaxCode || "").trim();
+
+      // Explicit non-SR treatments always map to Boxes 2 / 3 / out-of-scope
+      if (treatment && treatment !== "standard_rated") {
+        return { taxCode: taxCodeFromTreatment(treatment, "supply"), treatment };
+      }
+      if (code && code !== "SR") {
+        return { taxCode: code, treatment: treatment || "standard_rated" };
+      }
+
+      // Standard-rated supplies: only when output GST was charged
+      // (DB defaults gst_tax_code='SR' / gst_treatment='standard_rated' must NOT
+      //  pull zero-tax invoices into Box 1)
+      if (tax > 0) return { taxCode: "SR", treatment: "standard_rated" };
+      return { taxCode: null, treatment: null };
+    }
+
+    let invF5 = emptyF5Contribution();
+    for (const r of invRows) {
+      const resolved = resolveInvoiceTreatment(r);
+      if (!resolved.taxCode) continue;
       const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
-      return s + (parseFloat(r.subtotal ?? "0") - parseFloat(r.discountAmount ?? "0")) * fx;
-    }, 0);
-    const invBox6 = invRows.reduce((s, r) => {
-      const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
-      return s + parseFloat(r.tax ?? "0") * fx;
-    }, 0);
+      const net = (parseFloat(r.subtotal ?? "0") - parseFloat(r.discountAmount ?? "0")) * fx;
+      const gst = parseFloat(r.tax ?? "0") * fx;
+      const part = contributeToF5({
+        side: "supply",
+        taxCode: resolved.taxCode as any,
+        gstTreatment: resolved.treatment || undefined,
+        netSgd: net,
+        gstSgd: gst,
+      });
+      invF5 = {
+        box1: invF5.box1 + part.box1,
+        box2: invF5.box2 + part.box2,
+        box3: invF5.box3 + part.box3,
+        box5: invF5.box5 + part.box5,
+        box6: invF5.box6 + part.box6,
+        box7: invF5.box7 + part.box7,
+        box9: invF5.box9 + part.box9,
+        box13: invF5.box13 + part.box13,
+        box14: invF5.box14 + part.box14,
+        box15: invF5.box15 + part.box15,
+        box16: invF5.box16 + part.box16,
+        box17: invF5.box17 + part.box17,
+      };
+    }
+    const invBox1 = invF5.box1;
+    const invBox6 = invF5.box6;
+    // Supporting details = every sales invoice that contributes to F5 by GST treatment (SR/ZR/Exempt)
+    const invRowsForDetails = invRows.filter((r) => {
+      const resolved = resolveInvoiceTreatment(r);
+      return shouldShowSalesInvoiceInGstF5({
+        gstTreatment: resolved.treatment,
+        gstTaxCode: resolved.taxCode,
+        gstAmount: parseFloat(r.tax ?? "0"),
+      });
+    });
 
     // ─ Box 1/2/3/6: confirmed income records (non-trade income) ─
     const incomeRows = await db.select({
@@ -689,26 +769,22 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
         ...(toDate ? [sql`${incomeRecordsTable.incomeDate} <= ${toDate}`] : []),
       ));
 
-    const incomeBox1 = incomeRows.filter(r => r.gstTreatment === "standard_rated").reduce((s, r) => {
+    let incomeBox1 = 0, incomeBox2 = 0, incomeBox3 = 0, incomeBox6 = 0;
+    for (const r of incomeRows) {
       const fx = parseFloat(parseFloat(r.exchangeRate ?? "1").toFixed(4)) || 1;
-      return s + parseFloat(r.amount ?? "0") * fx;
-    }, 0);
-    const incomeBox2 = incomeRows.filter(r => r.gstTreatment === "zero_rated").reduce((s, r) => {
-      const fx = parseFloat(parseFloat(r.exchangeRate ?? "1").toFixed(4)) || 1;
-      return s + parseFloat(r.amount ?? "0") * fx;
-    }, 0);
-    const incomeBox3 = incomeRows.filter(r => r.gstTreatment === "exempt").reduce((s, r) => {
-      const fx = parseFloat(parseFloat(r.exchangeRate ?? "1").toFixed(4)) || 1;
-      return s + parseFloat(r.amount ?? "0") * fx;
-    }, 0);
-    const incomeBox6 = incomeRows.filter(r => r.gstTreatment === "standard_rated").reduce((s, r) => {
-      const fx = parseFloat(parseFloat(r.exchangeRate ?? "1").toFixed(4)) || 1;
-      return s + parseFloat(r.gstAmount ?? "0") * fx;
-    }, 0);
+      const net = parseFloat(r.amount ?? "0") * fx;
+      const gst = parseFloat(r.gstAmount ?? "0") * fx;
+      const treatment = r.gstTreatment || "standard_rated";
+      const exempt = treatment === "exempt" || isExemptSupplyText(r.category, r.description);
+      if (treatment === "out_of_scope") continue; // not Boxes 1–3 (report in Box 13 if needed)
+      if (exempt) incomeBox3 += net;
+      else if (treatment === "zero_rated") incomeBox2 += net;
+      else { incomeBox1 += net; incomeBox6 += gst; }
+    }
 
     const box1 = invBox1 + incomeBox1;
-    const box2 = incomeBox2;
-    const box3 = incomeBox3;
+    const box2 = invF5.box2 + incomeBox2;
+    const box3 = invF5.box3 + incomeBox3;
     // IRAS F5 Box 4 = Total value of (1) + (2) + (3)
     const box4 = box1 + box2 + box3;
     const box6 = invBox6 + incomeBox6;
@@ -736,27 +812,32 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
         ...(toDate ? [sql`COALESCE(${vendorInvoicesTable.piDate}, to_char(${vendorInvoicesTable.createdAt}, 'YYYY-MM-DD')) <= ${toDate}`] : []),
       ));
 
-    // Only standard-rated taxable purchases with GST > 0 contribute to Box 5 & Box 7.
-    // Non-GST registered suppliers (gstAmount = 0), ZR, exempt, and out-of-scope purchases are excluded.
-    const viSR = viRows.filter(
-      r => (!r.gstTreatment || r.gstTreatment === "standard_rated") && parseFloat(r.gstAmount ?? "0") > 0,
-    );
-
-    const viBox5 = viSR.reduce((s, r) => {
-      const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
-      const net = parseFloat((parseFloat(r.totalAmount ?? "0") - parseFloat(r.gstAmount ?? "0")).toFixed(2));
-      return s + net * fx;
-    }, 0);
-    const viBox7 = viSR.reduce((s, r) => {
+    // Vendor invoices → Box 5 / 7 (SR + GST, OR zero-rated purchases still in Box 5)
+    let viBox5 = 0, viBox7 = 0;
+    for (const r of viRows) {
       const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
       const gst = parseFloat(parseFloat(r.gstAmount ?? "0").toFixed(2));
-      return s + gst * fx;
-    }, 0);
+      const net = parseFloat((parseFloat(r.totalAmount ?? "0") - parseFloat(r.gstAmount ?? "0")).toFixed(2));
+      const rule = evaluateBox5Purchase({
+        description: `${r.vendorName || ""}`,
+        gstTreatment: r.gstTreatment,
+        gstAmount: gst,
+      });
+      const treatment = r.gstTreatment || "standard_rated";
+      if (treatment === "exempt" || treatment === "out_of_scope") continue;
+      const include =
+        contributesToBox5(rule.decision) ||
+        (treatment === "standard_rated" && gst > 0) ||
+        treatment === "zero_rated";
+      if (!include) continue;
+      viBox5 += net * fx;
+      if (treatment !== "zero_rated" && rule.decision !== "include_zr" && gst > 0) {
+        viBox7 += gst * fx;
+      }
+    }
 
-    // Confirmed expenses with GST claimable → contribute to Box 5 (net) + Box 7 (GST)
-    // Exclude IRAS-disallowed / non-taxable expense categories (salaries, wages, CPF, medical, sports club, personal, residential rental, exempt bank charges, disallowed motor car).
-    const EXCLUDED_BOX5_PATTERN = /\b(salar|wage|cpf|medical|sports\s*club|family\s*benefit|personal|residential|disallowed\s*motor|bank\s*charge)\b/i;
-    const allClaimableExpenses = await db.select({
+    // Confirmed expenses — Box 5 via working-paper include/exclude ledger rules
+    const allConfirmedExpenses = await db.select({
       id: expensesTable.id,
       vendorName: expensesTable.vendorName,
       description: expensesTable.description,
@@ -764,6 +845,8 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
       expenseDate: expensesTable.expenseDate,
       amount: expensesTable.amount,
       gstAmount: expensesTable.gstAmount,
+      gstTreatment: expensesTable.gstTreatment,
+      gstClaimable: expensesTable.gstClaimable,
       currency: expensesTable.currency,
     })
       .from(expensesTable)
@@ -771,18 +854,58 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
         eq(expensesTable.companyId, companyId),
         sql`COALESCE(${expensesTable.isDeleted}, 0) = 0`,
         eq(expensesTable.status, "confirmed"),
-        eq(expensesTable.gstClaimable, true),
-        sql`CAST(${expensesTable.gstAmount} AS numeric) > 0`,
         ...(fromDate ? [sql`${expensesTable.expenseDate} >= ${fromDate}`] : []),
         ...(toDate ? [sql`${expensesTable.expenseDate} <= ${toDate}`] : []),
       ));
 
-    const expenseRows = allClaimableExpenses.filter(
-      r => !EXCLUDED_BOX5_PATTERN.test(`${r.category ?? ""} ${r.description ?? ""}`),
-    );
+    // Return all confirmed expenses for supporting details; Box 5 filter applied below
+    const expenseRows = allConfirmedExpenses;
 
-    const expenseBox5 = expenseRows.reduce((s, r) => s + parseFloat(r.amount ?? "0"), 0);
-    const expenseBox7 = expenseRows.reduce((s, r) => s + parseFloat(r.gstAmount ?? "0"), 0);
+    let expenseBox5 = 0, expenseBox7 = 0;
+    for (const r of expenseRows) {
+      if (isPayrollOrEmployeeExpense({
+        category: r.category,
+        description: r.description,
+        vendorName: r.vendorName,
+      })) continue;
+      const gst = parseFloat(r.gstAmount ?? "0");
+      const net = parseFloat(r.amount ?? "0");
+      const rule = evaluateBox5Purchase({
+        category: r.category,
+        description: r.description,
+        vendorName: r.vendorName,
+        gstTreatment: r.gstTreatment,
+        gstAmount: gst,
+      });
+      if (rule.decision === "exclude") continue;
+      const include =
+        contributesToBox5(rule.decision) ||
+        (gst > 0 && (!r.gstTreatment || r.gstTreatment === "standard_rated"));
+      if (!include) continue;
+      expenseBox5 += net;
+      if (contributesToBox7(rule.decision, gst) || (gst > 0 && rule.decision !== "include_zr")) {
+        expenseBox7 += gst;
+      }
+    }
+
+    // Supporting details: only GST-relevant expenses/income (no salaries / CPF / employees)
+    const expensesForGst = expenseRows.filter((r) =>
+      shouldShowExpenseInGstF5({
+        category: r.category,
+        description: r.description,
+        vendorName: r.vendorName,
+        gstTreatment: r.gstTreatment,
+        gstAmount: parseFloat(r.gstAmount ?? "0"),
+      }),
+    );
+    const incomeForGst = incomeRows.filter((r) =>
+      shouldShowIncomeInGstF5({
+        category: r.category,
+        description: r.description,
+        gstTreatment: r.gstTreatment,
+        gstAmount: parseFloat(r.gstAmount ?? "0"),
+      }),
+    );
 
     // Box 5 = net SR vendor invoices + GST-claimable expenses (total value of taxable purchases)
     const totalBox5 = viBox5 + expenseBox5;
@@ -802,11 +925,12 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
       box6: parseFloat(box6.toFixed(2)),
       box7: parseFloat(totalBox7.toFixed(2)),
       box8: parseFloat(box8.toFixed(2)),
-      invoices: invRows.map(r => {
+      invoices: invRowsForDetails.map(r => {
         const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
         const net = parseFloat((parseFloat(r.subtotal ?? "0") - parseFloat(r.discountAmount ?? "0")).toFixed(2));
         const gst = parseFloat(parseFloat(r.tax ?? "0").toFixed(2));
         const tot = parseFloat(parseFloat(r.totalAmount ?? "0").toFixed(2));
+        const resolved = resolveInvoiceTreatment(r);
         return {
           id: r.id,
           invNumber: r.invNumber,
@@ -815,6 +939,8 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
           currency: r.currency ?? "SGD",
           exchangeRate: fx,
           status: r.status,
+          gstTreatment: resolved.treatment || "standard_rated",
+          gstTaxCode: resolved.taxCode || "SR",
           netAmount: net,
           gstAmount: gst,
           totalAmount: tot,
@@ -823,7 +949,15 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
           totalAmountSGD: parseFloat((tot * fx).toFixed(2)),
         };
       }),
-      vendorInvoices: viRows.map(r => {
+      vendorInvoices: viRows
+        .filter((r) =>
+          shouldShowVendorInvoiceInGstF5({
+            vendorName: r.vendorName,
+            gstTreatment: r.gstTreatment,
+            gstAmount: parseFloat(r.gstAmount ?? "0"),
+          }),
+        )
+        .map(r => {
         const fx = parseFloat(String(r.exchangeRate ?? "1")) || 1;
         const net = parseFloat((parseFloat(r.totalAmount ?? "0") - parseFloat(r.gstAmount ?? "0")).toFixed(2));
         const gst = parseFloat(parseFloat(r.gstAmount ?? "0").toFixed(2));
@@ -844,7 +978,7 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
           totalAmountSGD: parseFloat((tot * fx).toFixed(2)),
         };
       }),
-      expenses: expenseRows.map(r => ({
+      expenses: expensesForGst.map(r => ({
         id: r.id,
         vendorName: r.vendorName,
         description: r.description,
@@ -852,9 +986,11 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
         expenseDate: r.expenseDate,
         amount: parseFloat(parseFloat(r.amount ?? "0").toFixed(2)),
         gstAmount: parseFloat(parseFloat(r.gstAmount ?? "0").toFixed(2)),
+        gstTreatment: r.gstTreatment ?? "standard_rated",
+        gstClaimable: !!r.gstClaimable,
         currency: r.currency,
       })),
-      incomeRecords: incomeRows.map(r => {
+      incomeRecords: incomeForGst.map(r => {
         const fx = parseFloat(r.exchangeRate ?? "1") || 1;
         return {
           id: r.id,
@@ -1015,8 +1151,9 @@ router.get("/balance-sheet", async (req, res): Promise<void> => {
     await backfillExpenseJEs(companyId, req.session.userId!);
     await backfillPayrollJEs(companyId, req.session.userId!);
     await backfillAssetDepreciationJEs(companyId, req.session.userId!);
+    await rebuildForeignCurrencyJEs(companyId, req.session.userId!, req.log);
   } catch (err) {
-    req.log?.warn?.({ err }, "balance sheet journal backfill failed");
+    req.log?.warn?.({ err }, "balance sheet journal/FX backfill failed");
   }
 
   await ensureAccountsSeeded(companyId);
@@ -1158,6 +1295,7 @@ router.get("/balance-sheet", async (req, res): Promise<void> => {
 
   res.json({
     asOf,
+    currency: "SGD",
     isIndia: isIndiaCountry(companyInfo?.country),
     financialYearId: fy?.id ?? null,
     financialYearLabel: fy?.label ?? null,
@@ -2176,6 +2314,11 @@ router.get("/cash-flow", async (req, res): Promise<void> => {
 
   await ensureAccountsSeeded(companyId);
   await hideJournalsForDeletedSources(companyId).catch(() => undefined);
+  try {
+    await rebuildForeignCurrencyJEs(companyId, req.session.userId!, req.log);
+  } catch (err) {
+    req.log?.warn?.({ err }, "cash flow FX rebuild failed");
+  }
 
   const accounts = await db.select()
     .from(accountsTable)
@@ -2308,6 +2451,7 @@ router.get("/cash-flow", async (req, res): Promise<void> => {
 
   res.json({
     period: { from: fromDate, to: toDate },
+    currency: "SGD",
     netProfit,
     addBackDepreciation,
     workingCapital: wc,

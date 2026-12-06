@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useLocation } from "wouter";
+import { useParams } from "wouter";
+import { useDocNav } from "@/lib/doc-nav";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,7 +46,7 @@ function fmt(currency: string, n: number) {
 
 export default function CreditNoteView() {
   const { id } = useParams<{ id: string }>();
-  const [, setLocation] = useLocation();
+  const { setLocation } = useDocNav();
   const { toast } = useToast();
   const { canManage, selectedCompany } = useAuth();
   const [showVoid, setShowVoid] = useState(false);

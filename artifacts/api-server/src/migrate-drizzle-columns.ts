@@ -570,6 +570,8 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS so_number text`,
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_modified boolean NOT NULL DEFAULT false`,
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_rate numeric(10,6) NOT NULL DEFAULT 1.000000`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_treatment text NOT NULL DEFAULT 'standard_rated'`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_tax_code text NOT NULL DEFAULT 'SR'`,
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_person text`,
   `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS manpower_details jsonb`,
   `ALTER TABLE purchase_quotations ADD COLUMN IF NOT EXISTS manpower_details jsonb`,
@@ -628,6 +630,7 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE credit_notes ADD COLUMN IF NOT EXISTS tax_rate numeric(5,2) NOT NULL DEFAULT 9`,
   `ALTER TABLE credit_notes ADD COLUMN IF NOT EXISTS contact_person text`,
   `ALTER TABLE credit_notes ADD COLUMN IF NOT EXISTS contact_email text`,
+  `ALTER TABLE credit_notes ADD COLUMN IF NOT EXISTS manpower_details jsonb`,
 
   // ── debit_notes ───────────────────────────────────────────────────────────
   `ALTER TABLE debit_notes ADD COLUMN IF NOT EXISTS so_id integer`,
@@ -802,6 +805,7 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
   // ── expenses ──────────────────────────────────────────────────────────────
   `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS account_id integer`,
   `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_amount numeric(15,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_treatment text NOT NULL DEFAULT 'standard_rated'`,
   `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_claimable boolean NOT NULL DEFAULT false`,
   `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS is_deductible boolean NOT NULL DEFAULT true`,
   `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deductible_pct integer NOT NULL DEFAULT 100`,

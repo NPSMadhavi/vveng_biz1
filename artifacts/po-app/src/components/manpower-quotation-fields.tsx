@@ -1282,19 +1282,19 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
               </tr>
             </thead>
             <tbody>
-              {fields.length === 0 ? (
+              {watchedRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-center text-xs text-muted-foreground">
                     Select employees above or click &quot;+ Add Line&quot; to add designation billing rates.
                   </td>
                 </tr>
-              ) : fields.map((row, index) => {
+              ) : watchedRows.map((_row, index) => {
                 const w = Number(watchedRows[index]?.workers || 0);
                 const h = watchedRows[index]?.hours !== undefined && watchedRows[index]?.hours !== "" ? Number(watchedRows[index]?.hours) : 1;
                 const r = Number(watchedRows[index]?.rate || 0);
                 const total = (Number.isFinite(w) && Number.isFinite(h) && Number.isFinite(r) ? w * h * r : 0).toFixed(2);
                 return (
-                <tr key={row.id} className="border-b border-[#E5E7EB] bg-white last:border-0">
+                <tr key={fields[index]?.id || `billing-rate-${index}`} className="border-b border-[#E5E7EB] bg-white last:border-0">
                   <td className="px-4 py-2 text-xs font-medium text-slate-600">{index + 1}</td>
                   <td className="px-4 py-2">
                     <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.designation`} render={({ field }) => (
@@ -1463,7 +1463,7 @@ export const emptySalesManpower = {
 
 export const invoiceManpowerSchema = z.object({
   workLocation: z.string().optional(),
-});
+}).passthrough();
 
 export const emptyInvoiceManpower = {
   workLocation: "",

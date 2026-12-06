@@ -14,6 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/auth-context";
 import { useFollowWorkingYear } from "@/components/financial-year-controls";
 import { useToast } from "@/hooks/use-toast";
@@ -32,6 +39,31 @@ interface GLTransaction {
   credit: number;
   balance: number;
   sourcePath?: string;
+}
+
+type PartyMode = "" | "vendors" | "customers";
+
+interface PartyRow {
+  id: number;
+  name: string;
+}
+
+interface PartyStmtEntry {
+  id: number;
+  date: string | null;
+  number: string;
+  amount: number;
+  paidAmount: number;
+  balance: number;
+  status: string;
+}
+
+interface PartyStmtData {
+  partyName: string;
+  entries: PartyStmtEntry[];
+  totalBilled: number;
+  totalPaid: number;
+  balance: number;
 }
 
 function initialLedgerFilters() {
@@ -53,6 +85,7 @@ function ledgerReturnPath(accountId: number | null, from: string, to: string) {
   const query = params.toString();
   return query ? `/accounting/general-ledger?${query}` : "/accounting/general-ledger";
 }
+
 interface GLData {
   account: { id: number; code: string; name: string; type: string; subType: string | null } | null;
   accounts: GLAccount[];
@@ -80,11 +113,6 @@ function fmtBalDrCr(n: number) {
   if (Math.abs(n) < 0.005) return "0.00";
   return n > 0 ? `${s} Dr` : `${s} Cr`;
 }
-function isAbnormalBalance(n: number, accountType?: string | null) {
-  if (Math.abs(n) < 0.005) return false;
-  const isCreditNormal = ["liability", "equity", "revenue"].includes(String(accountType || "").toLowerCase());
-  return isCreditNormal ? n > 0 : n < 0;
-}
 function fmtDate(d: string | null) {
   if (!d) return "—";
   return new Date(d + "T00:00:00").toLocaleDateString("en-SG", { day: "2-digit", month: "short", year: "numeric" });
@@ -103,6 +131,78 @@ function matchRank(account: GLAccount, q: string): number {
   return 90;
 }
 
+function buildPartyLedgerRows(
+  mode: "vendors" | "customers",
+  entries: PartyStmtEntry[],
+): GLTransaction[] {
+  const rows: GLTransaction[] = [];
+  let running = 0;
+  for (const entry of entries) {
+    if (mode === "customers") {
+      // Customer / AR: invoice Debit, receipt Credit
+      if (entry.amount > 0.005) {
+        running += entry.amount;
+        rows.push({
+          journalEntryId: entry.id,
+          date: entry.date || "",
+          reference: entry.number,
+          voucherType: "Invoice",
+          description: `Invoice — ${entry.number}`,
+          debit: entry.amount,
+          credit: 0,
+          balance: Math.round(running * 100) / 100,
+          sourcePath: `/invoices/${entry.id}`,
+        });
+      }
+      if (entry.paidAmount > 0.005) {
+        running -= entry.paidAmount;
+        rows.push({
+          journalEntryId: entry.id,
+          date: entry.date || "",
+          reference: entry.number,
+          voucherType: "Receipt",
+          description: `Payment received — ${entry.number}`,
+          debit: 0,
+          credit: entry.paidAmount,
+          balance: Math.round(running * 100) / 100,
+          sourcePath: `/invoices/${entry.id}`,
+        });
+      }
+    } else {
+      // Vendor / AP: bill Credit, payment Debit
+      if (entry.amount > 0.005) {
+        running -= entry.amount;
+        rows.push({
+          journalEntryId: entry.id,
+          date: entry.date || "",
+          reference: entry.number,
+          voucherType: "Bill",
+          description: `Vendor invoice — ${entry.number}`,
+          debit: 0,
+          credit: entry.amount,
+          balance: Math.round(running * 100) / 100,
+          sourcePath: `/vendor-invoices/${entry.id}`,
+        });
+      }
+      if (entry.paidAmount > 0.005) {
+        running += entry.paidAmount;
+        rows.push({
+          journalEntryId: entry.id,
+          date: entry.date || "",
+          reference: entry.number,
+          voucherType: "Payment",
+          description: `Payment made — ${entry.number}`,
+          debit: entry.paidAmount,
+          credit: 0,
+          balance: Math.round(running * 100) / 100,
+          sourcePath: `/vendor-invoices/${entry.id}`,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
 export default function GeneralLedgerPage() {
   const { selectedCompany } = useAuth();
   const { toast } = useToast();
@@ -119,6 +219,10 @@ export default function GeneralLedgerPage() {
     setTo(nextTo);
   });
   const [search, setSearch] = useState("");
+  const [partyMode, setPartyMode] = useState<PartyMode>("");
+  const [selectedPartyName, setSelectedPartyName] = useState("");
+  const [partyPickerOpen, setPartyPickerOpen] = useState(false);
+  const [partyPickerSearch, setPartyPickerSearch] = useState("");
   const [pdfLoading, setPdfLoading] = useState(false);
   const [cachedAccounts, setCachedAccounts] = useState<GLAccount[]>([]);
   const [editingOpening, setEditingOpening] = useState(false);
@@ -126,11 +230,120 @@ export default function GeneralLedgerPage() {
   const [openingSide, setOpeningSide] = useState<"Dr" | "Cr">("Dr");
   const [savingOpening, setSavingOpening] = useState(false);
 
-  const { data, isLoading, isError, error } = useQuery<GLData>({
-    queryKey: ["general-ledger", selectedAccountId, from, to],
+  const isPartyMode = partyMode === "vendors" || partyMode === "customers";
+
+  const { data: vendors = [], isLoading: vendorsLoading } = useQuery<PartyRow[]>({
+    queryKey: ["/api/vendors"],
+    queryFn: async () => {
+      const r = await fetch("/api/vendors", { credentials: "include" });
+      if (!r.ok) throw new Error("Failed to load vendors");
+      const rows = await r.json();
+      return (Array.isArray(rows) ? rows : []).map((v: any) => ({
+        id: Number(v.id),
+        name: String(v.name || "").trim(),
+      })).filter((v: PartyRow) => v.id > 0 && v.name);
+    },
+    enabled: partyMode === "vendors" || partyPickerOpen,
+    staleTime: 60_000,
+  });
+
+  const { data: customers = [], isLoading: customersLoading } = useQuery<PartyRow[]>({
+    queryKey: ["/api/customers"],
+    queryFn: async () => {
+      const r = await fetch("/api/customers", { credentials: "include" });
+      if (!r.ok) throw new Error("Failed to load customers");
+      const rows = await r.json();
+      return (Array.isArray(rows) ? rows : []).map((c: any) => ({
+        id: Number(c.id),
+        name: String(c.name || "").trim(),
+      })).filter((c: PartyRow) => c.id > 0 && c.name);
+    },
+    enabled: partyMode === "customers" || partyPickerOpen,
+    staleTime: 60_000,
+  });
+
+  const partyOptions = useMemo(() => {
+    const list = partyMode === "vendors" ? vendors : partyMode === "customers" ? customers : [];
+    const q = partyPickerSearch.trim().toLowerCase();
+    const filtered = q
+      ? list.filter((p) => p.name.toLowerCase().includes(q))
+      : list;
+    return filtered.slice().sort((a, b) => a.name.localeCompare(b.name));
+  }, [partyMode, vendors, customers, partyPickerSearch]);
+
+  const { data: partyStmt, isLoading: partyLoading, isError: partyError, error: partyErr } = useQuery<PartyStmtData>({
+    queryKey: ["ledger-party-statement", partyMode, selectedPartyName, from, to],
+    enabled: isPartyMode && Boolean(selectedPartyName),
     queryFn: async () => {
       const p = new URLSearchParams();
-      if (selectedAccountId) p.set("accountId", String(selectedAccountId));
+      if (from) p.set("from", from);
+      if (to) p.set("to", to);
+      if (partyMode === "vendors") {
+        p.set("vendor", selectedPartyName);
+        const r = await fetch(`/api/vendor-statement?${p}`, { credentials: "include" });
+        if (!r.ok) {
+          const e = await r.json().catch(() => ({}));
+          throw new Error(e.error || "Failed to load vendor ledger");
+        }
+        const body = await r.json();
+        return {
+          partyName: body.vendor || selectedPartyName,
+          entries: (body.entries || []).map((e: any) => ({
+            id: e.id,
+            date: e.piDate,
+            number: e.piNumber,
+            amount: Number(e.amount) || 0,
+            paidAmount: Number(e.paidAmount) || 0,
+            balance: Number(e.balance) || 0,
+            status: e.status || "",
+          })),
+          totalBilled: Number(body.totalBilled) || 0,
+          totalPaid: Number(body.totalPaid) || 0,
+          balance: Number(body.balance) || 0,
+        } satisfies PartyStmtData;
+      }
+      p.set("customer", selectedPartyName);
+      const r = await fetch(`/api/customer-statement?${p}`, { credentials: "include" });
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({}));
+        throw new Error(e.error || "Failed to load customer ledger");
+      }
+      const body = await r.json();
+      return {
+        partyName: body.customer || selectedPartyName,
+        entries: (body.entries || []).map((e: any) => ({
+          id: e.id,
+          date: e.issueDate,
+          number: e.invNumber,
+          amount: Number(e.amount) || 0,
+          paidAmount: Number(e.paidAmount) || 0,
+          balance: Number(e.balance) || 0,
+          status: e.status || "",
+        })),
+        totalBilled: Number(body.totalBilled) || 0,
+        totalPaid: Number(body.totalPaid) || 0,
+        balance: Number(body.balance) || 0,
+      } satisfies PartyStmtData;
+    },
+    staleTime: 30_000,
+  });
+
+  const partyTransactions = useMemo(() => {
+    if (!isPartyMode || !partyStmt) return [] as GLTransaction[];
+    return buildPartyLedgerRows(partyMode, partyStmt.entries);
+  }, [isPartyMode, partyMode, partyStmt]);
+
+  const partyOpening = 0;
+  const partyClosing = partyTransactions.length
+    ? partyTransactions[partyTransactions.length - 1].balance
+    : partyOpening;
+
+  const { data, isLoading, isError, error } = useQuery<GLData>({
+    queryKey: ["general-ledger", selectedAccountId, from, to],
+    // Keep fetching so Chart of Accounts stays populated even while a party report is open.
+    queryFn: async () => {
+      const p = new URLSearchParams();
+      if (!isPartyMode && selectedAccountId) p.set("accountId", String(selectedAccountId));
       if (from) p.set("from", from);
       if (to)   p.set("to", to);
       const r = await fetch(`/api/general-ledger?${p}`, { credentials: "include" });
@@ -145,21 +358,45 @@ export default function GeneralLedgerPage() {
     setOpeningDraft("");
   }, [selectedAccountId, from, to]);
 
-  const displayOpening = data?.openingBalance ?? 0;
+  useEffect(() => {
+    if (!isPartyMode) {
+      setSelectedPartyName("");
+      setPartyPickerOpen(false);
+      setPartyPickerSearch("");
+    }
+  }, [isPartyMode]);
+
+  function openPartyPicker(mode: "vendors" | "customers") {
+    setPartyMode(mode);
+    setSelectedPartyName("");
+    setPartyPickerSearch("");
+    setPartyPickerOpen(true);
+  }
+
+  function pickParty(name: string) {
+    setSelectedPartyName(name);
+    setPartyPickerOpen(false);
+    setPartyPickerSearch("");
+  }
+
+  const displayOpening = isPartyMode ? partyOpening : (data?.openingBalance ?? 0);
   const adjustedTransactions = useMemo(() => {
+    if (isPartyMode) return partyTransactions;
     if (!data?.transactions) return [] as GLTransaction[];
     let running = displayOpening;
     return data.transactions.map((tx) => {
       running += tx.debit - tx.credit;
       return { ...tx, balance: Math.round(running * 100) / 100 };
     });
-  }, [data?.transactions, displayOpening]);
-  const displayClosing = adjustedTransactions.length
-    ? adjustedTransactions[adjustedTransactions.length - 1].balance
-    : displayOpening;
+  }, [isPartyMode, partyTransactions, data?.transactions, displayOpening]);
+  const displayClosing = isPartyMode
+    ? partyClosing
+    : adjustedTransactions.length
+      ? adjustedTransactions[adjustedTransactions.length - 1].balance
+      : displayOpening;
 
   function startEditOpening() {
-    if (!data) return;
+    if (!data || isPartyMode) return;
     const bal = data.openingBalance;
     const defaultSide: "Dr" | "Cr" =
       bal > 0.005 ? "Dr"
@@ -203,7 +440,6 @@ export default function GeneralLedgerPage() {
     }
   }
 
-  // Keep the full Chart of Accounts available for search even when query key changes
   useEffect(() => {
     if (data?.accounts?.length) setCachedAccounts(data.accounts);
   }, [data?.accounts]);
@@ -213,7 +449,7 @@ export default function GeneralLedgerPage() {
   const isSearching = searchQuery.length > 0;
 
   const filteredAccounts = useMemo(() => {
-    if (!isSearching) return [] as GLAccount[];
+    if (!isSearching || isPartyMode) return [] as GLAccount[];
     return accounts
       .filter(a =>
         a.code.toLowerCase().includes(searchQuery) ||
@@ -227,15 +463,20 @@ export default function GeneralLedgerPage() {
         if (ra !== rb) return ra - rb;
         return a.code.localeCompare(b.code, undefined, { numeric: true });
       });
-  }, [accounts, isSearching, searchQuery]);
+  }, [accounts, isSearching, searchQuery, isPartyMode]);
 
   const bestMatchId = filteredAccounts[0]?.id ?? null;
 
-  // Any search hit → open best-match ledger immediately (e.g. "cash at bank" → 1010)
   useEffect(() => {
-    if (!isSearching) return;
+    if (!isSearching || isPartyMode) return;
     setSelectedAccountId(bestMatchId);
-  }, [isSearching, searchQuery, bestMatchId]);
+  }, [isSearching, searchQuery, bestMatchId, isPartyMode]);
+
+  // Prefetch Directory parties so popup opens with data ready.
+  useEffect(() => {
+    if (partyPickerOpen && partyMode === "vendors") void queryClient.prefetchQuery({ queryKey: ["/api/vendors"] });
+    if (partyPickerOpen && partyMode === "customers") void queryClient.prefetchQuery({ queryKey: ["/api/customers"] });
+  }, [partyPickerOpen, partyMode, queryClient]);
 
   const dropdownAccounts = accounts;
   const dropdownGrouped = useMemo(() =>
@@ -258,7 +499,7 @@ export default function GeneralLedgerPage() {
   }
 
   async function handleDownloadPDF() {
-    if (!data || !data.account) return;
+    if (isPartyMode || !data?.account) return;
     setPdfLoading(true);
     try {
       await generateGeneralLedger_PDF(
@@ -270,15 +511,29 @@ export default function GeneralLedgerPage() {
     }
   }
 
+  const showAccountLedger = !isPartyMode && Boolean(data?.account && selectedAccountId);
+  const showPartyLedger = isPartyMode && Boolean(selectedPartyName);
+  const headerTitle = isPartyMode
+    ? (selectedPartyName || (partyMode === "vendors" ? "Select a vendor" : "Select a customer"))
+    : (data?.account?.name || "");
+  const headerSub = isPartyMode
+    ? (partyMode === "vendors" ? "VENDOR LEDGER" : "CUSTOMER LEDGER")
+    : (data?.account ? `${data.account.code} · ${data.account.type}` : "");
+
+  const loading = isPartyMode
+    ? (showPartyLedger && partyLoading)
+    : (isLoading && Boolean(selectedAccountId));
+  const errorMessage = isPartyMode
+    ? (partyError ? (partyErr as Error).message : "")
+    : (isError ? (error as Error).message : "");
+
   return (
     <div className="space-y-6 pb-12">
-
-      {/* Header */}
       <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-border">
         <div>
           <h1 className="text-2xl font-bold text-[#2563EB]">Account Ledger</h1>
         </div>
-        {data?.account && (adjustedTransactions.length > 0 || Math.abs(displayOpening) > 0.005) && (
+        {!isPartyMode && data?.account && (adjustedTransactions.length > 0 || Math.abs(displayOpening) > 0.005) && (
           <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading}>
             {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
             Download PDF
@@ -286,11 +541,10 @@ export default function GeneralLedgerPage() {
         )}
       </div>
 
-      {/* Top filters: search + chart of accounts + date range */}
       <Card>
         <CardContent className="pt-5 pb-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end">
-            <div className="space-y-1.5">
+          <div className="grid grid-cols-1 gap-4 items-end sm:grid-cols-2 xl:grid-cols-5">
+            <div className="space-y-1.5 min-w-0">
               <Label className="text-xs text-muted-foreground">Search</Label>
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
@@ -299,11 +553,12 @@ export default function GeneralLedgerPage() {
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Search by code or name…"
                   className="pl-9 text-sm"
+                  disabled={isPartyMode}
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5 md:col-span-1 xl:col-span-1">
+            <div className="space-y-1.5 min-w-0">
               <Label className="text-xs text-muted-foreground">Chart of Accounts</Label>
               <Select
                 value={selectedAccountId != null ? String(selectedAccountId) : undefined}
@@ -311,10 +566,10 @@ export default function GeneralLedgerPage() {
                   if (v) selectAccount(Number(v));
                   else setSelectedAccountId(null);
                 }}
-                disabled={isLoading && !data}
+                disabled={isPartyMode || (isLoading && !data && cachedAccounts.length === 0)}
               >
                 <SelectTrigger className="w-full text-sm">
-                  <SelectValue placeholder={isLoading && !data ? "Loading accounts…" : "Select an account"} />
+                  <SelectValue placeholder={isLoading && !data && cachedAccounts.length === 0 ? "Loading accounts…" : "Select an account"} />
                 </SelectTrigger>
                 <SelectContent className="max-h-72">
                   {dropdownAccounts.length === 0 ? (
@@ -342,12 +597,37 @@ export default function GeneralLedgerPage() {
               </Select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-xs text-muted-foreground">Vendors &amp; Customer wise report</Label>
+              <Select
+                value={partyMode || "accounts"}
+                onValueChange={(v) => {
+                  if (v === "accounts") {
+                    setPartyMode("");
+                    setSelectedPartyName("");
+                    setPartyPickerOpen(false);
+                    return;
+                  }
+                  openPartyPicker(v as "vendors" | "customers");
+                }}
+              >
+                <SelectTrigger className="w-full text-sm">
+                  <SelectValue placeholder="Select report type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="accounts">Chart of Accounts</SelectItem>
+                  <SelectItem value="vendors">Vendors</SelectItem>
+                  <SelectItem value="customers">Customers</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5 min-w-0">
               <Label className="text-xs text-muted-foreground">From</Label>
               <Input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className="text-sm" />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <Label className="text-xs text-muted-foreground">To</Label>
               <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="text-sm" />
             </div>
@@ -355,15 +635,78 @@ export default function GeneralLedgerPage() {
         </CardContent>
       </Card>
 
-      {/* Ledger / empty / no-match */}
+      <Dialog
+        open={partyPickerOpen}
+        onOpenChange={(open) => {
+          setPartyPickerOpen(open);
+          if (!open && !selectedPartyName) {
+            setPartyMode("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg gap-0 p-0 overflow-hidden">
+          <DialogHeader className="border-b px-5 py-4">
+            <DialogTitle>
+              {partyMode === "vendors" ? "Select Vendor" : "Select Customer"}
+            </DialogTitle>
+            <DialogDescription>
+              Data loads automatically from Directory. Choose one to open the{" "}
+              {partyMode === "vendors" ? "vendor" : "customer"} wise report.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 p-4">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <Input
+                value={partyPickerSearch}
+                onChange={(e) => setPartyPickerSearch(e.target.value)}
+                placeholder={partyMode === "vendors" ? "Search vendors…" : "Search customers…"}
+                className="pl-9"
+                autoFocus
+              />
+            </div>
+            <div className="max-h-72 overflow-y-auto rounded-md border">
+              {(partyMode === "vendors" ? vendorsLoading : customersLoading) ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Loading from Directory…
+                </div>
+              ) : partyOptions.length === 0 ? (
+                <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  {partyPickerSearch.trim()
+                    ? "No matches found"
+                    : partyMode === "vendors"
+                      ? "No vendors found in Directory"
+                      : "No customers found in Directory"}
+                </div>
+              ) : (
+                partyOptions.map((party) => (
+                  <button
+                    key={party.id}
+                    type="button"
+                    onClick={() => pickParty(party.name)}
+                    className={cn(
+                      "flex w-full items-center justify-between border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-[#EFF6FF]",
+                      selectedPartyName === party.name && "bg-[#EFF6FF] font-medium text-[#1D4ED8]",
+                    )}
+                  >
+                    <span>{party.name}</span>
+                    {selectedPartyName === party.name ? <Check className="h-4 w-4 text-[#2563EB]" /> : null}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <div className="space-y-4">
-        {isSearching && filteredAccounts.length === 0 && (
+        {!isPartyMode && isSearching && filteredAccounts.length === 0 && (
           <div className="text-center py-16 text-sm text-muted-foreground border rounded-lg bg-muted/10">
             No accounts match “{search.trim()}”
           </div>
         )}
 
-        {!selectedAccountId && !isSearching && (
+        {!isPartyMode && !selectedAccountId && !isSearching && (
           <div className="flex flex-col items-center justify-center py-24 text-center border rounded-lg bg-muted/10">
             <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mb-4">
               <BookOpen className="h-5 w-5 text-muted-foreground" />
@@ -373,20 +716,34 @@ export default function GeneralLedgerPage() {
           </div>
         )}
 
-        {isError && <div className="text-center py-12 text-red-600 text-sm">{(error as Error).message}</div>}
-        {isLoading && selectedAccountId && <div className="text-center py-12 text-muted-foreground text-sm">Loading…</div>}
+        {isPartyMode && !selectedPartyName && (
+          <div className="flex flex-col items-center justify-center py-24 text-center border rounded-lg bg-muted/10">
+            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mb-4">
+              <BookOpen className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <p className="text-sm font-medium text-foreground mb-1">
+              {partyMode === "vendors" ? "Select a vendor" : "Select a customer"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Choose from the {partyMode === "vendors" ? "Vendors" : "Customers"} list above to view opening, debit, credit and closing balances
+            </p>
+          </div>
+        )}
 
-        {data?.account && selectedAccountId && (
+        {errorMessage && <div className="text-center py-12 text-red-600 text-sm">{errorMessage}</div>}
+        {loading && <div className="text-center py-12 text-muted-foreground text-sm">Loading…</div>}
+
+        {(showAccountLedger || (showPartyLedger && !partyLoading && partyStmt)) && (
           <div className="space-y-4">
             <div className="border rounded-lg overflow-hidden">
               <div className="bg-[#1a365d] text-white px-5 py-3">
-                <p className="text-[10px] tracking-widest uppercase opacity-70 mb-0.5">{data.account.code} · {data.account.type}</p>
-                <p className="text-base font-bold">{data.account.name}</p>
+                <p className="text-[10px] tracking-widest uppercase opacity-70 mb-0.5">{headerSub}</p>
+                <p className="text-base font-bold">{headerTitle}</p>
               </div>
               <div className="grid grid-cols-2 divide-x divide-border bg-muted/30">
                 <div className="px-5 py-4">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Opening Balance</p>
-                  {editingOpening ? (
+                  {!isPartyMode && editingOpening ? (
                     <div className="flex items-center gap-2 flex-wrap">
                       <Input
                         type="number"
@@ -429,14 +786,16 @@ export default function GeneralLedgerPage() {
                       <p className="text-sm font-semibold font-mono tabular-nums text-foreground">
                         {fmtBalDrCr(displayOpening)}
                       </p>
-                      <button
-                        type="button"
-                        onClick={startEditOpening}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#2B7BE8] hover:bg-[#E8F1FC]"
-                        title="Edit opening balance"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
+                      {!isPartyMode && (
+                        <button
+                          type="button"
+                          onClick={startEditOpening}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#2B7BE8] hover:bg-[#E8F1FC]"
+                          title="Edit opening balance"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   )}
                   <p className="mt-1 text-[10px] text-muted-foreground">
@@ -486,14 +845,14 @@ export default function GeneralLedgerPage() {
                     {adjustedTransactions.length === 0 && (
                       <tr>
                         <td colSpan={7} className="text-center py-12 text-sm text-muted-foreground">
-                          No transactions for this account in this period.
+                          No transactions for this {isPartyMode ? (partyMode === "vendors" ? "vendor" : "customer") : "account"} in this period.
                         </td>
                       </tr>
                     )}
 
                     {adjustedTransactions.map((tx, i) => (
                       <tr
-                        key={`${tx.journalEntryId}-${i}`}
+                        key={`${tx.journalEntryId}-${tx.voucherType}-${i}`}
                         className="border-b border-border hover:bg-muted/20 transition-colors cursor-pointer"
                         onClick={() => openTransaction(tx)}
                       >

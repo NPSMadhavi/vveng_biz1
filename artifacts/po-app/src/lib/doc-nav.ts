@@ -8,6 +8,7 @@ const DOC_PATHS: [string, string][] = [
   ["/sales-orders", "/manpower/customers/sales-orders"],
   ["/quotations", "/manpower/customers/quotations"],
   ["/invoices", "/manpower/customers/tax-invoices"],
+  ["/credit-notes", "/manpower/customers/credit-notes"],
 ];
 
 export function rewriteDocPath(currentPath: string, href: string) {

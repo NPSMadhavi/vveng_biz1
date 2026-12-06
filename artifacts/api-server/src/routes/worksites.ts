@@ -68,7 +68,12 @@ router.get("/worksites", async (req, res): Promise<void> => {
      FROM worksites WHERE company_id = $1 ORDER BY id DESC`,
     [companyId],
   );
-  res.json(result.rows);
+  res.json(result.rows.map((row: any) => ({
+    ...row,
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    radius: row.radius == null ? 100 : Number(row.radius),
+  })));
 });
 
 router.get("/supervisors/worksites", async (req, res): Promise<void> => {
@@ -95,7 +100,12 @@ router.get("/supervisors/worksites", async (req, res): Promise<void> => {
      ORDER BY cs.name ASC`,
     [companyId],
   );
-  res.json(result.rows);
+  res.json(result.rows.map((row: any) => ({
+    ...row,
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    radius: row.radius == null ? 100 : Number(row.radius),
+  })));
 });
 
 router.get("/worksites/:id", async (req, res): Promise<void> => {

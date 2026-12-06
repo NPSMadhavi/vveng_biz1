@@ -18,6 +18,97 @@ import { generateInvoicePdfSmart, listInvoiceReportTemplates } from "@/lib/repor
 import { deliveryOrderAttachmentNames, deliveryOrderPdfAttachments, invoiceEmailBody, markDeliveryOrdersSent, useInvoiceDeliveryOrders } from "@/lib/invoice-delivery-order-email";
 import { PdfPreviewModal, SENT_TO_EXTERNAL } from "@/components/pdf-preview-modal";
 import { ManpowerCustomerBillingRatesViewCard } from "@/components/manpower-quotation-fields";
+import { loadTimesheets } from "@/pages/manpower/timesheet-store";
+
+function normalizeDocNo(value: unknown): string {
+  return String(value || "").trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function withTimesheetSnapshot(invoice: any, companyId?: number | null) {
+  const md = invoice?.manpowerDetails && typeof invoice.manpowerDetails === "object"
+    ? { ...invoice.manpowerDetails }
+    : {};
+  if (Array.isArray(md.timesheetSnapshot?.entries) && md.timesheetSnapshot.entries.length > 0) {
+    return { ...invoice, manpowerDetails: md };
+  }
+  const ref =
+    String(invoice?.timesheetReferenceNo || md.timesheetReferenceNo || "").trim() ||
+    String(invoice?.timesheetReferenceId || md.timesheetReferenceId || "").trim();
+  if (!ref) return { ...invoice, manpowerDetails: Object.keys(md).length ? md : invoice?.manpowerDetails };
+
+  const key = normalizeDocNo(ref);
+  const sheets = loadTimesheets().filter(
+    (row) => row.side === "customer" && (companyId == null || row.companyId === companyId),
+  );
+  const found =
+    sheets.find((row) => normalizeDocNo(row.timesheetNo) === key) ||
+    sheets.find((row) => normalizeDocNo(row.timesheetNo).endsWith(key)) ||
+    sheets.find((row) => String(row.id) === String(ref));
+  if (!found) return { ...invoice, manpowerDetails: Object.keys(md).length ? md : invoice?.manpowerDetails };
+
+  const entries = Array.isArray(found.entries) && found.entries.length > 0
+    ? found.entries
+    : [{
+        employeeId: found.employeeId,
+        employeeLabel: found.employeeLabel,
+        workDate: found.workDate,
+        workFrom: found.workFrom,
+        workTo: found.workTo,
+        workLocation: found.workLocation,
+        timeIn: found.timeIn,
+        timeOut: found.timeOut,
+        days: (found as any).days,
+        normalHours: found.normalHours,
+        overtimeHours: found.overtimeHours,
+        dayType: found.dayType,
+      }];
+
+  md.timesheetReferenceNo = found.timesheetNo || ref;
+  md.timesheetReferenceId = found.id;
+  md.workLocation = md.workLocation || found.workLocation || "";
+  md.timesheetSnapshot = {
+    timesheetNo: found.timesheetNo || ref,
+    workFrom: found.workFrom || found.workDate || "",
+    workTo: found.workTo || found.workDate || "",
+    workLocation: found.workLocation || "",
+    entries: entries.map((entry: any) => ({
+      employeeId: String(entry.employeeId || ""),
+      employeeLabel: String(entry.employeeLabel || found.employeeLabel || ""),
+      workDate: String(entry.workDate || found.workDate || ""),
+      workFrom: String(entry.workFrom || found.workFrom || found.workDate || ""),
+      workTo: String(entry.workTo || found.workTo || found.workDate || ""),
+      workLocation: String(entry.workLocation || found.workLocation || ""),
+      timeIn: String(entry.timeIn || found.timeIn || ""),
+      timeOut: String(entry.timeOut || found.timeOut || ""),
+      days: entry.days,
+      normalHours: String(entry.normalHours ?? found.normalHours ?? "0"),
+      overtimeHours: String(entry.overtimeHours ?? found.overtimeHours ?? "0"),
+      dayType: String(entry.dayType || found.dayType || ""),
+    })),
+  };
+  return { ...invoice, manpowerDetails: md };
+}
+
+/** Same as save-time preview: manpower + timesheet must use built-in PDF (GST + attached timesheet). */
+function generateInvoiceViewPdf(
+  invoice: any,
+  company: any,
+  settings: any,
+  opts?: { returnBase64?: boolean; filename?: string; templateId?: number | null },
+) {
+  const enriched = withTimesheetSnapshot(invoice, company?.id ?? null);
+  const fallback = () => generateInvoice_PDF(enriched, company, settings, opts);
+  const md = enriched?.manpowerDetails;
+  const hasTimesheet =
+    Array.isArray(md?.timesheetSnapshot?.entries) && md.timesheetSnapshot.entries.length > 0;
+  const hasBillingRates =
+    Array.isArray(md?.customerBillingRates) && md.customerBillingRates.length > 0;
+  if (hasTimesheet || hasBillingRates) return fallback();
+  return generateInvoicePdfSmart(enriched?.id, fallback, {
+    ...opts,
+    filename: opts?.filename || `${enriched?.invNumber || "invoice"}.pdf`,
+  });
+}
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { BankAccountField } from "@/components/bank-account-field";
@@ -192,11 +283,10 @@ export default function InvoiceView() {
       }
       void (async () => {
         try {
-          await generateInvoicePdfSmart(
-            id,
-            () => generateInvoice_PDF(doc, selectedCompany, docSettings as any),
-            { filename: `${doc.invNumber}.pdf` },
-          );
+          await generateInvoiceViewPdf(doc, selectedCompany, docSettings as any, {
+            filename: `${doc.invNumber}.pdf`,
+            templateId: selectedTemplateId === "active" ? null : Number(selectedTemplateId),
+          });
         } catch (e: any) {
           toast({ title: "Download failed", description: e?.message || "Could not download PDF.", variant: "destructive" });
         }
@@ -590,6 +680,8 @@ export default function InvoiceView() {
         />
       )}
 
+      {/* Manpower invoices use Customer Billing Rates only — hide Designation/Workers items box */}
+      {!isManpower && (
       <Card>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -597,10 +689,10 @@ export default function InvoiceView() {
               <tr>
                 <th className="px-6 py-3 text-left w-8">#</th>
                 {hasPartNo && <th className="px-6 py-3 text-left whitespace-nowrap min-w-[140px]">Item / Part Number</th>}
-                <th className="px-6 py-3 text-left">{isManpower ? "Designation" : "Description"}</th>
-                <th className="px-6 py-3 text-right whitespace-nowrap">{isManpower ? "Workers" : "Qty"}</th>
-                {hasInvUom && <th className="px-6 py-3 text-center whitespace-nowrap">{isManpower ? "Billing" : "UOM"}</th>}
-                <th className="px-6 py-3 text-right whitespace-nowrap">{isManpower ? "Customer Rate" : "Unit Price"}</th>
+                <th className="px-6 py-3 text-left">Description</th>
+                <th className="px-6 py-3 text-right whitespace-nowrap">Qty</th>
+                {hasInvUom && <th className="px-6 py-3 text-center whitespace-nowrap">UOM</th>}
+                <th className="px-6 py-3 text-right whitespace-nowrap">Unit Price</th>
                 {showItemDiscount && <th className="px-6 py-3 text-right whitespace-nowrap">Disc %</th>}
                 <th className="px-6 py-3 text-right whitespace-nowrap">Amount</th>
               </tr>
@@ -668,6 +760,24 @@ export default function InvoiceView() {
           </div>
         </div>
       </Card>
+      )}
+
+      {isManpower && (
+        <Card>
+          <div className="p-6 flex justify-end bg-muted/10">
+            <div className="w-72 space-y-2 text-sm">
+              {discountAmt > 0 && <div className="flex justify-between text-red-600"><span>Discount{subtotal > 0 ? ` (${Math.round(discountAmt / subtotal * 1000) / 10}%)` : ""}</span><span>-{fmt(discountAmt)}</span></div>}
+              <div className="flex justify-between font-semibold text-base"><span>Total Amount</span><span>{fmt(total)}</span></div>
+              {creditNoteAmount > 0 && (
+                <>
+                  <div className="flex justify-between text-red-600"><span>Less: Credit Note</span><span>-{fmt(creditNoteAmount)}</span></div>
+                  <div className="flex justify-between font-semibold text-base border-t pt-1"><span>Remaining Amount</span><span>{fmt(netTotal)}</span></div>
+                </>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* ── Payment Tracking Panel ── */}
       {doc.status !== "draft" && doc.status !== "void" && (
@@ -784,27 +894,19 @@ export default function InvoiceView() {
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title={`Invoice ${doc.invNumber}`}
-        generatePdf={(opts) => generateInvoicePdfSmart(
-          id,
-          () => generateInvoice_PDF(doc, selectedCompany, docSettings as any, opts),
-          {
-            ...opts,
-            filename: `${doc.invNumber}.pdf`,
-            templateId: selectedTemplateId === "active" ? null : Number(selectedTemplateId),
-          },
-        )}
+        generatePdf={(opts) => generateInvoiceViewPdf(doc, selectedCompany, docSettings as any, {
+          ...opts,
+          filename: `${doc.invNumber}.pdf`,
+          templateId: selectedTemplateId === "active" ? null : Number(selectedTemplateId),
+        })}
         pdfFilename={`${doc.invNumber}.pdf`}
         pdfFilenames={[`${doc.invNumber}.pdf`, ...deliveryOrderAttachmentNames(linkedDos, [doc])]}
         generateAttachments={async () => {
-          const content = await generateInvoicePdfSmart(
-            id,
-            () => generateInvoice_PDF(doc, selectedCompany, docSettings as any, { returnBase64: true }),
-            {
-              returnBase64: true,
-              filename: `${doc.invNumber}.pdf`,
-              templateId: selectedTemplateId === "active" ? null : Number(selectedTemplateId),
-            },
-          );
+          const content = await generateInvoiceViewPdf(doc, selectedCompany, docSettings as any, {
+            returnBase64: true,
+            filename: `${doc.invNumber}.pdf`,
+            templateId: selectedTemplateId === "active" ? null : Number(selectedTemplateId),
+          });
           if (typeof content !== "string" || !content) throw new Error("Could not generate the invoice PDF.");
           const deliveryOrders = await deliveryOrderPdfAttachments(doc, selectedCompany);
           return [{ filename: `${doc.invNumber}.pdf`, content }, ...deliveryOrders];

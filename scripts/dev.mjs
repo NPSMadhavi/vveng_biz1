@@ -150,6 +150,7 @@ const apiEnv = {
 };
 
 const webEnv = {
+  ...fileEnv,
   PORT: WEB_PORT,
   API_PORT,
   BASE_PATH: "/",

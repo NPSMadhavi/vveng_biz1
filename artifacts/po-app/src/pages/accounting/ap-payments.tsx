@@ -7,6 +7,9 @@ import { useToast } from "@/hooks/use-toast";
 import { Banknote, Search, Loader2, CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BankAccountField } from "@/components/bank-account-field";
+import { useAuth } from "@/contexts/auth-context";
+import { EmailSendDialog } from "@/components/email-send-dialog";
+import { generateAPAgingReport_PDF } from "@/lib/pdf";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
@@ -19,8 +22,19 @@ interface OpenPi {
   totalAmount: number; paidAmount: number; outstanding: number;
   currency: string; status: string;
 }
-interface AgingVendor { vendorName: string; total: number }
-interface AgingData { vendors: AgingVendor[]; totals: { total: number } }
+interface AgingVendor {
+  vendorName: string;
+  total: number;
+  current?: number;
+  b1_30?: number;
+  b31_60?: number;
+  b61_90?: number;
+  b91plus?: number;
+}
+interface AgingData {
+  vendors: AgingVendor[];
+  totals: { total: number; current?: number; b1_30?: number; b31_60?: number; b61_90?: number; b91plus?: number };
+}
 
 function fmtAmt(n: number) {
   return new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -323,6 +337,7 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
 
 // ── Main Page ────────────────────────────────────────────────────────────────
 export default function ApPaymentsPage() {
+  const { selectedCompany } = useAuth();
   const today = new Date().toISOString().split("T")[0];
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -361,12 +376,45 @@ export default function ApPaymentsPage() {
         <div>
           <h1 className="text-2xl font-bold text-[#2563EB]">Payments</h1>
         </div>
-        {grandTotal > 0 && (
-          <div className="bg-gray-900 text-white rounded-lg px-5 py-3">
-            <p className="text-xs text-gray-400 mb-0.5">Total Payable</p>
-            <p className="text-xl font-bold font-mono tabular-nums">S$ {fmtAmt(grandTotal)}</p>
-          </div>
-        )}
+        <div className="flex items-end gap-3 flex-wrap">
+          {vendors.length > 0 && (
+            <EmailSendDialog
+              triggerSize="sm"
+              triggerLabel="Email"
+              defaultSubject={`AP Payments Outstanding as of ${today} | ${(selectedCompany as any)?.name || "Company"}`}
+              defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AP Payments outstanding report as of ${today}.\n\nThank you.`}
+              pdfFilename={`AP_Payments_${today}.pdf`}
+              generatePdf={async () => {
+                const rows = vendors.map(v => ({
+                  name: v.vendorName,
+                  current: v.current ?? v.total,
+                  b1_30: v.b1_30 ?? 0,
+                  b31_60: v.b31_60 ?? 0,
+                  b61_90: v.b61_90 ?? 0,
+                  b91plus: v.b91plus ?? 0,
+                  total: v.total,
+                }));
+                const totals = {
+                  current: data?.totals?.current ?? grandTotal,
+                  b1_30: data?.totals?.b1_30 ?? 0,
+                  b31_60: data?.totals?.b31_60 ?? 0,
+                  b61_90: data?.totals?.b61_90 ?? 0,
+                  b91plus: data?.totals?.b91plus ?? 0,
+                  total: grandTotal,
+                };
+                const content = await generateAPAgingReport_PDF(selectedCompany as any, today, rows, totals, { returnBase64: true });
+                if (typeof content !== "string" || !content) throw new Error("Could not generate AP Payments PDF.");
+                return content;
+              }}
+            />
+          )}
+          {grandTotal > 0 && (
+            <div className="bg-gray-900 text-white rounded-lg px-5 py-3">
+              <p className="text-xs text-gray-400 mb-0.5">Total Payable</p>
+              <p className="text-xl font-bold font-mono tabular-nums">S$ {fmtAmt(grandTotal)}</p>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="relative max-w-sm">

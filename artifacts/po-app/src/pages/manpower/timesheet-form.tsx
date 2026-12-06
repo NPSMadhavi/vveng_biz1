@@ -44,6 +44,50 @@ import {
 const DAY_TYPES = ["Normal Working Day", "Rest Day", "Public Holiday", "Leave", "Absent"];
 const labelClass = "text-sm font-medium text-[#111827]";
 
+function normalizeSignature(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("<svg") || raw.startsWith("data:image")) return raw;
+  // raw base64 image payload
+  if (/^[A-Za-z0-9+/=\s]+$/.test(raw) && raw.length > 80) {
+    return `data:image/png;base64,${raw.replace(/\s+/g, "")}`;
+  }
+  return raw;
+}
+
+function hasSignature(value: unknown): boolean {
+  const sig = normalizeSignature(value);
+  return sig.startsWith("<svg") || sig.startsWith("data:image");
+}
+
+const approvalBoxClass =
+  "flex !h-[72px] min-h-[72px] w-full items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1.5 text-sm text-[#111827]";
+
+function SignatureMark({ value, className = "" }: { value: string; className?: string }) {
+  const sig = normalizeSignature(value);
+  if (!sig) return null;
+  if (sig.startsWith("<svg")) {
+    return (
+      <div
+        className={`flex h-9 max-w-[160px] items-end overflow-hidden ${className}`}
+        dangerouslySetInnerHTML={{
+          __html: sig.replace("<svg ", '<svg width="140" height="36" '),
+        }}
+      />
+    );
+  }
+  if (sig.startsWith("data:image")) {
+    return (
+      <img
+        src={sig}
+        alt="Supervisor signature"
+        className={`h-9 max-w-[160px] object-contain object-left ${className}`}
+      />
+    );
+  }
+  return null;
+}
+
 type Party = {
   id: number;
   name: string;
@@ -187,21 +231,21 @@ function sumClassification(entries: TimesheetEntry[]) {
       }
       const isWeekend = dObj ? (dObj.getDay() === 0 || dObj.getDay() === 6) : false;
 
-      // If user selected Normal Working Day:
-      // Weekends (Sat/Sun) are off days — do not calculate normal or rest day hours!
-      if (isNormal && isWeekend) {
+      // Multi-day Normal ranges: skip Sat/Sun (off days).
+      // Single-day Normal on a weekend still counts — user explicitly logged that day.
+      if (isNormal && isWeekend && dayList.length > 1) {
         continue;
       }
 
-      // If user row is a dedicated Rest Day / Public Holiday entry spanning a multi-day range:
-      // It applies to weekends/non-regular days
+      // Multi-day Rest / Public Holiday: only weekends apply
       if ((isRest || isHoliday) && dates.length > 1 && !isWeekend) {
         continue;
       }
 
       const base = classifyEntryHours(row.dayType, normN, normO);
       const line = base.normal + base.ot15 + base.ot20 + base.restDay + base.publicHoliday;
-      const isWorkingDay = isNormal && !isWeekend;
+      // Count every Normal day that was not skipped (incl. explicit weekend single days)
+      const isWorkingDay = isNormal;
 
       const key = `${row.employeeId}|${date}`;
       const existing = bestByDay.get(key);
@@ -236,6 +280,25 @@ function calcHours(timeIn: string, timeOut: string, breakHours: string) {
   const overtime = Math.max(0, worked - 8);
   const text = (value: number) => String(Math.round(value * 100) / 100);
   return { normal: text(normal), overtime: text(overtime) };
+}
+
+function normalizeClockTime(value: unknown): string {
+  const match = String(value ?? "").trim().match(/(?:^|T|\s)(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(AM|PM)?/i);
+  if (!match) return "";
+
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const period = match[3]?.toUpperCase();
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59) return "";
+
+  if (period) {
+    if (hour < 1 || hour > 12) return "";
+    hour = hour % 12 + (period === "PM" ? 12 : 0);
+  } else if (hour > 23) {
+    return "";
+  }
+
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 function isoToDate(iso: string): Date | null {
@@ -483,6 +546,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
   const [dayType, setDayType] = useState(() => (initialRestEntry ? "Rest Day" : (existing?.dayType === "Rest Day" ? "Rest Day" : (existing?.dayType || initialEntry?.dayType || "Normal Working Day"))));
   const [remarks, setRemarks] = useState(() => existing?.remarks ?? "");
   const [approvedBy, setApprovedBy] = useState(() => existing?.approvedBy ?? "");
+  const [supervisorSignature, setSupervisorSignature] = useState(() => existing?.supervisorSignature ?? "");
   const [formStatus, setFormStatus] = useState<"draft" | "approved">(
     existing?.status === "approved" ? "approved" : "draft",
   );
@@ -500,6 +564,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     if (existing.project) setProject(existing.project);
     if (existing.remarks) setRemarks(existing.remarks);
     if (existing.approvedBy) setApprovedBy(existing.approvedBy);
+    if (existing.supervisorSignature) setSupervisorSignature(normalizeSignature(existing.supervisorSignature));
     if (existing.entries && existing.entries.length > 0) setEntries(existing.entries);
     const wf = existing.workFrom || fe?.workFrom || existing.workDate || fe?.workDate;
     if (wf) setWorkFrom(wf);
@@ -597,7 +662,26 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
   }, [side, selectedPo, selectedParty, quotations, purchaseQuotations]);
 
   const employeeOptions: EmpOpt[] = useMemo(() => {
-    if (!selectedPo) return [];
+    const labelFor = (
+      emp: { id?: number | string; name?: string | null; employeeId?: string | null; designation?: string | null } | undefined,
+      fallback?: string,
+    ) => {
+      if (emp?.name || emp?.employeeId) {
+        return `${emp.name || "Employee"}${emp.employeeId ? ` (${emp.employeeId})` : ""}`;
+      }
+      return fallback || String(emp?.id || "");
+    };
+
+    if (!selectedPo) {
+      const assigned = selectedParty?.assignedEmployees || [];
+      if (assigned.length) {
+        return assigned.map((emp) => ({ id: String(emp.id), label: labelFor(emp) }));
+      }
+      if (allEmployees.length) {
+        return allEmployees.map((emp) => ({ id: String(emp.id), label: labelFor(emp) }));
+      }
+      return [];
+    }
 
     if (side === "supplier") {
       const workerSet = new Set<string>();
@@ -716,16 +800,6 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         label: name,
       }));
     }
-
-    const labelFor = (
-      emp: { id?: number | string; name?: string | null; employeeId?: string | null; designation?: string | null } | undefined,
-      fallback?: string,
-    ) => {
-      if (emp?.name || emp?.employeeId) {
-        return `${emp.name || "Employee"}${emp.employeeId ? ` (${emp.employeeId})` : ""}`;
-      }
-      return fallback || String(emp?.id || "");
-    };
 
     const poIds = parseEmployeeIds(selectedPo?.employeeIds);
     const poNames = parseEmployeeNames(selectedPo?.employeeNames);
@@ -847,6 +921,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
       if (first.supervisorName) {
         setApprovedBy(String(first.supervisorName));
       }
+      const signed = recs.find((row) => hasSignature(row.supervisorSignature));
+      if (signed?.supervisorSignature) setSupervisorSignature(normalizeSignature(signed.supervisorSignature));
       if (first.worksite) {
         setWorkLocation(String(first.worksite));
       }
@@ -873,8 +949,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         workDate: workFromDate,
         workFrom: workFromDate,
         workTo: workToDate,
-        timeIn: first.clockInTime ? String(first.clockInTime).slice(11, 16) : "",
-        timeOut: first.clockOutTime ? String(first.clockOutTime).slice(11, 16) : "",
+        timeIn: normalizeClockTime(first.clockInTime),
+        timeOut: normalizeClockTime(first.clockOutTime),
         breakHours: "0",
         normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
         overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
@@ -906,6 +982,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     if (sup?.worksiteName || sup?.siteAddress) {
       setWorkLocation(String(sup.worksiteName || sup.siteAddress));
     }
+    // Supervisor selection means attendance is already supervisor-approved
+    setFormStatus("approved");
 
     const supEmployees = allEmployees.filter((e: any) => String(e.supervisorId || "") === String(supId));
     if (supEmployees.length === 0) {
@@ -919,6 +997,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     setLoadingApproved(true);
     try {
       const consolidated: TimesheetEntry[] = [];
+      let loadedSignature = "";
       for (const emp of supEmployees) {
         const res = await fetch(`/api/timesheets/approved-attendance?employeeId=${encodeURIComponent(String(emp.id))}`, {
           credentials: "include",
@@ -928,6 +1007,10 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         const empLabel = emp.employeeId ? `${emp.employeeId} — ${emp.name}` : emp.name;
         if (recs.length > 0) {
           const first = recs[0];
+          if (!loadedSignature) {
+            const signed = recs.find((row) => hasSignature(row.supervisorSignature));
+            if (signed?.supervisorSignature) loadedSignature = normalizeSignature(signed.supervisorSignature);
+          }
           const sortedDates = recs.map((r) => String(r.attendanceDate || "")).filter(Boolean).sort();
           const workFromDate = sortedDates[0] || "";
           const workToDate = sortedDates[sortedDates.length - 1] || workFromDate;
@@ -942,8 +1025,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             workDate: workFromDate,
             workFrom: workFromDate,
             workTo: workToDate,
-            timeIn: first.clockInTime ? String(first.clockInTime).slice(11, 16) : "",
-            timeOut: first.clockOutTime ? String(first.clockOutTime).slice(11, 16) : "",
+            timeIn: normalizeClockTime(first.clockInTime),
+            timeOut: normalizeClockTime(first.clockOutTime),
             breakHours: "0",
             normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
             overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
@@ -970,6 +1053,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         }
       }
       setEntries(consolidated);
+      if (loadedSignature) setSupervisorSignature(loadedSignature);
       toast({
         title: "Supervisor Employees Loaded",
         description: `Loaded ${consolidated.length} employee(s) under ${sup?.supervisorName || "supervisor"} into Saved Employees.`,
@@ -989,23 +1073,6 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     setProject("");
     setWorkLocation("");
     resetEntryFields(false);
-  }
-
-  function onPoChange(value: string) {
-    setPoId(value);
-    const doc = relatedPos.find((row) => String(row.id) === String(value)) || allPos.find((row) => String(row.id) === String(value));
-    if (!doc) return;
-    if (!partyId) {
-      if (doc.partyId != null) {
-        setPartyId(String(doc.partyId));
-      } else if (doc.partyName) {
-        const p = parties.find((pt) => pt.name.trim().toLowerCase() === doc.partyName.trim().toLowerCase());
-        if (p) setPartyId(String(p.id));
-      }
-    }
-    if (doc.project) setProject(doc.project);
-    if (doc.workLocation) setWorkLocation(doc.workLocation);
-    resetEntryFields(true);
   }
 
   function partyEmail(id: string) {
@@ -1132,10 +1199,6 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
       toast({ title: `Select ${partyNoun.toLowerCase()}`, variant: "destructive" });
       return;
     }
-    if (!poId) {
-      toast({ title: "Select PO Reference No.", variant: "destructive" });
-      return;
-    }
     if (entries.length === 0) {
       toast({ title: `Save at least one ${personNoun.toLowerCase()}`, variant: "destructive" });
       return;
@@ -1173,6 +1236,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
       remarks: remarks.trim(),
       submittedBy: user?.username || "Admin",
       approvedBy: approvedBy.trim(),
+      supervisorSignature: supervisorSignature || undefined,
       status: formStatus,
       sentTo: existing?.sentTo ?? "",
       billingRate: selectedPo?.billingRate?.trim() || existing?.billingRate || "",
@@ -1343,20 +1407,6 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                   </Field>
                 </>
               )}
-              <Field label="PO Reference No.">
-                <Select value={poId || undefined} onValueChange={onPoChange} disabled={readOnly}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select PO" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {relatedPos.length === 0 ? (
-                      <SelectItem value="__none" disabled>No POs found</SelectItem>
-                    ) : relatedPos.map((doc) => (
-                      <SelectItem key={doc.id} value={String(doc.id)}>{doc.number}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
               {side === "customer" ? (
                 <>
                   <Field label="Work From">
@@ -1392,9 +1442,9 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
                   <div className="space-y-1">
                     <Label className={labelClass}>{personNoun}</Label>
-                    <Select value={employeeKey || undefined} onValueChange={setEmployeeKey} disabled={!poId}>
+                    <Select value={employeeKey || undefined} onValueChange={setEmployeeKey}>
                       <SelectTrigger className="w-full">
-                        <SelectValue placeholder={poId ? `Select ${personNoun.toLowerCase()}` : "Select PO first"} />
+                        <SelectValue placeholder={`Select ${personNoun.toLowerCase()}`} />
                       </SelectTrigger>
                       <SelectContent>
                         {employeeOptions.length === 0 ? (
@@ -1433,10 +1483,10 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
               <section className="space-y-4">
                 <ModalSectionHeader title="Working Hours" />
                 <div className={formFieldGridClass}>
-                  <Field label="Time In">
+                  <Field label="Clock In">
                     <TimePickerInput value={timeIn} onChange={setTimeIn} />
                   </Field>
-                  <Field label="Time Out">
+                  <Field label="Clock Out">
                     <TimePickerInput value={timeOut} onChange={setTimeOut} />
                   </Field>
                   <Field label="Break Hours">
@@ -1482,8 +1532,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                     <TableHead>Work From</TableHead>
                     <TableHead>Work To</TableHead>
                     <TableHead>Worksite</TableHead>
-                    <TableHead>Time In</TableHead>
-                    <TableHead>Time Out</TableHead>
+                    <TableHead>Clock In</TableHead>
+                    <TableHead>Clock Out</TableHead>
                     <TableHead className="text-right">Days</TableHead>
                     <TableHead className="text-right">Normal / day</TableHead>
                     <TableHead className="text-right">OT / day</TableHead>
@@ -1589,8 +1639,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
 
           <section className="space-y-4">
             <ModalSectionHeader title="Approval Details" />
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Readonly label="Submitted By" value={current?.submittedBy || user?.username || "Admin"} />
+            <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Readonly label="Submitted By" value={current?.submittedBy || user?.username || "Admin"} equalHeight />
               <Readonly
                 label={approvalLabel}
                 value={
@@ -1600,28 +1650,38 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
                       ? "Rejected"
                       : "Pending"
                 }
+                equalHeight
               />
               <Field label="Approved By">
-                {readOnly ? (
-                  <div className="flex min-h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]">
-                    <span className="min-w-0 break-words">{approvedBy || current?.approvedBy || "—"}</span>
-                  </div>
-                ) : (
-                  <Input
-                    value={approvedBy}
-                    onChange={(event) => setApprovedBy(event.target.value)}
-                    placeholder="Approved by"
-                  />
-                )}
+                <div className={`${approvalBoxClass} flex-col items-center justify-center gap-0.5 text-center`}>
+                  {hasSignature(supervisorSignature || current?.supervisorSignature) ? (
+                    <SignatureMark
+                      value={String(supervisorSignature || current?.supervisorSignature || "")}
+                      className="mx-auto"
+                    />
+                  ) : null}
+                  {readOnly ? (
+                    <span className="truncate text-sm font-medium leading-5 text-[#111827]">
+                      {approvedBy || current?.approvedBy || "—"}
+                    </span>
+                  ) : (
+                    <Input
+                      value={approvedBy}
+                      onChange={(event) => setApprovedBy(event.target.value)}
+                      placeholder="Approved by"
+                      className="h-6 w-full max-w-[160px] border-0 bg-transparent px-0 py-0 text-center text-sm shadow-none focus-visible:ring-0"
+                    />
+                  )}
+                </div>
               </Field>
               <Field label="Status">
                 {readOnly ? (
-                  <div className="flex min-h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]">
+                  <div className={approvalBoxClass}>
                     <span className="min-w-0 break-words">{formStatus === "approved" ? "Approved" : "Draft"}</span>
                   </div>
                 ) : (
                   <Select value={formStatus} onValueChange={(value) => setFormStatus(value as "draft" | "approved")}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="!h-[72px] min-h-[72px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1.5 text-sm shadow-none focus:ring-0">
                       <SelectValue placeholder="Select status" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1666,10 +1726,22 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Readonly({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Readonly({
+  label,
+  value,
+  mono,
+  equalHeight,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  equalHeight?: boolean;
+}) {
   return (
     <Field label={label}>
-      <div className={`flex min-h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827] ${mono ? "font-mono" : ""}`}>
+      <div
+        className={`${equalHeight ? approvalBoxClass : "flex min-h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"} ${mono ? "font-mono" : ""}`}
+      >
         <span className="min-w-0 break-words">{value}</span>
       </div>
     </Field>

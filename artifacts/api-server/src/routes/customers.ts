@@ -98,6 +98,15 @@ async function generateUniqueSupervisorUsername(companyId: number, name: string)
   }
 }
 
+function parseCoordinate(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 function parseSupervisors(value: unknown): CustomerSupervisor[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value
@@ -109,8 +118,8 @@ function parseSupervisors(value: unknown): CustomerSupervisor[] | undefined {
       worksite: String(item?.worksite ?? "").trim(),
       worksiteId: item?.worksiteId ? Number(item.worksiteId) : null,
       siteAddress: String(item?.siteAddress ?? "").trim(),
-      latitude: typeof item?.latitude === "number" && Number.isFinite(item.latitude) ? item.latitude : null,
-      longitude: typeof item?.longitude === "number" && Number.isFinite(item.longitude) ? item.longitude : null,
+      latitude: parseCoordinate(item?.latitude),
+      longitude: parseCoordinate(item?.longitude),
       radius: Math.max(10, Number(item?.radius) || 100),
       profilePhoto: item?.profilePhoto ? String(item.profilePhoto) : null,
     }))
@@ -123,7 +132,15 @@ async function loadCustomerSupervisors(companyId: number): Promise<Map<number, C
     await ensureCustomerSupervisorsTable();
   await ensureWorksitesSchema();
     const result = await pool.query(
-      `SELECT cs.id, cs.customer_id, cs.name, cs.mobile, cs.email, cs.worksite, cs.worksite_id, cs.profile_photo, cs.username, cs.password, (cs.password_hash IS NOT NULL) AS has_password, w.address AS site_address, w.latitude, w.longitude, w.radius FROM customer_supervisors cs LEFT JOIN worksites w ON w.id = cs.worksite_id AND w.company_id = cs.company_id WHERE cs.company_id = $1 ORDER BY cs.id ASC`,
+      `SELECT cs.id, cs.customer_id, cs.name, cs.mobile, cs.email, cs.worksite, cs.worksite_id, cs.profile_photo, cs.username, cs.password, (cs.password_hash IS NOT NULL) AS has_password,
+              COALESCE(w.address, cs.worksite_address) AS site_address,
+              COALESCE(w.latitude, cs.latitude) AS latitude,
+              COALESCE(w.longitude, cs.longitude) AS longitude,
+              COALESCE(w.radius, cs.allowed_radius) AS radius
+       FROM customer_supervisors cs
+       LEFT JOIN worksites w ON w.id = cs.worksite_id AND w.company_id = cs.company_id
+       WHERE cs.company_id = $1
+       ORDER BY cs.id ASC`,
       [companyId],
     );
     for (const row of result.rows) {
@@ -232,14 +249,15 @@ async function replaceCustomerSupervisors(
   await ensureCustomerSupervisorsTable();
   await ensureWorksitesSchema();
   const existingRes = await pool.query(
-    `SELECT id, username, password_hash FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2`,
+    `SELECT id, username, password_hash, worksite_id FROM customer_supervisors WHERE company_id = $1 AND customer_id = $2`,
     [companyId, customerId],
   );
-  const existingById = new Map<number, { username: string | null; password_hash: string | null }>();
+  const existingById = new Map<number, { username: string | null; password_hash: string | null; worksite_id: number | null }>();
   for (const r of existingRes.rows) {
     existingById.set(Number(r.id), {
       username: r.username ?? null,
       password_hash: r.password_hash ?? null,
+      worksite_id: r.worksite_id ?? null,
     });
   }
 
@@ -275,7 +293,7 @@ async function replaceCustomerSupervisors(
       if (resolvedWorksiteId) {
         await pool.query(
           `UPDATE worksites
-           SET name = $1, address = COALESCE($2, address), latitude = COALESCE($3, latitude), longitude = COALESCE($4, longitude), radius = $5, customer_id = $6, updated_at = NOW()
+           SET name = $1, address = COALESCE($2, address), latitude = COALESCE($3, latitude), longitude = COALESCE($4, longitude), radius = COALESCE($5, radius), customer_id = $6, updated_at = NOW()
            WHERE id = $7 AND company_id = $8`,
           [wsName, siteAddress, latitude, longitude, radius, customerId, resolvedWorksiteId, companyId],
         );
@@ -298,9 +316,10 @@ async function replaceCustomerSupervisors(
         const hash = await bcrypt.hash(tempPassword, 10);
         await pool.query(
           `UPDATE customer_supervisors
-           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6, username = $7, password = $8, password_hash = $9
-           WHERE id = $10 AND company_id = $11 AND customer_id = $12`,
-          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash, sup.id, companyId, customerId],
+           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6, username = $7, password = $8, password_hash = $9,
+               worksite_address = COALESCE($10, worksite_address), latitude = COALESCE($11, latitude), longitude = COALESCE($12, longitude), allowed_radius = COALESCE($13, allowed_radius)
+           WHERE id = $14 AND company_id = $15 AND customer_id = $16`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash, siteAddress, latitude, longitude, radius, sup.id, companyId, customerId],
         );
         generatedCredentials.push({ id: sup.id, name: sup.name, username, temporaryPassword: tempPassword });
         if (sup.email && sup.email.includes("@")) {
@@ -316,9 +335,10 @@ async function replaceCustomerSupervisors(
       } else {
         await pool.query(
           `UPDATE customer_supervisors
-           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6
-           WHERE id = $7 AND company_id = $8 AND customer_id = $9`,
-          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, sup.id, companyId, customerId],
+           SET name = $1, mobile = $2, email = $3, worksite = $4, worksite_id = $5, profile_photo = $6,
+               worksite_address = COALESCE($7, worksite_address), latitude = COALESCE($8, latitude), longitude = COALESCE($9, longitude), allowed_radius = COALESCE($10, allowed_radius)
+           WHERE id = $11 AND company_id = $12 AND customer_id = $13`,
+          [sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, siteAddress, latitude, longitude, radius, sup.id, companyId, customerId],
         );
       }
     } else {
@@ -326,10 +346,10 @@ async function replaceCustomerSupervisors(
       const tempPassword = generateSecureSupervisorPassword();
       const hash = await bcrypt.hash(tempPassword, 10);
       const inserted = await pool.query(
-        `INSERT INTO customer_supervisors (company_id, customer_id, name, mobile, email, worksite, worksite_id, profile_photo, username, password, password_hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `INSERT INTO customer_supervisors (company_id, customer_id, name, mobile, email, worksite, worksite_id, profile_photo, username, password, password_hash, worksite_address, latitude, longitude, allowed_radius)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING id`,
-        [companyId, customerId, sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash],
+        [companyId, customerId, sup.name, sup.mobile || null, sup.email || null, sup.worksite || null, resolvedWorksiteId, sup.profilePhoto || null, username, tempPassword, hash, siteAddress, latitude, longitude, radius],
       );
       generatedCredentials.push({
         id: Number(inserted.rows[0].id),

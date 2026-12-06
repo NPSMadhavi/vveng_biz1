@@ -7,3 +7,12 @@ export function getEffectiveCompanyGstRate(company: any, settings: any): number 
   const rate = Number(settings?.gstRate ?? 9);
   return Number.isFinite(rate) && rate >= 0 ? rate : 9;
 }
+
+export {
+  classifyTransaction,
+  classifyViaApi,
+  GST_CATEGORY_OPTIONS,
+  GST_TREATMENTS,
+  taxCodeFromTreatment,
+  treatmentFromTaxCode,
+} from "./gst-classification";

@@ -132,6 +132,7 @@ export default function TrialBalancePage() {
       <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
         <div>
           <h1 className="text-2xl font-bold text-[#2563EB]">Trial Balance</h1>
+          <p className="text-xs text-gray-400 mt-0.5">All amounts in SGD</p>
         </div>
         <div className="flex items-end gap-3 flex-wrap">
           <div className="space-y-1">

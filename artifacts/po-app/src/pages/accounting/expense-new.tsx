@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 import { BankAccountField } from "@/components/bank-account-field";
 import { LedgerCombobox, type LedgerAccount } from "@/components/ledger-combobox";
 import { VendorPayeeField } from "@/components/vendor-payee-field";
+import { GstClassifyFields } from "@/components/gst-classify-fields";
+import { assessInputTax } from "@/lib/gst-classification";
 
 interface ExpenseForm {
   expenseDate: string;
@@ -25,6 +27,7 @@ interface ExpenseForm {
   category: string;
   accountId: number | null;
   amount: string;
+  gstTreatment: string;
   gstAmount: string;
   gstClaimable: boolean;
   isDeductible: boolean;
@@ -91,6 +94,7 @@ export default function ExpenseNew() {
       category: "",
       accountId: null,
       amount: "",
+      gstTreatment: "standard_rated",
       gstAmount: "",
       gstClaimable: false,
       isDeductible: true,
@@ -110,11 +114,13 @@ export default function ExpenseNew() {
   const vendorName = watch("vendorName");
   const description = watch("description");
   const gstClaimable = watch("gstClaimable");
+  const gstTreatment = watch("gstTreatment");
   const isDeductible = watch("isDeductible");
   const deductiblePct = watch("deductiblePct");
   const amount = watch("amount");
   const gstAmount = watch("gstAmount");
   const currency = watch("currency");
+  const isStandardRated = gstTreatment === "standard_rated";
 
   function round2(n: number) {
     return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -130,9 +136,9 @@ export default function ExpenseNew() {
     return { gross: grossCents / 100, gst: gstCents / 100, net: netCents / 100 };
   }
 
-  function syncGst(netAmount: string, claimable: boolean) {
+  function syncGst(netAmount: string, claimable: boolean, treatment = gstTreatment) {
     const net = parseFloat(netAmount);
-    if (claimable && !isNaN(net) && net > 0) {
+    if (treatment === "standard_rated" && claimable && !isNaN(net) && net > 0) {
       setValue("gstAmount", ((net * gstRate) / 100).toFixed(2));
       return;
     }
@@ -173,11 +179,12 @@ export default function ExpenseNew() {
       return;
     }
     setValue("amount", cleaned);
-    syncGst(cleaned, gstClaimable);
+    syncGst(cleaned, gstClaimable, gstTreatment);
   }
 
   function onIncludingTaxChange(checked: boolean) {
     if (checked) {
+      if (!isStandardRated) setValue("gstTreatment", "standard_rated");
       const gross = amount;
       setGrossText(gross);
       setShowIncludingTax(true);
@@ -188,7 +195,7 @@ export default function ExpenseNew() {
     setShowIncludingTax(false);
     setGrossText("");
     setValue("amount", gross);
-    syncGst(gross, gstClaimable);
+    syncGst(gross, gstClaimable, gstTreatment);
   }
 
   function onGstClaimableChange(checked: boolean) {
@@ -197,7 +204,26 @@ export default function ExpenseNew() {
       applyInclusive(grossText || amount);
       return;
     }
-    syncGst(amount, checked);
+    const treatment = checked && !isStandardRated ? "standard_rated" : gstTreatment;
+    if (checked && !isStandardRated) setValue("gstTreatment", "standard_rated");
+    if (!checked) { setValue("gstAmount", ""); return; }
+    syncGst(amount, checked, treatment);
+  }
+
+  function onGstTreatmentChange(v: string) {
+    setValue("gstTreatment", v);
+    if (v !== "standard_rated") {
+      setShowIncludingTax(false);
+      setGrossText("");
+      setValue("gstClaimable", false);
+      setValue("gstAmount", "");
+      return;
+    }
+    if (showIncludingTax) {
+      applyInclusive(grossText || amount);
+      return;
+    }
+    syncGst(amount, gstClaimable, v);
   }
 
   const onReceiptChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -363,7 +389,7 @@ export default function ExpenseNew() {
                 <div className="space-y-1.5">
                   <Label htmlFor="gstAmount" className="flex min-h-6 items-center leading-none">
                     GST Amount
-                    {(gstClaimable || showIncludingTax) && <span className="ml-1 text-xs text-muted-foreground font-normal">(auto @ {gstRate}%)</span>}
+                    {(showIncludingTax || (gstClaimable && isStandardRated)) && <span className="ml-1 text-xs text-muted-foreground font-normal">(auto @ {gstRate}%)</span>}
                   </Label>
                   <Input
                     id="gstAmount"
@@ -371,9 +397,50 @@ export default function ExpenseNew() {
                     placeholder="0.00"
                     value={gstAmount}
                     onChange={e => setValue("gstAmount", numericOnly(e.target.value))}
-                    className={cn("[appearance:textfield]", (gstClaimable || showIncludingTax) && "bg-muted/50 text-muted-foreground")}
-                    readOnly={gstClaimable || showIncludingTax}
+                    className={cn("[appearance:textfield]", (showIncludingTax || (gstClaimable && isStandardRated)) && "bg-muted/50 text-muted-foreground")}
+                    readOnly={showIncludingTax || (gstClaimable && isStandardRated)}
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <GstClassifyFields
+                  side="purchase"
+                  value={gstTreatment}
+                  onChange={(treatment, result) => {
+                    onGstTreatmentChange(treatment);
+                    if (result.inputTaxEligibility === "non_claimable") {
+                      setValue("gstClaimable", false);
+                      setValue("gstAmount", "");
+                    } else if (result.inputTaxEligibility === "fully_claimable" && treatment === "standard_rated") {
+                      const assess = assessInputTax({
+                        category: result.taxCode === "BL" ? "private_personal" : undefined,
+                        gstCharged: true,
+                        partyGstRegistered: true,
+                        hasTaxInvoice: true,
+                        businessPurpose: true,
+                      });
+                      if (!assess.blocked) setValue("gstClaimable", true);
+                    }
+                  }}
+                  companyGstRegistered
+                  standardRate={gstRate}
+                />
+
+                <div className="space-y-1.5">
+                  <Label>Deductible Percentage</Label>
+                  <Select
+                    value={String(deductiblePct)}
+                    onValueChange={v => setValue("deductiblePct", parseInt(v))}
+                    disabled={!isDeductible}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="100">100% — Fully deductible</SelectItem>
+                      <SelectItem value="50">50% — Entertainment (S14C)</SelectItem>
+                      <SelectItem value="0">0% — Non-deductible</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
@@ -392,22 +459,6 @@ export default function ExpenseNew() {
                     <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
                   </div>
                   <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label>Deductible Percentage</Label>
-                  <Select
-                    value={String(deductiblePct)}
-                    onValueChange={v => setValue("deductiblePct", parseInt(v))}
-                    disabled={!isDeductible}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="100">100% — Fully deductible</SelectItem>
-                      <SelectItem value="50">50% — Entertainment (S14C)</SelectItem>
-                      <SelectItem value="0">0% — Non-deductible</SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
               </div>
             </CardContent>

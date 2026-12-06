@@ -40,7 +40,6 @@ import {
   type VendorInvoiceLineItem,
 } from "@/lib/vendor-invoice-items";
 import { invalidateInventoryQueries } from "@/lib/invalidate-inventory";
-import { TimesheetRefSelect } from "@/components/timesheet-ref-select";
 import { loadTimesheets, type Timesheet } from "@/pages/manpower/timesheet-store";
 import { scaleEntryHours } from "@/operations-8june/lib/timesheet-cpf-consolidation";
 
@@ -520,14 +519,10 @@ export default function VendorInvoiceEdit() {
 
   const handleSave = async () => {
     if (!piNumber.trim()) { toast({ title: "Error", description: "Vendor PI number is required", variant: "destructive" }); return; }
-    if (isManpower && !timesheetReferenceNo.trim()) {
-      toast({ title: "Error", description: "Timesheet reference number is required", variant: "destructive" });
-      return;
-    }
     if (!vendorName) {
       toast({
         title: "Error",
-        description: isManpower ? "Select a timesheet to load the vendor" : "Vendor name is required",
+        description: "Vendor name is required",
         variant: "destructive",
       });
       return;
@@ -726,28 +721,6 @@ export default function VendorInvoiceEdit() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 items-start">
-            {isManpower ? (
-            <div className="space-y-1.5">
-              <Label>Timesheet Reference No. <span className="text-destructive">*</span></Label>
-              <TimesheetRefSelect
-                value={timesheetReferenceNo}
-                onChange={setTimesheetReferenceNo}
-                placeholder="Select timesheet reference"
-                side="supplier"
-                onSelect={(timesheetNo, sheet) => {
-                  void loadTimesheetByRef(timesheetNo, sheet);
-                }}
-              />
-              {vendorName ? (
-                <p className="text-xs text-muted-foreground">
-                  Vendor: <span className="font-medium text-foreground">{vendorName}</span>
-                  {vendorFromTimesheet ? " (from timesheet)" : ""}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">Select a timesheet to auto-fill vendor and hours</p>
-              )}
-            </div>
-            ) : (
             <div className="space-y-1.5">
               <Label>Vendor <span className="text-destructive">*</span></Label>
               <div className="relative">
@@ -821,7 +794,6 @@ export default function VendorInvoiceEdit() {
                 <p className="text-xs text-muted-foreground">Not in directory — will be saved as typed</p>
               )}
             </div>
-            )}
 
             <div className="space-y-1.5">
               <Label>
@@ -988,17 +960,15 @@ export default function VendorInvoiceEdit() {
             <AlertTriangle className="h-3 w-3" />
             Exchange Rate to SGD <span className="font-normal">(required for IRAS GST reporting)</span>
           </Label>
-          <div className="flex gap-2 items-center">
-            <div className="flex items-center gap-1.5 flex-1 text-xs text-amber-700">
-              <span className="font-mono">1 {currency} =</span>
-              <Input
-                type="text" inputMode="decimal" step="0.000001" min="0.000001" placeholder="1.00"
-                value={exchangeRate}
-                onChange={e => setExchangeRate(e.target.value)}
-                className="h-7 font-mono text-xs w-32 bg-white"
-              />
-              <span className="font-mono">SGD</span>
-            </div>
+          <div className="flex flex-wrap gap-2 items-center text-xs text-amber-700">
+            <span className="font-mono">1 {currency} =</span>
+            <Input
+              type="text" inputMode="decimal" step="0.000001" min="0.000001" placeholder="1.00"
+              value={exchangeRate}
+              onChange={e => setExchangeRate(e.target.value)}
+              className="h-7 font-mono text-xs w-24 bg-white"
+            />
+            <span className="font-mono">SGD</span>
             <button
               type="button"
               onClick={() => fetchExchangeRate(currency, piDate, true)}

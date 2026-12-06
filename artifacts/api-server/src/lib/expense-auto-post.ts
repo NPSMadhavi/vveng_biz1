@@ -19,6 +19,7 @@ import { db, accountsTable, journalEntriesTable, journalLinesTable, expensesTabl
 import { eq, and, isNull, sql } from "drizzle-orm";
 import { ensureAccountsSeeded } from "./accounts-seed.js";
 import { assertPeriodWritable } from "./financial-year.js";
+import { getExchangeRateToSGD, toSgd } from "./exchange-rate.js";
 
 // Expense category → GL account code (from the default chart of accounts)
 const CATEGORY_ACCOUNT: Record<string, string> = {
@@ -105,6 +106,8 @@ export async function postExpenseJE(
     gstAmount: string | number;
     gstClaimable: boolean;
     notes?: string | null;
+    currency?: string | null;
+    exchangeRate?: string | number | null;
   },
   userId: number,
   log?: any,
@@ -121,6 +124,7 @@ export async function postExpenseJE(
       eq(journalEntriesTable.companyId, expense.companyId),
       eq(journalEntriesTable.refType,   "expense"),
       eq(journalEntriesTable.refId,     expense.id),
+      sql`COALESCE(${journalEntriesTable.isDeleted}, 0) = 0`,
     ))
     .limit(1);
   if (existing) {
@@ -128,8 +132,17 @@ export async function postExpenseJE(
   }
 
   const payrollPayment = isPayrollPayment(expense);
-  const netAmount = parseFloat(String(expense.amount));
-  const gstAmount = parseFloat(String(expense.gstAmount ?? "0"));
+  let fxRate = expense.exchangeRate;
+  const currency = expense.currency || "SGD";
+  if (String(currency).toUpperCase() !== "SGD" && (fxRate == null || Number(fxRate) === 1)) {
+    try {
+      fxRate = await getExchangeRateToSGD(currency, expense.expenseDate);
+    } catch {
+      fxRate = 1;
+    }
+  }
+  const netAmount = toSgd(expense.amount, currency, fxRate);
+  const gstAmount = toSgd(expense.gstAmount ?? "0", currency, fxRate);
   const claimGst  = !payrollPayment && expense.gstClaimable && gstAmount > 0.001;
   const totalPaid = claimGst ? netAmount + gstAmount : netAmount;
 

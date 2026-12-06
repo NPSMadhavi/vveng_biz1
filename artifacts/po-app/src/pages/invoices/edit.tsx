@@ -464,7 +464,19 @@ export default function InvoiceEdit() {
       if (hours.publicHoliday > 0) workersByType.publicHoliday.add(workerKey);
     }
     const round2 = (n: number) => Math.round(n * 100) / 100;
+    const ot20Rate = otRate > 0 ? Math.round(otRate * (2 / 1.5) * 100) / 100 : 0;
     const nextItems: any[] = [];
+    const customerBillingRates: Array<{ designation: string; workers: string; hours: string; rate: string }> = [];
+    const pushBillingCategory = (designation: string, hours: number, rate: number, workerCount: number) => {
+      if (hours <= 0) return;
+      const headcount = Math.max(1, workerCount);
+      customerBillingRates.push({
+        designation,
+        workers: String(headcount),
+        hours: String(round2(hours / headcount)),
+        rate: rate > 0 ? String(rate) : "",
+      });
+    };
     if (isManpower) {
       const pushLine = (designation: string, hours: number, rate: number, workerCount: number) => {
         if (hours <= 0) return;
@@ -477,25 +489,42 @@ export default function InvoiceEdit() {
         });
         nextItems.push({ ...line, amount: quotationLineAmount(line), hours: String(round2(hours)) });
       };
-      const ot20Rate = otRate > 0 ? Math.round(otRate * (2 / 1.5) * 100) / 100 : 0;
       pushLine("Normal Hours", classified.normal, billing, workersByType.normal.size);
       pushLine("OT 1.5x", classified.ot15, otRate, workersByType.ot15.size);
       pushLine("OT 2.0x", classified.ot20, ot20Rate || otRate, workersByType.ot20.size);
       pushLine("Rest Day", classified.restDay, otRate, workersByType.restDay.size);
       pushLine("Public Holiday", classified.publicHoliday, otRate, workersByType.publicHoliday.size);
+      // Same categories auto-fill Customer Billing Rates (invoice totals use this table)
+      pushBillingCategory("Normal Hours", classified.normal, billing, workersByType.normal.size);
+      pushBillingCategory("OT 1.5x", classified.ot15, otRate, workersByType.ot15.size);
+      pushBillingCategory("OT 2.0x", classified.ot20, ot20Rate || otRate, workersByType.ot20.size);
+      pushBillingCategory("Rest Day", classified.restDay, otRate, workersByType.restDay.size);
+      pushBillingCategory("Public Holiday", classified.publicHoliday, otRate, workersByType.publicHoliday.size);
     }
 
-        md.timesheetReferenceNo = found.timesheetNo || raw.trim();
+    md.timesheetReferenceNo = found.timesheetNo || raw.trim();
     md.timesheetReferenceId = found.id;
+    if (customerBillingRates.length > 0) {
+      md.customerBillingRates = customerBillingRates;
+      md.designation = customerBillingRates.map((row) => row.designation).join(", ");
+    }
     form.setValue("timesheetReferenceNo", found.timesheetNo || raw.trim(), { shouldDirty: true });
     form.setValue("timesheetReferenceId", found.id, { shouldDirty: true });
     if (found.partyName) form.setValue("customerName", found.partyName, { shouldDirty: true });
     form.setValue("manpowerDetails", md, { shouldDirty: true });
+    if (customerBillingRates.length > 0) {
+      form.setValue("manpowerDetails.customerBillingRates", customerBillingRates, { shouldDirty: true });
+    }
     if (nextItems.length > 0) form.setValue("items", nextItems, { shouldDirty: true, shouldValidate: true });
     if (found.poReference) {
       await loadSalesOrderByRef(found.poReference, { force: true, preserveItems: true });
       const soMd = form.getValues("manpowerDetails") as any;
       if (soMd?.customerPoNumber) form.setValue("poRefNo", soMd.customerPoNumber, { shouldDirty: true });
+      // Re-apply timesheet billing lines after SO load so OT / Rest / PH stay visible
+      if (customerBillingRates.length > 0) {
+        form.setValue("manpowerDetails.customerBillingRates", customerBillingRates, { shouldDirty: true });
+      }
+      if (nextItems.length > 0) form.setValue("items", nextItems, { shouldDirty: true, shouldValidate: true });
     } else {
       toast({ title: "Timesheet loaded", description: found.timesheetNo });
     }
@@ -738,10 +767,14 @@ export default function InvoiceEdit() {
       createDeliveryOrder,
       exchangeRate: currency !== "SGD" ? parseFloat(exchangeRate) || 1 : 1,
     };
-    payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
+    payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? { ...payload.manpowerDetails } : {}) : null;
       if (payload.manpowerDetails && typeof payload.manpowerDetails === "object") {
         payload.manpowerDetails.timesheetReferenceNo = values.timesheetReferenceNo?.trim() || payload.manpowerDetails.timesheetReferenceNo || "";
         payload.manpowerDetails.timesheetReferenceId = values.timesheetReferenceId || payload.manpowerDetails.timesheetReferenceId || "";
+        const snap = (values.manpowerDetails as any)?.timesheetSnapshot;
+        if (snap && Array.isArray(snap.entries) && snap.entries.length > 0) {
+          payload.manpowerDetails.timesheetSnapshot = snap;
+        }
       }
     updateMutation.mutate({ id, data: payload }, {
       onSuccess: async (saved: any) => {
@@ -850,13 +883,29 @@ export default function InvoiceEdit() {
             </CardContent>
           </Card>
 
-          <div className="space-y-6">
-            <Card>
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Customer Details</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Card>
+            <CardHeader className="pb-4">
+              <CardTitle className="text-lg">Customer & Invoice Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <FormField control={form.control} name="timesheetReferenceNo" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Timesheet Reference No.</FormLabel>
+                    <FormControl>
+                      <TimesheetRefSelect
+                        value={field.value || ""}
+                        placeholder="Select timesheet reference"
+                        onChange={(value) => field.onChange(value)}
+                        onSelect={(timesheetNo, sheet) => {
+                          void loadTimesheetByRef(timesheetNo, sheet);
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                {isManpower ? <ManpowerInvoiceWorkLocation control={form.control} /> : null}
                 <FormField control={form.control} name="customerName" render={({ field }) => (
                   <FormItem>
                     <div className="flex h-5 items-center justify-between gap-1.5">
@@ -913,20 +962,12 @@ export default function InvoiceEdit() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField control={form.control} name="customerAddress" render={({ field }) => (
-                  <FormItem><FormLabel>Address</FormLabel>
-                    <FormControl><Textarea className="resize-none" rows={3} {...field} /></FormControl></FormItem>
+                  <FormItem>
+                    <FormLabel>Address</FormLabel>
+                    <FormControl><Input {...field} /></FormControl>
+                  </FormItem>
                 )} />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-4"><CardTitle className="text-lg">Invoice Details</CardTitle></CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField control={form.control} name="issueDate" render={({ field }) => (
                   <FormItem>
                     <FormControl>
@@ -938,32 +979,6 @@ export default function InvoiceEdit() {
                   <FormItem><FormLabel>Payment Terms</FormLabel>
                     <FormControl><PaymentTermsSelect value={field.value} onChange={field.onChange} /></FormControl></FormItem>
                 )} />
-                <FormField control={form.control} name="timesheetReferenceNo" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Timesheet Reference No.</FormLabel>
-                    <FormControl>
-                      <TimesheetRefSelect
-                        value={field.value || ""}
-                        placeholder="Select timesheet reference"
-                        onChange={(value) => field.onChange(value)}
-                        onSelect={(timesheetNo, sheet) => {
-                          void loadTimesheetByRef(timesheetNo, sheet);
-                        }}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name="status" render={({ field }) => (
-                  <FormItem><FormLabel>Status</FormLabel>
-                    <select value={field.value} onChange={e => field.onChange(e.target.value)} className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1 text-sm shadow-none focus:outline-none focus:ring-1 focus:ring-ring">
-                      <option value="draft">Draft</option>
-                      <option value="confirmed">Confirmed</option>
-                      <option value="cancelled">Cancelled</option>
-                    </select></FormItem>
-                )} />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <FormField control={form.control} name="poRefNo" render={({ field }) => (
                   <FormItem><FormLabel>PO Reference No.</FormLabel>
                     <FormControl><PORefSelect value={field.value ?? ""} onChange={field.onChange} /></FormControl><FormMessage /></FormItem>
@@ -989,7 +1004,15 @@ export default function InvoiceEdit() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                {isManpower ? <ManpowerInvoiceWorkLocation control={form.control} /> : (
+                <FormField control={form.control} name="status" render={({ field }) => (
+                  <FormItem><FormLabel>Status</FormLabel>
+                    <select value={field.value} onChange={e => field.onChange(e.target.value)} className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1 text-sm shadow-none focus:outline-none focus:ring-1 focus:ring-ring">
+                      <option value="draft">Draft</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select></FormItem>
+                )} />
+                {!isManpower ? (
                 <FormField control={form.control} name="salesPerson" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Sales Person</FormLabel>
@@ -1010,7 +1033,7 @@ export default function InvoiceEdit() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                )}
+                ) : null}
                 <FormField control={form.control} name="isPrivate" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Private Document</FormLabel>
@@ -1021,11 +1044,9 @@ export default function InvoiceEdit() {
                     </div>
                   </FormItem>
                 )} />
-                </div>
-
-              </CardContent>
-            </Card>
-          </div>
+              </div>
+            </CardContent>
+          </Card>
 
           {currency !== "SGD" && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 space-y-1.5">
@@ -1612,19 +1633,27 @@ export default function InvoiceEdit() {
           if (!open) setLocation(`/invoices`);
         }}
  title={doc ? `Invoice ${doc.invNumber}` : "Invoice Preview"}
- generatePdf={(opts) => generateInvoicePdfSmart(
-          doc?.id,
-          () => generateInvoice_PDF(doc!, selectedCompany, docSettings as any, opts),
-          { ...opts, filename: doc ? `${doc.invNumber}.pdf` : "invoice.pdf" },
-        )}
+ generatePdf={(opts) => {
+          const fallback = () => generateInvoice_PDF(doc!, selectedCompany, docSettings as any, opts);
+          const md = (doc as any)?.manpowerDetails;
+          const hasTimesheet = Array.isArray(md?.timesheetSnapshot?.entries) && md.timesheetSnapshot.entries.length > 0;
+          const hasBillingRates = Array.isArray(md?.customerBillingRates) && md.customerBillingRates.length > 0;
+          if (hasTimesheet || hasBillingRates) return fallback();
+          return generateInvoicePdfSmart(doc?.id, fallback, {
+            ...opts,
+            filename: doc ? `${doc.invNumber}.pdf` : "invoice.pdf",
+          });
+        }}
  pdfFilename={doc ? `${doc.invNumber}.pdf` : "invoice.pdf"}
  pdfFilenames={doc ? [`${doc.invNumber}.pdf`, ...deliveryOrderAttachmentNames(linkedDos, [doc])] : undefined}
  generateAttachments={doc ? async () => {
-          const content = await generateInvoicePdfSmart(
-            doc.id,
-            () => generateInvoice_PDF(doc, selectedCompany, docSettings as any, { returnBase64: true }),
-            { returnBase64: true, filename: `${doc.invNumber}.pdf` },
-          );
+          const fallback = () => generateInvoice_PDF(doc, selectedCompany, docSettings as any, { returnBase64: true });
+          const md = (doc as any)?.manpowerDetails;
+          const hasTimesheet = Array.isArray(md?.timesheetSnapshot?.entries) && md.timesheetSnapshot.entries.length > 0;
+          const hasBillingRates = Array.isArray(md?.customerBillingRates) && md.customerBillingRates.length > 0;
+          const content = (hasTimesheet || hasBillingRates)
+            ? await fallback()
+            : await generateInvoicePdfSmart(doc.id, fallback, { returnBase64: true, filename: `${doc.invNumber}.pdf` });
           if (typeof content !== "string" || !content) throw new Error("Could not generate the invoice PDF.");
           const deliveryOrders = await deliveryOrderPdfAttachments(doc, selectedCompany);
           return [{ filename: `${doc.invNumber}.pdf`, content }, ...deliveryOrders];

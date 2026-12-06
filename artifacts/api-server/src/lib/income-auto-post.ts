@@ -22,6 +22,7 @@ import { db, accountsTable, journalEntriesTable, journalLinesTable } from "@work
 import { eq, and } from "drizzle-orm";
 import { ensureAccountsSeeded } from "./accounts-seed.js";
 import { assertPeriodWritable } from "./financial-year.js";
+import { toSgd } from "./exchange-rate.js";
 
 async function getAccountByCode(companyId: number, code: string) {
   const [acct] = await db.select()
@@ -48,6 +49,8 @@ export async function postIncomeJE(
     gstAmount: number | string;
     gstTreatment: string;
     accountId?: number | null;
+    currency?: string | null;
+    exchangeRate?: string | number | null;
   },
   userId: number,
   log?: any,
@@ -79,8 +82,10 @@ export async function postIncomeJE(
     return;
   }
 
-  const net        = parseFloat(String(income.amount)).toFixed(2);
-  const gst        = parseFloat(String(income.gstAmount ?? 0)).toFixed(2);
+  const cur = income.currency;
+  const fx = income.exchangeRate;
+  const net        = toSgd(income.amount, cur, fx).toFixed(2);
+  const gst        = toSgd(income.gstAmount ?? 0, cur, fx).toFixed(2);
   const gross      = (parseFloat(net) + parseFloat(gst)).toFixed(2);
   const isStdRated = income.gstTreatment === "standard_rated" && parseFloat(gst) > 0;
   const desc       = income.description;

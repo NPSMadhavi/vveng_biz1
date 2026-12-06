@@ -12,6 +12,7 @@ import {
 import { Plus, Trash2, UserCheck, Edit2, Phone, Mail, KeyRound, Copy, Check, RefreshCw, ShieldCheck, Eye, EyeOff, Send, Camera, MapPin, Upload, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { GoogleMapsLocationPicker, GoogleMapsPreview } from "@/components/google-maps-location-picker";
+import { hasValidCoordinates, parseCoordinate } from "@/lib/google-maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export interface CustomerSupervisorInput {
@@ -99,8 +100,8 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
       worksite: sup.worksite || "",
       worksiteId: sup.worksiteId ?? null,
       siteAddress: sup.siteAddress || "",
-      latitude: sup.latitude ?? null,
-      longitude: sup.longitude ?? null,
+      latitude: parseCoordinate(sup.latitude),
+      longitude: parseCoordinate(sup.longitude),
       radius: r,
       profilePhoto: sup.profilePhoto || null,
       username: sup.username,
@@ -125,8 +126,8 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
       worksite: (draft.worksite || "").trim(),
       worksiteId: draft.worksiteId ?? null,
       siteAddress: (draft.siteAddress || "").trim(),
-      latitude: typeof draft.latitude === "number" ? draft.latitude : null,
-      longitude: typeof draft.longitude === "number" ? draft.longitude : null,
+      latitude: parseCoordinate(draft.latitude),
+      longitude: parseCoordinate(draft.longitude),
       radius: Math.max(10, Number(draft.radius) || 100),
       profilePhoto: draft.profilePhoto || null,
       username: draft.username,
@@ -255,7 +256,7 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
                       {sup.siteAddress}
                     </span>
                   )}
-                  {typeof sup.latitude === "number" && typeof sup.longitude === "number" && (
+                  {hasValidCoordinates(sup.latitude, sup.longitude) && (
                     <div className="w-full mt-1.5">
                       <GoogleMapsPreview
                         latitude={sup.latitude}
@@ -312,7 +313,7 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
 
       {/* Add / Edit Supervisor Dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {editIndex !== null ? "Edit Supervisor" : "Add Supervisor"}
@@ -367,47 +368,28 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
               </div>
             </div>
 
-            {/* 2. Site Location */}
+            {/* 2. Site Location — search or pin on map */}
             <div className="space-y-1.5">
               <Label>Site Location</Label>
-              <GoogleMapsLocationPicker
-                value={{
-                  address: draft.siteAddress || "",
-                  latitude: draft.latitude ?? null,
-                  longitude: draft.longitude ?? null,
-                }}
-                radius={draft.radius || 100}
-                onChange={(loc) =>
-                  setDraft((p) => ({
-                    ...p,
-                    siteAddress: loc.address,
-                    latitude: loc.latitude,
-                    longitude: loc.longitude,
-                  }))
-                }
-              />
-            </div>
-
-            {/* 3. Coordinates (Read-only) */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Latitude</Label>
-                <Input
-                  value={typeof draft.latitude === "number" ? draft.latitude.toFixed(6) : ""}
-                  readOnly
-                  placeholder="Auto-filled from map"
-                  className="bg-muted/40 text-xs font-mono"
+              {modalOpen && (
+                <GoogleMapsLocationPicker
+                  key={`sup-map-${editIndex ?? "new"}-${modalOpen ? "open" : "closed"}`}
+                  value={{
+                    address: draft.siteAddress || "",
+                    latitude: draft.latitude ?? null,
+                    longitude: draft.longitude ?? null,
+                  }}
+                  radius={draft.radius || 100}
+                  onChange={(loc) =>
+                    setDraft((p) => ({
+                      ...p,
+                      siteAddress: loc.address,
+                      latitude: loc.latitude,
+                      longitude: loc.longitude,
+                    }))
+                  }
                 />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Longitude</Label>
-                <Input
-                  value={typeof draft.longitude === "number" ? draft.longitude.toFixed(6) : ""}
-                  readOnly
-                  placeholder="Auto-filled from map"
-                  className="bg-muted/40 text-xs font-mono"
-                />
-              </div>
+              )}
             </div>
 
             {/* 4. Supervisor Name * */}

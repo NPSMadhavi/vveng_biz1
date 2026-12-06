@@ -7,6 +7,9 @@ import { useToast } from "@/hooks/use-toast";
 import { CreditCard, Search, Loader2, CheckCircle2, Coins, Wallet, ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BankAccountField } from "@/components/bank-account-field";
+import { useAuth } from "@/contexts/auth-context";
+import { EmailSendDialog } from "@/components/email-send-dialog";
+import { generateARAgingReport_PDF } from "@/lib/pdf";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
@@ -20,8 +23,19 @@ interface OpenInvoice {
   currency: string; status: string;
 }
 interface DepositInfo { id: number; available: number; currency: string; paymentDate: string; bankRef: string | null }
-interface AgingCustomer { customerName: string; total: number }
-interface AgingData { customers: AgingCustomer[]; totals: { total: number } }
+interface AgingCustomer {
+  customerName: string;
+  total: number;
+  current?: number;
+  b1_30?: number;
+  b31_60?: number;
+  b61_90?: number;
+  b91plus?: number;
+}
+interface AgingData {
+  customers: AgingCustomer[];
+  totals: { total: number; current?: number; b1_30?: number; b31_60?: number; b61_90?: number; b91plus?: number };
+}
 
 function fmtAmt(n: number) {
   return new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -360,6 +374,7 @@ function BulkPaymentDialog({ open, onClose, customerName, onSuccess }: BulkPayme
 
 // ── Main Page ────────────────────────────────────────────────────────────────
 export default function ArCollectionsPage() {
+  const { selectedCompany } = useAuth();
   const today = new Date().toISOString().split("T")[0];
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -399,12 +414,45 @@ export default function ArCollectionsPage() {
         <div>
           <h1 className="text-2xl font-bold text-[#2563EB]">Collections</h1>
         </div>
-        {grandTotal > 0 && (
-          <div className="bg-gray-900 text-white rounded-lg px-5 py-3">
-            <p className="text-xs text-gray-400 mb-0.5">Total Outstanding</p>
-            <p className="text-xl font-bold font-mono tabular-nums">S$ {fmtAmt(grandTotal)}</p>
-          </div>
-        )}
+        <div className="flex items-end gap-3 flex-wrap">
+          {customers.length > 0 && (
+            <EmailSendDialog
+              triggerSize="sm"
+              triggerLabel="Email"
+              defaultSubject={`AR Collections Outstanding as of ${today} | ${(selectedCompany as any)?.name || "Company"}`}
+              defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AR Collections outstanding report as of ${today}.\n\nThank you.`}
+              pdfFilename={`AR_Collections_${today}.pdf`}
+              generatePdf={async () => {
+                const rows = customers.map(c => ({
+                  name: c.customerName,
+                  current: c.current ?? c.total,
+                  b1_30: c.b1_30 ?? 0,
+                  b31_60: c.b31_60 ?? 0,
+                  b61_90: c.b61_90 ?? 0,
+                  b91plus: c.b91plus ?? 0,
+                  total: c.total,
+                }));
+                const totals = {
+                  current: data?.totals?.current ?? grandTotal,
+                  b1_30: data?.totals?.b1_30 ?? 0,
+                  b31_60: data?.totals?.b31_60 ?? 0,
+                  b61_90: data?.totals?.b61_90 ?? 0,
+                  b91plus: data?.totals?.b91plus ?? 0,
+                  total: grandTotal,
+                };
+                const content = await generateARAgingReport_PDF(selectedCompany as any, today, rows, totals, { returnBase64: true });
+                if (typeof content !== "string" || !content) throw new Error("Could not generate AR Collections PDF.");
+                return content;
+              }}
+            />
+          )}
+          {grandTotal > 0 && (
+            <div className="bg-gray-900 text-white rounded-lg px-5 py-3">
+              <p className="text-xs text-gray-400 mb-0.5">Total Outstanding</p>
+              <p className="text-xl font-bold font-mono tabular-nums">S$ {fmtAmt(grandTotal)}</p>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="relative max-w-sm">

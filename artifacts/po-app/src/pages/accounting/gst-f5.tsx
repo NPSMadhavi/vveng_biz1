@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,17 @@ import { Download, Loader2, Info, ChevronDown, ChevronRight, RefreshCw, ArrowUp,
 import { cn } from "@/lib/utils";
 import { generateGstF5_PDF } from "@/lib/pdf";
 import { formatExchangeRate } from "@/lib/currencies";
+import {
+  evaluateBox5Purchase,
+  contributesToBox5,
+  contributesToBox7,
+  isExemptSupplyText,
+  shouldShowExpenseInGstF5,
+  shouldShowIncomeInGstF5,
+  shouldShowSalesInvoiceInGstF5,
+  shouldShowVendorInvoiceInGstF5,
+  isPayrollOrEmployeeExpense,
+} from "@workspace/gst-sg";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -29,6 +40,8 @@ interface F5Data {
     netAmountSGD?: number;
     gstAmountSGD?: number;
     totalAmountSGD?: number;
+    gstTreatment?: string;
+    gstTaxCode?: string;
   }>;
   vendorInvoices: Array<{
     id: number; piNumber: string; vendorName: string;
@@ -41,8 +54,33 @@ interface F5Data {
   expenses: Array<{
     id: number; vendorName: string; description: string; category: string;
     expenseDate: string; amount: number; gstAmount: number; currency: string;
+    gstTreatment?: string; gstClaimable?: boolean;
+  }>;
+  incomeRecords?: Array<{
+    id: number; payerName: string; description: string; category: string;
+    incomeDate: string; amount: number; gstAmount: number;
+    amountSGD?: number; gstAmountSGD?: number;
+    gstTreatment: string; currency: string; exchangeRate?: number;
   }>;
 }
+
+type VendorPurchaseRow = {
+  rowKey: number;
+  source: "vendor_invoice" | "expense";
+  piNumber: string;
+  vendorName: string;
+  piDate: string | null;
+  currency: string;
+  exchangeRate: number;
+  gstTreatment: string;
+  netAmount: number;
+  netAmountSGD: number;
+  gstAmount: number;
+  gstAmountSGD: number;
+  totalAmount: number;
+  totalAmountSGD: number;
+  description?: string;
+};
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -60,11 +98,11 @@ const QUARTERS = [
 const IRAS_BOXES = [
   { num: 1, label: "Total value of standard-rated supplies", desc: "Taxable supplies made at the prevailing GST rate (excludes GST)" },
   { num: 2, label: "Total value of zero-rated supplies",    desc: "Supplies made at 0% GST (e.g. exports, international services)" },
-  { num: 3, label: "Total value of exempt supplies",        desc: "Interest from bank deposits/loans, sale of shares/bonds, residential property rental/sale, qualifying financial services, etc." },
+  { num: 3, label: "Total value of exempt supplies",        desc: "Interest from bank deposits/loans, sale of shares/bonds, residential property rental/sale, IPM, qualifying financial services, digital payment tokens" },
   { num: 4, label: "Total value of (1) + (2) + (3)",         desc: "Total value of supplies declared in Part I (Box 1 + Box 2 + Box 3)" },
-  { num: 5, label: "Total value of taxable purchases",      desc: "All GST-taxable purchases and expenses (excludes GST; excludes salaries, CPF, non-GST suppliers, and disallowed/exempt expenses)" },
-  { num: 6, label: "Output tax due",                        desc: "GST collected on standard-rated supplies (Box 1 × GST rate)" },
-  { num: 7, label: "Less: Input tax and refunds claimed",   desc: "GST paid on purchases (account 1110 – GST Input Tax Recoverable)" },
+  { num: 5, label: "Total value of taxable purchases",      desc: "Taxable purchases & expenses (office, IT, professional, manpower, freight, imports). Includes zero-rated purchases at 0%. Excludes salaries, CPF, medical, private, residential rental, non-GST suppliers" },
+  { num: 6, label: "Output tax due",                        desc: "GST collected on standard-rated supplies" },
+  { num: 7, label: "Less: Input tax and refunds claimed",   desc: "Claimable GST on standard-rated / import purchases (Box 7 = 0 for zero-rated purchases)" },
   { num: 8, label: "Net GST to be paid to / claimed from Comptroller", desc: "Box 6 minus Box 7. Positive = payable to IRAS; Negative = claimable from IRAS." },
 ];
 
@@ -167,8 +205,8 @@ export default function GstF5Page() {
   }, [workingYear.active, workingYear.year]);
 
   const [showInvoices,       setShowInvoices]       = useState(false);
+  const [showIncome,         setShowIncome]         = useState(false);
   const [showVendorInvoices, setShowVendorInvoices] = useState(false);
-  const [showExpenses,       setShowExpenses]       = useState(false);
   const [pdfLoading,         setPdfLoading]         = useState(false);
   const [backfilling,        setBackfilling]        = useState(false);
   const [backfillResult,     setBackfillResult]     = useState<{ updated: number; failed: number } | null>(null);
@@ -183,8 +221,8 @@ export default function GstF5Page() {
 
   // Row selection state (Ctrl+click for multi-select)
   const [selInv, setSelInv]  = useState<Set<number>>(new Set());
+  const [selInc, setSelInc]  = useState<Set<number>>(new Set());
   const [selVI,  setSelVI]   = useState<Set<number>>(new Set());
-  const [selExp, setSelExp]  = useState<Set<number>>(new Set());
 
   function toggleRow(e: React.MouseEvent, id: number, set: Set<number>, setter: React.Dispatch<React.SetStateAction<Set<number>>>) {
     setter(prev => {
@@ -236,6 +274,140 @@ export default function GstF5Page() {
     staleTime: 30_000,
   });
 
+  /**
+   * Top F5 boxes = Supporting Details, using IRAS working-paper rules:
+   * Box 3 exempt list · Box 5 include SR/ZR/import expenses · Box 5 exclusions.
+   */
+  const boxes = useMemo(() => {
+    if (!data) {
+      return { box1: 0, box2: 0, box3: 0, box4: 0, box5: 0, box6: 0, box7: 0, box8: 0, box13: 0 };
+    }
+
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+    // Sales invoices → Boxes by GST treatment (same rows as Supporting Details)
+    let invBox1 = 0, invBox2 = 0, invBox3 = 0, invBox6 = 0;
+    for (const i of data.invoices) {
+      if (!shouldShowSalesInvoiceInGstF5({
+        gstTreatment: i.gstTreatment,
+        gstTaxCode: (i as any).gstTaxCode,
+        gstAmount: i.gstAmountSGD ?? i.gstAmount,
+      })) continue;
+      const net = i.netAmountSGD ?? i.netAmount;
+      const gst = i.gstAmountSGD ?? i.gstAmount;
+      const treatment = (i.gstTreatment || "standard_rated").toLowerCase();
+      if (treatment === "zero_rated") invBox2 += net;
+      else if (treatment === "exempt") invBox3 += net;
+      else if (treatment === "out_of_scope") continue;
+      else {
+        invBox1 += net;
+        invBox6 += gst;
+      }
+    }
+
+    const income = (data.incomeRecords ?? []).filter((r) =>
+      shouldShowIncomeInGstF5({
+        category: r.category,
+        description: r.description,
+        gstTreatment: r.gstTreatment,
+        gstAmount: r.gstAmount,
+      }),
+    );
+    let incomeBox1 = 0, incomeBox2 = 0, incomeBox3 = 0, incomeBox6 = 0, incomeBox13 = 0;
+    for (const r of income) {
+      const net = r.amountSGD ?? r.amount;
+      const gst = r.gstAmountSGD ?? r.gstAmount;
+      const treatment = r.gstTreatment || "standard_rated";
+      const exempt = treatment === "exempt" || isExemptSupplyText(r.category, r.description);
+      if (treatment === "out_of_scope") {
+        incomeBox13 += net;
+      } else if (exempt) {
+        incomeBox3 += net;
+      } else if (treatment === "zero_rated") {
+        incomeBox2 += net;
+      } else {
+        incomeBox1 += net;
+        incomeBox6 += gst;
+      }
+    }
+
+    // Vendor invoices → Box 5 / 7 (same filter as Supporting Details)
+    let viBox5 = 0, viBox7 = 0;
+    for (const v of data.vendorInvoices) {
+      if (!shouldShowVendorInvoiceInGstF5({
+        vendorName: v.vendorName,
+        gstTreatment: v.gstTreatment,
+        gstAmount: v.gstAmountSGD ?? v.gstAmount,
+      })) continue;
+      const rule = evaluateBox5Purchase({
+        description: v.vendorName,
+        gstTreatment: v.gstTreatment,
+        gstAmount: v.gstAmount,
+      });
+      if (rule.decision === "exclude") continue;
+      if (v.gstTreatment === "exempt" || v.gstTreatment === "out_of_scope") continue;
+
+      const net = v.netAmountSGD ?? v.netAmount;
+      const gst = v.gstAmountSGD ?? v.gstAmount;
+      if (v.gstTreatment === "zero_rated" || rule.decision === "include_zr") {
+        viBox5 += net;
+      } else if (gst > 0 || rule.decision === "include_sr" || rule.decision === "include_import") {
+        viBox5 += net;
+        if (contributesToBox7(rule.decision === "exclude" ? "include_sr" : rule.decision, gst)) {
+          viBox7 += gst;
+        } else if (gst > 0) {
+          viBox7 += gst;
+        }
+      }
+    }
+
+    // Expenses → Box 5 / 7 (never payroll / employees; GST-relevant only)
+    let expBox5 = 0, expBox7 = 0;
+    for (const e of data.expenses) {
+      if (isPayrollOrEmployeeExpense({
+        category: e.category,
+        description: e.description,
+        vendorName: e.vendorName,
+      })) continue;
+      if (!shouldShowExpenseInGstF5({
+        category: e.category,
+        description: e.description,
+        vendorName: e.vendorName,
+        gstTreatment: e.gstTreatment,
+        gstAmount: e.gstAmount,
+      })) continue;
+      const rule = evaluateBox5Purchase({
+        category: e.category,
+        description: e.description,
+        vendorName: e.vendorName,
+        gstTreatment: e.gstTreatment,
+        gstAmount: e.gstAmount,
+      });
+      if (rule.decision === "exclude") continue;
+      if (!contributesToBox5(rule.decision) && !(e.gstAmount > 0 && (!e.gstTreatment || e.gstTreatment === "standard_rated"))) {
+        continue;
+      }
+      expBox5 += e.amount;
+      if (contributesToBox7(rule.decision, e.gstAmount) || (rule.decision === "include_sr" && e.gstAmount > 0)) {
+        expBox7 += e.gstAmount;
+      } else if (e.gstAmount > 0 && rule.decision !== "include_zr") {
+        expBox7 += e.gstAmount;
+      }
+    }
+
+    const box1 = round2(invBox1 + incomeBox1);
+    const box2 = round2(invBox2 + incomeBox2);
+    const box3 = round2(invBox3 + incomeBox3);
+    const box4 = round2(box1 + box2 + box3);
+    const box5 = round2(viBox5 + expBox5);
+    const box6 = round2(invBox6 + incomeBox6);
+    const box7 = round2(viBox7 + expBox7);
+    const box8 = round2(box6 - box7);
+    const box13 = round2(incomeBox13);
+
+    return { box1, box2, box3, box4, box5, box6, box7, box8, box13 };
+  }, [data]);
+
   const runBackfill = useCallback(async (silent = false) => {
     if (!silent && !confirm("This will auto-fetch historical exchange rates for all non-SGD records that still have the default rate. Continue?")) return;
     setBackfilling(true); if (!silent) setBackfillResult(null);
@@ -275,13 +447,17 @@ export default function GstF5Page() {
     if (!data) return;
     setPdfLoading(true);
     try {
-      await generateGstF5_PDF(selectedCompany as any, { ...data, period: { from: from || null, to: to || null } });
+      await generateGstF5_PDF(selectedCompany as any, {
+        ...data,
+        ...boxes,
+        period: { from: from || null, to: to || null },
+      });
     } finally {
       setPdfLoading(false);
     }
   }
 
-  const box8Highlight = data ? (data.box8 > 0.005 ? "payable" : data.box8 < -0.005 ? "refund" : undefined) : undefined;
+  const box8Highlight = boxes.box8 > 0.005 ? "payable" : boxes.box8 < -0.005 ? "refund" : undefined;
 
   return (
     <div className="space-y-6 pb-12">
@@ -404,7 +580,7 @@ export default function GstF5Page() {
               <CardContent className="p-0">
                 {[1, 2, 3, 4].map(n => {
                   const box = IRAS_BOXES.find(b => b.num === n)!;
-                  const val = n === 1 ? data.box1 : n === 2 ? data.box2 : n === 3 ? data.box3 : data.box4;
+                  const val = n === 1 ? boxes.box1 : n === 2 ? boxes.box2 : n === 3 ? boxes.box3 : boxes.box4;
                   const isTotal = n === 4;
                   return (
                     <div key={n} className={cn("grid grid-cols-[2.5rem_1fr_auto] gap-3 items-start px-4 py-3 border-b last:border-b-0", isTotal ? "bg-muted/40 font-semibold" : "even:bg-muted/20")}>
@@ -415,9 +591,9 @@ export default function GstF5Page() {
                         {val === 0 && !isTotal && (
                           <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1">
                             <Info className="h-3 w-3 shrink-0" />
-                            {n === 2 && "Sourced from confirmed Income records marked as zero-rated"}
-                            {n === 3 && "Sourced from confirmed Income records marked as exempt"}
-                            {n === 1 && "No standard-rated invoices or income records in this period"}
+                            {n === 2 && "Sourced from confirmed Income vouchers marked as zero-rated (exports / international services)"}
+                            {n === 3 && "Sourced from confirmed Income vouchers: bank/loan interest, shares/bonds, residential property, IPM, financial services, digital payment tokens"}
+                            {n === 1 && "No standard-rated sales invoices or income vouchers in this period"}
                           </p>
                         )}
                       </div>
@@ -441,13 +617,30 @@ export default function GstF5Page() {
                   <div>
                     <p className="text-sm font-semibold">{IRAS_BOXES[4].label}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">{IRAS_BOXES[4].desc}</p>
+                    {boxes.box5 === 0 && (
+                      <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1">
+                        <Info className="h-3 w-3 shrink-0" />
+                        Include: office/IT/professional/manpower expenses, vendor PIs, imports, zero-rated freight/air tickets.
+                        Exclude: salaries, CPF, medical, private, residential rental, non-GST suppliers.
+                      </p>
+                    )}
                   </div>
-                  <div className={cn("text-right font-mono font-semibold text-sm tabular-nums", data.box5 === 0 ? "text-muted-foreground/40" : "")}>
-                    S$ {fmtAmt(data.box5)}
+                  <div className={cn("text-right font-mono font-semibold text-sm tabular-nums", boxes.box5 === 0 ? "text-muted-foreground/40" : "")}>
+                    S$ {fmtAmt(boxes.box5)}
                   </div>
                 </div>
               </CardContent>
             </Card>
+
+            {(boxes as any).box13 > 0 && (
+              <div className="rounded-md border border-orange-200 bg-orange-50 px-4 py-3 text-xs text-orange-900 flex items-start gap-2">
+                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Out-of-scope supplies S$ {fmtAmt((boxes as any).box13)}</span>
+                  {" — "}not reported in Boxes 1–3. Include in Box 13 (Revenue) where required. Do not treat as zero-rated merely because the customer is overseas.
+                </div>
+              </div>
+            )}
 
             {/* Part III */}
             <Card>
@@ -457,7 +650,7 @@ export default function GstF5Page() {
               <CardContent className="p-0">
                 {[6, 7].map(n => {
                   const box = IRAS_BOXES.find(b => b.num === n)!;
-                  const val = n === 6 ? data.box6 : data.box7;
+                  const val = n === 6 ? boxes.box6 : boxes.box7;
                   return (
                     <div key={n} className="grid grid-cols-[2.5rem_1fr_auto] gap-3 items-start px-4 py-3 border-b even:bg-muted/20">
                       <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1a365d]/10 text-[#1a365d] text-xs font-bold shrink-0">{n}</div>
@@ -482,7 +675,7 @@ export default function GstF5Page() {
                   )}>8</div>
                   <div>
                     <p className={cn("text-sm font-bold", box8Highlight === "payable" ? "text-amber-900" : box8Highlight === "refund" ? "text-emerald-900" : "")}>
-                      {data.box8 > 0.005 ? "Net GST to be paid to Comptroller of GST" : data.box8 < -0.005 ? "Net GST to be claimed from Comptroller of GST" : "Net GST (payable / claimable)"}
+                      {boxes.box8 > 0.005 ? "Net GST to be paid to Comptroller of GST" : boxes.box8 < -0.005 ? "Net GST to be claimed from Comptroller of GST" : "Net GST (payable / claimable)"}
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">{IRAS_BOXES[7].desc}</p>
                   </div>
@@ -490,19 +683,20 @@ export default function GstF5Page() {
                     "text-right font-mono font-bold text-lg tabular-nums",
                     box8Highlight === "payable" ? "text-amber-900" : box8Highlight === "refund" ? "text-emerald-900" : "",
                   )}>
-                    S$ {fmtAmt(Math.abs(data.box8))}
+                    S$ {fmtAmt(Math.abs(boxes.box8))}
                   </div>
                 </div>
               </CardContent>
             </Card>
 
             {/* Input Tax note */}
-            {data.box7 === 0 && (
+            {boxes.box7 === 0 && (
               <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 flex items-start gap-2">
                 <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-semibold">Box 7 is S$0.00.</span> Input tax is auto-pulled from GL account <span className="font-mono font-semibold">1110 – GST Input Tax Recoverable</span> via posted journal entries.
-                  To claim input tax on purchases, post a journal entry debiting account 1110 (or ask your accountant to record the GST input claim).
+                  <span className="font-semibold">Box 7 is S$0.00.</span> Input tax is auto-calculated from standard-rated
+                  Vendor Invoices and confirmed Expenses with GST in Supporting Details below.
+                  Ensure purchases are confirmed, GST Treatment is Standard-Rated, and GST amount is entered.
                 </div>
               </div>
             )}
@@ -511,9 +705,22 @@ export default function GstF5Page() {
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Supporting Details</h3>
 
-              {/* Sales invoices */}
+              {/* Sales invoices — by GST treatment (same rows that feed Boxes 1/2/3/6) */}
               {(() => {
-                const sortedInvoices = [...data.invoices].sort((a, b) => {
+                const salesInvoices = data.invoices.filter((i) =>
+                  shouldShowSalesInvoiceInGstF5({
+                    gstTreatment: i.gstTreatment,
+                    gstTaxCode: (i as any).gstTaxCode,
+                    gstAmount: i.gstAmountSGD ?? i.gstAmount,
+                  }),
+                );
+                const SALES_GST_BADGE: Record<string, { label: string; cls: string }> = {
+                  standard_rated: { label: "SR 9%", cls: "bg-green-100 text-green-800 border-green-300" },
+                  zero_rated: { label: "ZR 0%", cls: "bg-blue-100 text-blue-800 border-blue-300" },
+                  exempt: { label: "Exempt", cls: "bg-gray-100 text-gray-700 border-gray-300" },
+                  out_of_scope: { label: "Out of Scope", cls: "bg-orange-100 text-orange-800 border-orange-300" },
+                };
+                const sortedInvoices = [...salesInvoices].sort((a, b) => {
                   let av: any, bv: any;
                   switch (invSortKey) {
                     case "invNumber":      av = a.invNumber;                 bv = b.invNumber;                 break;
@@ -534,10 +741,11 @@ export default function GstF5Page() {
                   return invSortDir === "asc" ? av - bv : bv - av;
                 });
 
+                const invSR = salesInvoices.filter((i) => (i.gstTreatment || "standard_rated") === "standard_rated");
                 const totalInvNetOrig = sortedInvoices.reduce((s, i) => s + (i.netAmount || 0), 0);
                 const totalInvNetSGD  = sortedInvoices.reduce((s, i) => s + (i.netAmountSGD ?? (i.netAmount * (i.exchangeRate ?? 1))), 0);
-                const totalInvGstOrig = sortedInvoices.reduce((s, i) => s + (i.gstAmount || 0), 0);
-                const totalInvGstSGD  = sortedInvoices.reduce((s, i) => s + (i.gstAmountSGD ?? (i.gstAmount * (i.exchangeRate ?? 1))), 0);
+                const totalInvGstOrig = invSR.reduce((s, i) => s + (i.gstAmount || 0), 0);
+                const totalInvGstSGD  = invSR.reduce((s, i) => s + (i.gstAmountSGD ?? (i.gstAmount * (i.exchangeRate ?? 1))), 0);
                 const totalInvTotOrig = sortedInvoices.reduce((s, i) => s + (i.totalAmount || 0), 0);
                 const totalInvTotSGD  = sortedInvoices.reduce((s, i) => s + (i.totalAmountSGD ?? (i.netAmountSGD ?? i.netAmount) + (i.gstAmountSGD ?? i.gstAmount)), 0);
 
@@ -547,16 +755,21 @@ export default function GstF5Page() {
                       className="w-full flex items-center justify-between px-4 py-3 bg-muted/30 hover:bg-muted/50 text-sm font-medium transition-colors"
                       onClick={() => setShowInvoices(v => !v)}
                     >
-                      <span>Sales Invoices contributing to Box 1 + Box 6 — {data.invoices.length} invoice{data.invoices.length !== 1 ? "s" : ""}</span>
+                      <span>
+                        Sales Invoices by GST Treatment — {salesInvoices.length} invoice{salesInvoices.length !== 1 ? "s" : ""}
+                        <span className="ml-2 text-xs text-muted-foreground font-normal">
+                          ({invSR.length} SR → Box 1 + 6)
+                        </span>
+                      </span>
                       <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs text-muted-foreground">Output GST S$ {fmtAmt(data.box6)}</span>
+                        <span className="font-mono text-xs text-muted-foreground">Output GST S$ {fmtAmt(totalInvGstSGD)}</span>
                         {showInvoices ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                       </div>
                     </button>
                     {showInvoices && (
                       <div className="overflow-x-auto">
-                        {data.invoices.length === 0 ? (
-                          <p className="text-sm text-muted-foreground text-center py-6">No taxable invoices in this period.</p>
+                        {salesInvoices.length === 0 ? (
+                          <p className="text-sm text-muted-foreground text-center py-6">No GST-relevant sales invoices in this period.</p>
                         ) : (
                           <table className="w-full text-sm">
                             <thead className="bg-muted/20 border-b">
@@ -564,11 +777,12 @@ export default function GstF5Page() {
                                 <SortTh col="invNumber"      sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort}>Invoice No.</SortTh>
                                 <SortTh col="customerName"   sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort}>Customer</SortTh>
                                 <SortTh col="issueDate"      sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort}>Date</SortTh>
+                                <th className="px-4 py-2 text-left text-xs font-semibold text-muted-foreground">GST Treatment</th>
                                 <SortTh col="status"         sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort}>Status</SortTh>
                                 <SortTh col="currency"       sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort}>Currency</SortTh>
                                 <SortTh col="exchangeRate"   sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right className="text-amber-700">FX Rate</SortTh>
                                 <SortTh col="netAmount"      sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right>Net</SortTh>
-                                <SortTh col="netAmountSGD"   sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right className="text-emerald-700">Net SGD (Box 1)</SortTh>
+                                <SortTh col="netAmountSGD"   sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right className="text-emerald-700">Net SGD</SortTh>
                                 <SortTh col="gstAmount"      sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right>GST</SortTh>
                                 <SortTh col="gstAmountSGD"   sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right className="text-blue-700">GST SGD (Box 6)</SortTh>
                                 <SortTh col="totalAmount"    sortKey={invSortKey} sortDir={invSortDir} onSort={handleInvSort} right>Total</SortTh>
@@ -578,9 +792,12 @@ export default function GstF5Page() {
                             <tbody>
                               {sortedInvoices.map((inv, i) => {
                                 const isFX = (inv.currency ?? "SGD") !== "SGD";
+                                const treatment = inv.gstTreatment || "standard_rated";
+                                const badge = SALES_GST_BADGE[treatment] ?? SALES_GST_BADGE.standard_rated;
+                                const isSR = treatment === "standard_rated";
                                 const netSGD = inv.netAmountSGD ?? (inv.netAmount * (inv.exchangeRate ?? 1));
-                                const gstSGD = inv.gstAmountSGD ?? (inv.gstAmount * (inv.exchangeRate ?? 1));
-                                const totSGD = inv.totalAmountSGD ?? (netSGD + gstSGD);
+                                const gstSGD = isSR ? (inv.gstAmountSGD ?? (inv.gstAmount * (inv.exchangeRate ?? 1))) : 0;
+                                const totSGD = inv.totalAmountSGD ?? (netSGD + (isSR ? (inv.gstAmountSGD ?? inv.gstAmount) : 0));
                                 return (
                                   <tr
                                     key={inv.id}
@@ -593,6 +810,11 @@ export default function GstF5Page() {
                                     <td className="px-4 py-2 font-mono text-xs font-medium">{inv.invNumber}</td>
                                     <td className="px-4 py-2 text-xs">{inv.customerName}</td>
                                     <td className="px-4 py-2 text-xs text-muted-foreground">{fmtDate(inv.issueDate)}</td>
+                                    <td className="px-4 py-2">
+                                      <span className={cn("inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold", badge.cls)}>
+                                        {badge.label}
+                                      </span>
+                                    </td>
                                     <td className="px-4 py-2">
                                       <Badge variant={inv.status === "paid" ? "default" : "outline"} className="text-[10px]">{inv.status}</Badge>
                                     </td>
@@ -622,7 +844,7 @@ export default function GstF5Page() {
                                 );
                               })}
                               <tr className="bg-muted/30 font-semibold border-t-2">
-                                <td colSpan={6} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
+                                <td colSpan={7} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs">{fmtAmt(totalInvNetOrig)}</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-bold">{fmtAmt(totalInvNetSGD)}</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground">{fmtAmt(totalInvGstOrig)}</td>
@@ -639,10 +861,181 @@ export default function GstF5Page() {
                 );
               })()}
 
-              {/* Vendor invoices */}
+              {/* Income vouchers — Box 1/2/3 + Box 6 by GST treatment */}
               {(() => {
-                // Sort
-                const sortedVI = [...data.vendorInvoices].sort((a, b) => {
+                const incomeRecords = (data.incomeRecords ?? []).filter((r) =>
+                  shouldShowIncomeInGstF5({
+                    category: r.category,
+                    description: r.description,
+                    gstTreatment: r.gstTreatment,
+                    gstAmount: r.gstAmount,
+                  }),
+                );
+                const GST_TREATMENT_BADGE: Record<string, { label: string; cls: string; box: string }> = {
+                  standard_rated: { label: "SR 9%",        cls: "bg-green-100 text-green-800 border-green-300",  box: "Box 1 + 6" },
+                  zero_rated:     { label: "ZR 0%",        cls: "bg-blue-100 text-blue-800 border-blue-300",    box: "Box 2" },
+                  exempt:         { label: "Exempt",       cls: "bg-gray-100 text-gray-700 border-gray-300",    box: "Box 3" },
+                  out_of_scope:   { label: "Out of Scope", cls: "bg-orange-100 text-orange-800 border-orange-300", box: "Not in F5" },
+                };
+                const incomeSR = incomeRecords.filter(r => r.gstTreatment === "standard_rated");
+                const incomeOutputGst = incomeSR.reduce((s, r) => s + (r.gstAmountSGD ?? r.gstAmount), 0);
+                const incomeBox1 = incomeSR.reduce((s, r) => s + (r.amountSGD ?? r.amount), 0);
+
+                return (
+                  <div className="border rounded-lg overflow-hidden">
+                    <button
+                      className="w-full flex items-center justify-between px-4 py-3 bg-muted/30 hover:bg-muted/50 text-sm font-medium transition-colors"
+                      onClick={() => setShowIncome(v => !v)}
+                    >
+                      <span>
+                        Income Vouchers by GST Treatment — {incomeRecords.length} record{incomeRecords.length !== 1 ? "s" : ""}
+                        {incomeSR.length > 0 && (
+                          <span className="ml-2 text-xs text-muted-foreground font-normal">
+                            ({incomeSR.length} SR → Box 1 + 6)
+                          </span>
+                        )}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-xs text-muted-foreground">Output GST S$ {fmtAmt(incomeOutputGst)}</span>
+                        {showIncome ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                      </div>
+                    </button>
+                    {showIncome && (
+                      <div className="overflow-x-auto">
+                        {incomeRecords.length === 0 ? (
+                          <p className="text-sm text-muted-foreground text-center py-6">No confirmed income vouchers in this period.</p>
+                        ) : (
+                          <table className="w-full text-sm">
+                            <thead className="bg-muted/20 border-b">
+                              <tr>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Payer</th>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Description</th>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Date</th>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Currency</th>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">GST Treatment</th>
+                                <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">F5 Box</th>
+                                <th className="text-right px-4 py-2 text-xs font-semibold text-muted-foreground text-emerald-700">Net SGD</th>
+                                <th className="text-right px-4 py-2 text-xs font-semibold text-muted-foreground text-blue-700">GST SGD</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {incomeRecords.map((rec, i) => {
+                                const treatment = rec.gstTreatment || "standard_rated";
+                                const badge = GST_TREATMENT_BADGE[treatment] ?? GST_TREATMENT_BADGE.standard_rated;
+                                const isSR = treatment === "standard_rated";
+                                const isReported = treatment !== "out_of_scope";
+                                const netSGD = rec.amountSGD ?? rec.amount;
+                                const gstSGD = isSR ? (rec.gstAmountSGD ?? rec.gstAmount) : 0;
+                                return (
+                                  <tr
+                                    key={rec.id}
+                                    onClick={e => toggleRow(e, rec.id, selInc, setSelInc)}
+                                    className={cn(
+                                      "border-b last:border-b-0 cursor-pointer select-none transition-colors",
+                                      selInc.has(rec.id) ? "bg-blue-100 hover:bg-blue-150" : i % 2 === 0 ? "hover:bg-muted/30" : "bg-muted/10 hover:bg-muted/30",
+                                      !isReported ? "opacity-70" : ""
+                                    )}
+                                  >
+                                    <td className="px-4 py-2 text-xs font-medium">{rec.payerName}</td>
+                                    <td className="px-4 py-2 text-xs text-muted-foreground max-w-[200px] truncate">{rec.description}</td>
+                                    <td className="px-4 py-2 text-xs text-muted-foreground">{fmtDate(rec.incomeDate)}</td>
+                                    <td className="px-4 py-2 text-xs text-muted-foreground">{rec.currency || "SGD"}</td>
+                                    <td className="px-4 py-2">
+                                      <span className={cn("inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold", badge.cls)}>
+                                        {badge.label}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-2 text-xs text-muted-foreground">{badge.box}</td>
+                                    <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-semibold">
+                                      {isReported ? fmtAmt(netSGD) : <span className="text-muted-foreground/40">—</span>}
+                                    </td>
+                                    <td className="px-4 py-2 text-right font-mono text-xs text-blue-700 font-semibold">
+                                      {isSR ? fmtAmt(gstSGD) : <span className="text-muted-foreground/40">—</span>}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr className="bg-muted/30 font-semibold border-t-2">
+                                <td colSpan={6} className="px-4 py-2 text-xs text-right text-muted-foreground">SR totals (Box 1 + Box 6)</td>
+                                <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-bold">{fmtAmt(incomeBox1)}</td>
+                                <td className="px-4 py-2 text-right font-mono text-xs text-blue-700 font-bold">{fmtAmt(incomeOutputGst)}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Vendor invoices + Expense vouchers (purchases → Box 5 + Box 7) */}
+              {(() => {
+                const combined: VendorPurchaseRow[] = [
+                  ...data.vendorInvoices
+                    .filter((v) =>
+                      shouldShowVendorInvoiceInGstF5({
+                        vendorName: v.vendorName,
+                        gstTreatment: v.gstTreatment,
+                        gstAmount: v.gstAmountSGD ?? v.gstAmount,
+                      }),
+                    )
+                    .map((v) => {
+                    const fx = v.exchangeRate ?? 1;
+                    const netSGD = v.netAmountSGD ?? v.netAmount * fx;
+                    const gstSGD = v.gstAmountSGD ?? v.gstAmount * fx;
+                    return {
+                      rowKey: v.id,
+                      source: "vendor_invoice" as const,
+                      piNumber: v.piNumber,
+                      vendorName: v.vendorName,
+                      piDate: v.piDate,
+                      currency: v.currency ?? "SGD",
+                      exchangeRate: fx,
+                      gstTreatment: v.gstTreatment || "standard_rated",
+                      netAmount: v.netAmount,
+                      netAmountSGD: netSGD,
+                      gstAmount: v.gstAmount,
+                      gstAmountSGD: gstSGD,
+                      totalAmount: v.totalAmount,
+                      totalAmountSGD: v.totalAmountSGD ?? netSGD + gstSGD,
+                    };
+                  }),
+                  ...data.expenses
+                    .filter((e) =>
+                      shouldShowExpenseInGstF5({
+                        category: e.category,
+                        description: e.description,
+                        vendorName: e.vendorName,
+                        gstTreatment: e.gstTreatment,
+                        gstAmount: e.gstAmount,
+                      }),
+                    )
+                    .map((e) => {
+                    const net = e.amount;
+                    const gst = e.gstAmount;
+                    const tot = net + gst;
+                    return {
+                      rowKey: -e.id, // avoid collision with vendor invoice ids
+                      source: "expense" as const,
+                      piNumber: `EXP-${e.id}`,
+                      vendorName: e.vendorName,
+                      piDate: e.expenseDate,
+                      currency: e.currency || "SGD",
+                      exchangeRate: 1,
+                      gstTreatment: e.gstTreatment || "standard_rated",
+                      netAmount: net,
+                      netAmountSGD: net,
+                      gstAmount: gst,
+                      gstAmountSGD: gst,
+                      totalAmount: tot,
+                      totalAmountSGD: tot,
+                      description: e.description,
+                    };
+                  }),
+                ];
+
+                const sortedVI = [...combined].sort((a, b) => {
                   let av: any, bv: any;
                   switch (viSortKey) {
                     case "piNumber":      av = a.piNumber;                 bv = b.piNumber;                 break;
@@ -652,25 +1045,44 @@ export default function GstF5Page() {
                     case "exchangeRate":  av = a.exchangeRate ?? 1;        bv = b.exchangeRate ?? 1;        break;
                     case "gstTreatment":  av = a.gstTreatment ?? "";       bv = b.gstTreatment ?? "";       break;
                     case "netAmount":     av = a.netAmount;                bv = b.netAmount;                break;
-                    case "netAmountSGD":  av = a.netAmountSGD ?? a.netAmount; bv = b.netAmountSGD ?? b.netAmount; break;
+                    case "netAmountSGD":  av = a.netAmountSGD;             bv = b.netAmountSGD;             break;
                     case "gstAmount":     av = a.gstAmount;                bv = b.gstAmount;                break;
-                    case "gstAmountSGD":  av = a.gstAmountSGD ?? a.gstAmount; bv = b.gstAmountSGD ?? b.gstAmount; break;
+                    case "gstAmountSGD":  av = a.gstAmountSGD;             bv = b.gstAmountSGD;             break;
                     case "totalAmount":   av = a.totalAmount;              bv = b.totalAmount;              break;
-                    case "totalAmountSGD":av = a.totalAmountSGD ?? a.totalAmount; bv = b.totalAmountSGD ?? b.totalAmount; break;
+                    case "totalAmountSGD":av = a.totalAmountSGD;           bv = b.totalAmountSGD;           break;
                     default:              av = a.piDate ?? "";             bv = b.piDate ?? "";
                   }
                   if (typeof av === "string") return viSortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
                   return viSortDir === "asc" ? av - bv : bv - av;
                 });
 
-                const viSR    = sortedVI.filter(v => !v.gstTreatment || v.gstTreatment === "standard_rated");
-                const viOther = sortedVI.filter(v => v.gstTreatment && v.gstTreatment !== "standard_rated");
+                function rowInBox5(v: VendorPurchaseRow) {
+                  const rule = evaluateBox5Purchase({
+                    description: `${v.vendorName} ${v.description || ""}`,
+                    gstTreatment: v.gstTreatment,
+                    gstAmount: v.gstAmount,
+                  });
+                  if (rule.decision === "exclude") return false;
+                  if (contributesToBox5(rule.decision)) return true;
+                  if (v.gstTreatment === "zero_rated") return true;
+                  return (!v.gstTreatment || v.gstTreatment === "standard_rated") && v.gstAmount > 0;
+                }
+                const viSR = sortedVI.filter(rowInBox5);
+                const viOther = sortedVI.filter(v => !viSR.some(s => s.rowKey === v.rowKey));
                 const totalSRNetOrig = viSR.reduce((s, v) => s + v.netAmount, 0);
-                const totalSRNetSGD  = viSR.reduce((s, v) => s + (v.netAmountSGD ?? (v.netAmount * (v.exchangeRate ?? 1))), 0);
-                const totalSRGstOrig = viSR.reduce((s, v) => s + v.gstAmount, 0);
-                const totalSRGstSGD  = viSR.reduce((s, v) => s + (v.gstAmountSGD ?? (v.gstAmount * (v.exchangeRate ?? 1))), 0);
+                const totalSRNetSGD  = viSR.reduce((s, v) => s + v.netAmountSGD, 0);
+                const totalSRGstOrig = viSR.reduce((s, v) => {
+                  const rule = evaluateBox5Purchase({ description: `${v.vendorName} ${v.description || ""}`, gstTreatment: v.gstTreatment, gstAmount: v.gstAmount });
+                  return s + (contributesToBox7(rule.decision, v.gstAmount) || (v.gstAmount > 0 && rule.decision !== "include_zr" && v.gstTreatment !== "zero_rated") ? v.gstAmount : 0);
+                }, 0);
+                const totalSRGstSGD  = viSR.reduce((s, v) => {
+                  const rule = evaluateBox5Purchase({ description: `${v.vendorName} ${v.description || ""}`, gstTreatment: v.gstTreatment, gstAmount: v.gstAmount });
+                  return s + (contributesToBox7(rule.decision, v.gstAmountSGD) || (v.gstAmountSGD > 0 && rule.decision !== "include_zr" && v.gstTreatment !== "zero_rated") ? v.gstAmountSGD : 0);
+                }, 0);
                 const totalAllOrig   = sortedVI.reduce((s, v) => s + v.totalAmount, 0);
-                const totalAllSGD    = sortedVI.reduce((s, v) => s + (v.totalAmountSGD ?? ((v.netAmountSGD ?? (v.netAmount * (v.exchangeRate ?? 1))) + (v.gstAmountSGD ?? (v.gstAmount * (v.exchangeRate ?? 1))))), 0);
+                const totalAllSGD    = sortedVI.reduce((s, v) => s + v.totalAmountSGD, 0);
+                const expenseCount = combined.filter((r) => r.source === "expense").length;
+                const viCount = combined.filter((r) => r.source !== "expense").length;
 
                 const GST_TREATMENT_BADGE: Record<string, { label: string; cls: string }> = {
                   standard_rated: { label: "SR 9%",       cls: "bg-green-100 text-green-800 border-green-300" },
@@ -686,12 +1098,11 @@ export default function GstF5Page() {
                       onClick={() => setShowVendorInvoices(v => !v)}
                     >
                       <span>
-                        Vendor Invoices — {data.vendorInvoices.length} record{data.vendorInvoices.length !== 1 ? "s" : ""}
-                        {viOther.length > 0 && (
-                          <span className="ml-2 text-xs text-muted-foreground font-normal">
-                            ({viSR.length} GST · {viOther.length} Non-GST)
-                          </span>
-                        )}
+                        Vendor Invoices &amp; Expenses — {combined.length} record{combined.length !== 1 ? "s" : ""}
+                        <span className="ml-2 text-xs text-muted-foreground font-normal">
+                          ({viCount} PI · {expenseCount} Expense
+                          {viOther.length > 0 ? ` · ${viSR.length} GST · ${viOther.length} Non-GST` : ""})
+                        </span>
                       </span>
                       <div className="flex items-center gap-3">
                         <span className="font-mono text-xs text-muted-foreground">Input GST S$ {fmtAmt(totalSRGstSGD)}</span>
@@ -700,15 +1111,16 @@ export default function GstF5Page() {
                     </button>
                     {showVendorInvoices && (
                       <div className="overflow-x-auto">
-                        {data.vendorInvoices.length === 0 ? (
-                          <p className="text-sm text-muted-foreground text-center py-6">No vendor invoices in this period.</p>
+                        {combined.length === 0 ? (
+                          <p className="text-sm text-muted-foreground text-center py-6">No vendor invoices or expenses in this period.</p>
                         ) : (
                           <table className="w-full text-sm">
                             <thead className="bg-muted/20 border-b">
                               <tr>
-                                <SortTh col="piNumber"       sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>PI Number</SortTh>
+                                <SortTh col="piNumber"       sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>Ref No.</SortTh>
                                 <SortTh col="vendorName"     sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>Vendor</SortTh>
                                 <SortTh col="piDate"         sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>Date</SortTh>
+                                <th className="px-4 py-2 text-left text-xs font-semibold text-muted-foreground">Source</th>
                                 <SortTh col="currency"       sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>Currency</SortTh>
                                 <SortTh col="exchangeRate"   sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort} right className="text-amber-700">FX Rate</SortTh>
                                 <SortTh col="gstTreatment"   sortKey={viSortKey} sortDir={viSortDir} onSort={handleViSort}>GST Treatment</SortTh>
@@ -722,26 +1134,47 @@ export default function GstF5Page() {
                             </thead>
                             <tbody>
                               {sortedVI.map((vi, i) => {
-                                const isSR = !vi.gstTreatment || vi.gstTreatment === "standard_rated";
+                                const inBox5 = rowInBox5(vi);
+                                const rule = evaluateBox5Purchase({
+                                  description: `${vi.vendorName} ${vi.description || ""}`,
+                                  gstTreatment: vi.gstTreatment,
+                                  gstAmount: vi.gstAmount,
+                                });
+                                const showGst = inBox5 && vi.gstTreatment !== "zero_rated" && rule.decision !== "include_zr" && vi.gstAmount > 0;
+                                const isSR = inBox5;
                                 const badge = GST_TREATMENT_BADGE[vi.gstTreatment] ?? GST_TREATMENT_BADGE.standard_rated;
                                 const isFX = (vi.currency ?? "SGD") !== "SGD";
-                                const netSGD = isSR ? (vi.netAmountSGD ?? (vi.netAmount * (vi.exchangeRate ?? 1))) : 0;
-                                const gstSGD = isSR ? (vi.gstAmountSGD ?? (vi.gstAmount * (vi.exchangeRate ?? 1))) : 0;
-                                const totSGD = vi.totalAmountSGD ?? ((vi.netAmountSGD ?? (vi.netAmount * (vi.exchangeRate ?? 1))) + (vi.gstAmountSGD ?? (vi.gstAmount * (vi.exchangeRate ?? 1))));
+                                const netSGD = isSR ? vi.netAmountSGD : 0;
+                                const gstSGD = showGst ? vi.gstAmountSGD : 0;
 
                                 return (
                                   <tr
-                                    key={vi.id}
-                                    onClick={e => toggleRow(e, vi.id, selVI, setSelVI)}
+                                    key={`${vi.source}-${vi.rowKey}`}
+                                    onClick={e => toggleRow(e, vi.rowKey, selVI, setSelVI)}
                                     className={cn(
                                       "border-b last:border-b-0 cursor-pointer select-none transition-colors",
-                                      selVI.has(vi.id) ? "bg-blue-100 hover:bg-blue-150" : i % 2 === 0 ? "hover:bg-muted/30" : "bg-muted/10 hover:bg-muted/30",
+                                      selVI.has(vi.rowKey) ? "bg-blue-100 hover:bg-blue-150" : i % 2 === 0 ? "hover:bg-muted/30" : "bg-muted/10 hover:bg-muted/30",
                                       !isSR ? "opacity-70" : ""
                                     )}
                                   >
                                     <td className="px-4 py-2 font-mono text-xs font-medium">{vi.piNumber}</td>
-                                    <td className="px-4 py-2 text-xs">{vi.vendorName}</td>
+                                    <td className="px-4 py-2 text-xs">
+                                      <div>{vi.vendorName}</div>
+                                      {vi.description && (
+                                        <div className="text-[10px] text-muted-foreground truncate max-w-[180px]">{vi.description}</div>
+                                      )}
+                                    </td>
                                     <td className="px-4 py-2 text-xs text-muted-foreground">{fmtDate(vi.piDate)}</td>
+                                    <td className="px-4 py-2">
+                                      <span className={cn(
+                                        "inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold",
+                                        vi.source === "expense"
+                                          ? "bg-violet-50 text-violet-800 border-violet-300"
+                                          : "bg-slate-50 text-slate-700 border-slate-300"
+                                      )}>
+                                        {vi.source === "expense" ? "Expense" : "PI"}
+                                      </span>
+                                    </td>
                                     <td className="px-4 py-2 text-xs">
                                       {isFX ? (
                                         <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold bg-amber-50 text-amber-800 border-amber-300">
@@ -779,13 +1212,13 @@ export default function GstF5Page() {
                                       {fmtAmt(vi.totalAmount)}
                                     </td>
                                     <td className="px-4 py-2 text-right font-mono text-xs font-semibold">
-                                      {fmtAmt(totSGD)}
+                                      {fmtAmt(vi.totalAmountSGD)}
                                     </td>
                                   </tr>
                                 );
                               })}
                               <tr className="bg-muted/30 font-semibold border-t-2">
-                                <td colSpan={6} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
+                                <td colSpan={7} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs">{fmtAmt(totalSRNetOrig)}</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-bold">{fmtAmt(totalSRNetSGD)}</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground">{fmtAmt(totalSRGstOrig)}</td>
@@ -795,9 +1228,11 @@ export default function GstF5Page() {
                               </tr>
                               {viOther.length > 0 && (
                                 <tr className="bg-amber-50 border-t">
-                                  <td colSpan={12} className="px-4 py-2 text-[10px] text-amber-700 flex items-center gap-1">
-                                    <Info className="h-3 w-3 shrink-0" />
-                                    {viOther.length} non-GST record{viOther.length !== 1 ? "s" : ""} (ZR / Exempt / Out-of-scope) — excluded from Box 5 &amp; Box 7 as no input tax is claimable.
+                                  <td colSpan={13} className="px-4 py-2 text-[10px] text-amber-700">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Info className="h-3 w-3 shrink-0" />
+                                      {viOther.length} non-GST record{viOther.length !== 1 ? "s" : ""} (ZR / Exempt / Out-of-scope / no GST) — excluded from Box 5 &amp; Box 7.
+                                    </span>
                                   </td>
                                 </tr>
                               )}
@@ -809,61 +1244,13 @@ export default function GstF5Page() {
                   </div>
                 );
               })()}
-
-              {/* Expenses with GST claimable → Box 5 + Box 7 */}
-              <div className="border rounded-lg overflow-hidden">
-                <button
-                  className="w-full flex items-center justify-between px-4 py-3 bg-muted/30 hover:bg-muted/50 text-sm font-medium transition-colors"
-                  onClick={() => setShowExpenses(v => !v)}
-                >
-                  <span>Confirmed Expenses (GST-claimable) contributing to Box 5 + Box 7 — {data.expenses.length} record{data.expenses.length !== 1 ? "s" : ""}</span>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-xs text-muted-foreground">Input GST S$ {fmtAmt(data.expenses.reduce((s, e) => s + e.gstAmount, 0))}</span>
-                    {showExpenses ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  </div>
-                </button>
-                {showExpenses && (
-                  <div className="overflow-x-auto">
-                    {data.expenses.length === 0 ? (
-                      <p className="text-sm text-muted-foreground text-center py-6">No GST-claimable expenses confirmed in this period.</p>
-                    ) : (
-                      <table className="w-full text-sm">
-                        <thead className="bg-muted/20 border-b">
-                          <tr>
-                            <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Vendor / Payee</th>
-                            <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Description</th>
-                            <th className="text-left px-4 py-2 text-xs font-semibold text-muted-foreground">Date</th>
-                            <th className="text-right px-4 py-2 text-xs font-semibold text-muted-foreground">Net (Box 5)</th>
-                            <th className="text-right px-4 py-2 text-xs font-semibold text-muted-foreground">GST (Box 7)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.expenses.map((exp, i) => (
-                            <tr key={exp.id} onClick={e => toggleRow(e, exp.id, selExp, setSelExp)} className={cn("border-b last:border-b-0 cursor-pointer select-none transition-colors", selExp.has(exp.id) ? "bg-blue-100 hover:bg-blue-150" : i % 2 === 0 ? "hover:bg-muted/30" : "bg-muted/10 hover:bg-muted/30")}>
-                              <td className="px-4 py-2 text-xs font-medium">{exp.vendorName}</td>
-                              <td className="px-4 py-2 text-xs text-muted-foreground max-w-[200px] truncate">{exp.description}</td>
-                              <td className="px-4 py-2 text-xs text-muted-foreground">{fmtDate(exp.expenseDate)}</td>
-                              <td className="px-4 py-2 text-right font-mono text-xs">{fmtAmt(exp.amount)}</td>
-                              <td className="px-4 py-2 text-right font-mono text-xs text-blue-700">{fmtAmt(exp.gstAmount)}</td>
-                            </tr>
-                          ))}
-                          <tr className="bg-muted/30 font-semibold border-t-2">
-                            <td colSpan={3} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
-                            <td className="px-4 py-2 text-right font-mono text-xs">{fmtAmt(data.expenses.reduce((s, e) => s + e.amount, 0))}</td>
-                            <td className="px-4 py-2 text-right font-mono text-xs text-blue-700">{fmtAmt(data.expenses.reduce((s, e) => s + e.gstAmount, 0))}</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
 
             {/* IRAS disclaimer */}
             <div className="rounded-md bg-muted/30 border px-4 py-3 text-xs text-muted-foreground">
-              <span className="font-semibold">Note:</span> Boxes 2, 3, and 5 are sourced from confirmed Income records with the matching GST treatment.
-              Box 5 and Box 7 include confirmed vendor invoices and expenses marked as GST-claimable (excluding salaries, CPF, non-GST suppliers, and disallowed expenses). Box 7 also includes any manual input tax posted to GL account 1110.
+              <span className="font-semibold">Note:</span> Box 1 and Box 6 include standard-rated sales invoices and confirmed Income vouchers.
+              Boxes 2 and 3 come from confirmed Income vouchers (zero-rated / exempt).
+              Box 5 and Box 7 include standard-rated vendor invoices and confirmed Expense vouchers with GST (excluding salaries, CPF, non-GST suppliers, and disallowed expenses).
               File your GST return at{" "}
               <a href="https://mytax.iras.gov.sg" target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">mytax.iras.gov.sg</a>.
             </div>

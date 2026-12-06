@@ -575,6 +575,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
         "3. Depreciation Schedule — track monthly and annual asset depreciation. " +
         "4. Asset Disposal — record asset sales or write-offs. " +
         "5. Disposal Report — view disposed asset summaries. " +
+        "6. Licenses — manage company licenses. " +
         "Which page would you like to open?",
     };
   }
@@ -592,7 +593,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
       path: "/payroll",
       folderReply:
         "Opened Payroll. Here are the available pages in Payroll: " +
-        "Payroll Runs, Payroll Config, IR8A / AIS, AIS Submission, and Employers (IR8A). " +
+        "Payroll Runs, Payroll Config, IR8A, and Employers (IR8A). " +
         "Which page would you like to open?",
     };
   }
@@ -619,7 +620,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
       path: "/accounting/chart-of-accounts",
       folderReply:
         "Opened Accounting. Here are the available pages in Accounting: " +
-        "Chart of Accounts, Journal Entries, General Ledger, Trial Balance, Balance Sheet, Profit & Loss, Cash Flow, Income, Expenses, GST F5, GST F7, GST IO, Withholding Tax, ECI, Form C-S, IRAS Audit File, AR Collections, AR Aging, Customer Statement, AP Payments, AP Aging, and Vendor Statement. " +
+        "Chart of Accounts, Journal Entries, General Ledger, Trial Balance, Balance Sheet, Profit & Loss, Cash Flow, Income, Expenses, GST F5, GST F7, Form C-S, IRAS Audit File, AR Collections, AR Aging, Customer Statement, AP Payments, AP Aging, and Vendor Statement. " +
         "Which page would you like to open?",
     };
   }
@@ -656,7 +657,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
     if (/\bpurchase\s*orders?\b|\bpurchase\s*ord(?:er)?s?\b|\bpo\b/.test(t)) return openNew("/purchase-orders/new");
     if (/\bdelivery\s*orders?\b/.test(t)) return openNew("/delivery-orders/new");
     if (/\bsales\s*orders?\b/.test(t)) return openNew("/sales-orders/new");
-    if (/\bcredit\s*notes?\b/.test(t)) return openNew("/credit-notes/new");
+    if (/\bcredit\s*notes?\b/.test(t)) return openNew("/manpower/customers/credit-notes/new");
     if (/\bdebit\s*notes?\b/.test(t)) return openNew("/debit-notes/new");
     if (/\b(grn|goods\s*received|goods\s*receipt(?:\s*notes?)?)\b/.test(t)) return openNew("/grn/new");
     if (/\bemployees?\b|\bstaff\b|\bperson\b/.test(t)) return openNew("/employees/new");
@@ -742,7 +743,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
   if (/\bpurchase\s*orders?\b/.test(t)) return { path: "/purchase-orders" };
   if (/\bdelivery\s*orders?\b/.test(t)) return { path: "/delivery-orders" };
   if (/\bsales\s*orders?\b/.test(t)) return { path: "/sales-orders" };
-  if (/\bcredit\s*notes?\b/.test(t)) return { path: "/credit-notes" };
+  if (/\bcredit\s*notes?\b/.test(t)) return { path: "/manpower/customers/credit-notes" };
   if (/\bdebit\s*notes?\b/.test(t)) return { path: "/debit-notes" };
   if (/\bpoint\s*of\s*sale\b|\bpos\b/.test(t)) return { path: "/point-of-sale" };
   if (/\bbill\s*of\s*materials\b|\bbom\b/.test(t)) return { path: "/bill-of-materials" };
@@ -785,9 +786,9 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
   if (/\bexpenses?\b/.test(t)) return { path: "/accounting/expenses" };
   if (/\bgst\s*f5\b/.test(t)) return { path: "/accounting/gst-f5" };
   if (/\bgst\s*f7\b/.test(t)) return { path: "/accounting/gst-f7" };
-  if (/\bgst\s*io\b/.test(t)) return { path: "/accounting/gst-io" };
-  if (/\b(withholding\s*tax|wht)\b/.test(t)) return { path: "/accounting/wht" };
-  if (/\beci\b/.test(t)) return { path: "/accounting/eci" };
+  if (/\bgst\s*io\b/.test(t)) return null;
+  if (/\b(withholding\s*tax|wht)\b/.test(t)) return null;
+  if (/\beci\b/.test(t)) return null;
   if (/\bform\s*c-?s\b/.test(t)) return { path: "/accounting/form-cs" };
   if (/\b(iras\s*audit\s*file|iaf)\b/.test(t)) return { path: "/accounting/iaf" };
   if (/\b(ar\s*collections?|receivables?)\b/.test(t)) return { path: "/accounting/ar" };
@@ -838,6 +839,8 @@ const PATH_LABELS: Record<string, string> = {
   "/proforma-invoices/new": "New Proforma Invoice",
   "/credit-notes": "Credit Notes",
   "/credit-notes/new": "New Credit Note",
+  "/manpower/customers/credit-notes": "Manpower Customer — Credit Note",
+  "/manpower/customers/credit-notes/new": "New Credit Note",
   "/debit-notes": "Debit Notes",
   "/debit-notes/new": "New Debit Note",
   "/point-of-sale": "Point of Sale",
@@ -865,7 +868,7 @@ const PATH_LABELS: Record<string, string> = {
   "/employees": "Employees",
   "/employees/new": "New Employee",
   "/payroll": "Payroll",
-  "/payroll/ir8a": "IR8A / AIS",
+  "/payroll/ir8a": "IR8A",
   "/payroll/ir8a/ais": "AIS Submission",
   "/payroll/ir8a/employers": "Employer's (IR8A)",
   "/manpower/suppliers/quotations": "Manpower Vendors — Quotation",

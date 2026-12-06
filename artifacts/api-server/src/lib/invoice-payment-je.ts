@@ -17,6 +17,7 @@ import { eq, and } from "drizzle-orm";
 import { ensureAccountsSeeded } from "./accounts-seed.js";
 import { isSingaporeCountry } from "./singapore.js";
 import { assertPeriodWritable } from "./financial-year.js";
+import { toSgdFixed } from "./exchange-rate.js";
 
 async function isSingapore(companyId: number): Promise<boolean> {
   const [co] = await db.select({ country: companiesTable.country })
@@ -42,6 +43,8 @@ export async function postARPaymentJE(
     paymentDate: string;
     amount: number | string;
     reference?: string | null;
+    currency?: string | null;
+    exchangeRate?: string | number | null;
   },
   invNumber: string,
   customerName: string,
@@ -74,7 +77,8 @@ export async function postARPaymentJE(
     return;
   }
 
-  const amount = parseFloat(String(payment.amount)).toFixed(2);
+  // Ledger is SGD-only — convert document-currency payment amounts
+  const amount = toSgdFixed(payment.amount, payment.currency, payment.exchangeRate);
   const ref    = payment.reference ? ` (Ref: ${payment.reference})` : "";
   const desc   = `Payment received — Invoice ${invNumber} — ${customerName}${ref}`;
 

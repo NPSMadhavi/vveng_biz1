@@ -53,6 +53,7 @@ const ProjectEdit    = lazy(() => import("@/pages/projects/edit"));
 const VoucherNew     = lazy(() => import("@/pages/projects/vouchers/new"));
 const VoucherView    = lazy(() => import("@/pages/projects/vouchers/view"));
 const VoucherEdit    = lazy(() => import("@/pages/projects/vouchers/edit"));
+const OrganizationsSitesPage = lazy(() => import("@/pages/projects/organizations-sites"));
 
 const ProformaInvoiceList = lazy(() => import("@/pages/proforma-invoices/list"));
 const ProformaInvoiceNew  = lazy(() => import("@/pages/proforma-invoices/new"));
@@ -119,6 +120,7 @@ const JournalEntriesList = lazy(() => import("@/pages/accounting/journal-entries
 const JournalEntryNew    = lazy(() => import("@/pages/accounting/journal-entry-new"));
 const JournalEntryView   = lazy(() => import("@/pages/accounting/journal-entry-view"));
 const ProfitLoss         = lazy(() => import("@/pages/accounting/profit-loss"));
+const IncomeExpenses     = lazy(() => import("@/pages/accounting/income-expenses"));
 const GstF5              = lazy(() => import("@/pages/accounting/gst-f5"));
 const ArAging            = lazy(() => import("@/pages/accounting/ar-aging"));
 const ApAging            = lazy(() => import("@/pages/accounting/ap-aging"));
@@ -132,9 +134,6 @@ const VendorStatement    = lazy(() => import("@/pages/accounting/vendor-statemen
 const GeneralLedger      = lazy(() => import("@/pages/accounting/general-ledger"));
 const CashFlowStatement  = lazy(() => import("@/pages/accounting/cash-flow"));
 const IafPage            = lazy(() => import("@/pages/accounting/iaf"));
-const GstIoListing       = lazy(() => import("@/pages/accounting/gst-io"));
-const WhtRegister        = lazy(() => import("@/pages/accounting/wht"));
-const EciPage            = lazy(() => import("@/pages/accounting/eci"));
 const FormCsPage         = lazy(() => import("@/pages/accounting/form-cs"));
 const BankReconciliation = lazy(() => import("@/pages/accounting/bank-reconciliation"));
 const ExpensesList       = lazy(() => import("@/pages/accounting/expenses"));
@@ -192,6 +191,8 @@ const ROUTE_TITLES: Record<string, string> = {
   "/manpower/customers/sales-orders": "Sales Order",
   "/manpower/customers/timesheets": "Time Sheet Management",
   "/manpower/customers/tax-invoices": "Tax Invoice",
+  "/manpower/customers/credit-notes/new": "New Credit Note",
+  "/manpower/customers/credit-notes": "Credit Note",
   "/purchase-quotations": "Purchase Quotations",
   "/purchase-orders": "Purchase Orders",
   "/quotations": "Quotations",
@@ -226,6 +227,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/vendor-invoices/new": "New Vendor Invoice",
   "/vendor-invoices/:id/edit": "Edit Vendor Invoice",
   "/projects": "Projects",
+  "/projects/organizations-sites": "Customer & Sites",
   "/vendors": "Vendors",
   "/customers": "Customers",
   "/sales-persons": "Sales Persons",
@@ -243,7 +245,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/employees": "Employees",
   "/employees/new": "Create Employee",
   "/payroll": "Payroll",
-  "/payroll/ir8a": "IR8A / AIS",
+  "/payroll/ir8a": "IR8A",
   "/payroll/ir8a/ais": "AIS Submission",
   "/payroll/ir8a/employers": "Employer's (IR8A)",
   "/payroll/config/new": "Add Payroll Configuration",
@@ -252,6 +254,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/accounting/bank-reconciliation": "Bank Reconciliation",
   "/accounting/journal-entries": "Journal Entries",
   "/accounting/profit-loss": "Profit & Loss",
+  "/accounting/income-expenses": "Income & Expenses",
   "/accounting/cash-flow": "Cash Flow Statement",
   "/accounting/iaf": "IRAS Audit File (IAF)",
   "/accounting/gst-f5": "GST F5 Return",
@@ -439,6 +442,7 @@ function Router() {
           <Route path="/payroll">{() => <ProtectedRoute component={PayrollPage} module="payroll" />}</Route>
 
           {/* Projects & Vouchers */}
+          <Route path="/projects/organizations-sites">{() => <ProtectedRoute component={OrganizationsSitesPage} />}</Route>
           <Route path="/projects">{() => <ProtectedRoute component={ProjectList} module="projects" />}</Route>
           <Route path="/projects/new">{() => <ProtectedRoute component={ProjectNew} module="projects" />}</Route>
           <Route path="/projects/:id/edit">{() => <ProtectedRoute component={ProjectEdit} module="projects" />}</Route>
@@ -535,6 +539,10 @@ function Router() {
           <Route path="/manpower/customers/tax-invoices/:id/edit">{() => <ProtectedRoute component={InvoiceEdit} />}</Route>
           <Route path="/manpower/customers/tax-invoices/:id">{() => <ProtectedRoute component={InvoiceView} />}</Route>
           <Route path="/manpower/customers/tax-invoices">{() => <ProtectedRoute component={InvoiceList} />}</Route>
+          <Route path="/manpower/customers/credit-notes/new">{() => <ProtectedRoute component={CreditNoteNew} module="credit_notes" />}</Route>
+          <Route path="/manpower/customers/credit-notes/:id/edit">{() => <ProtectedRoute component={CreditNoteEdit} module="credit_notes" />}</Route>
+          <Route path="/manpower/customers/credit-notes/:id">{() => <ProtectedRoute component={CreditNoteView} module="credit_notes" />}</Route>
+          <Route path="/manpower/customers/credit-notes">{() => <ProtectedRoute component={CreditNoteList} module="credit_notes" />}</Route>
 
           {/* Point of Sale */}
           <Route path="/point-of-sale/reports/closing">{() => <ProtectedRoute component={PosSalesReportPage} />}</Route>
@@ -588,11 +596,12 @@ function Router() {
           <Route path="/accounting/journal-entries/:id">{() => <ProtectedRoute component={JournalEntryView} />}</Route>
           <Route path="/accounting/journal-entries">{() => <ProtectedRoute component={JournalEntriesList} />}</Route>
           <Route path="/accounting/profit-loss">{() => <ProtectedRoute component={ProfitLoss} />}</Route>
+          <Route path="/accounting/income-expenses">{() => <ProtectedRoute component={IncomeExpenses} anyOf={["accounting_pl", "accounting_income", "accounting_expenses"]} />}</Route>
           <Route path="/accounting/cash-flow">{() => <ProtectedRoute component={CashFlowStatement} />}</Route>
           <Route path="/accounting/iaf">{() => <ProtectedRoute component={IafPage} />}</Route>
-          <Route path="/accounting/gst-io">{() => <ProtectedRoute component={GstIoListing} />}</Route>
-          <Route path="/accounting/wht">{() => <ProtectedRoute component={WhtRegister} />}</Route>
-          <Route path="/accounting/eci">{() => <ProtectedRoute component={EciPage} />}</Route>
+          <Route path="/accounting/gst-io">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/accounting/wht">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/accounting/eci">{() => <Redirect to="/dashboard" />}</Route>
           <Route path="/accounting/form-cs">{() => <ProtectedRoute component={FormCsPage} />}</Route>
           <Route path="/accounting/gst-f5">{() => <ProtectedRoute component={GstF5} />}</Route>
           <Route path="/accounting/ar">{() => <ProtectedRoute component={ArCollections} />}</Route>
@@ -674,12 +683,12 @@ function Router() {
           <Route path="/accounting_gst_f5">{() => <Redirect to="/accounting/gst-f5" />}</Route>
           <Route path="/gst-f7">{() => <Redirect to="/accounting/gst-f7" />}</Route>
           <Route path="/accounting_gst_f7">{() => <Redirect to="/accounting/gst-f7" />}</Route>
-          <Route path="/gst-io">{() => <Redirect to="/accounting/gst-io" />}</Route>
-          <Route path="/accounting_gst_io">{() => <Redirect to="/accounting/gst-io" />}</Route>
-          <Route path="/wht">{() => <Redirect to="/accounting/wht" />}</Route>
-          <Route path="/accounting_wht">{() => <Redirect to="/accounting/wht" />}</Route>
-          <Route path="/eci">{() => <Redirect to="/accounting/eci" />}</Route>
-          <Route path="/accounting_eci">{() => <Redirect to="/accounting/eci" />}</Route>
+          <Route path="/gst-io">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/accounting_gst_io">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/wht">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/accounting_wht">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/eci">{() => <Redirect to="/dashboard" />}</Route>
+          <Route path="/accounting_eci">{() => <Redirect to="/dashboard" />}</Route>
           <Route path="/form-cs">{() => <Redirect to="/accounting/form-cs" />}</Route>
           <Route path="/accounting_formcs">{() => <Redirect to="/accounting/form-cs" />}</Route>
           <Route path="/iaf">{() => <Redirect to="/accounting/iaf" />}</Route>

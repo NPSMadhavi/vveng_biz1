@@ -288,6 +288,12 @@ export function isPayslipMonthSelectable(
   return true;
 }
 
+/** Create Payroll saves draft/pending snapshots; only Process Payroll finalizes. */
+export function isFinalizedPayrollStatus(status: unknown): boolean {
+  const normalized = String(status || "").toLowerCase();
+  return normalized === "processed" || normalized === "paid";
+}
+
 export function getProcessedMonthsForEmployee(
   employeeDbId: number,
   year: number,
@@ -298,6 +304,7 @@ export function getProcessedMonthsForEmployee(
     const hasRecord = records.some(
       (record) =>
         Number(record.employeeId) === Number(employeeDbId) &&
+        isFinalizedPayrollStatus(record.status) &&
         payPeriodOverlapsMonth(record.payPeriodStart, record.payPeriodEnd, year, m)
     );
     if (hasRecord) months.push(m);
@@ -323,7 +330,8 @@ export function isPayrollProcessedForPeriod(
   payPeriodStart: string,
   payPeriodEnd: string
 ) {
-  return Boolean(findPayrollRecordForPeriod(employeeDbId, records, payPeriodStart, payPeriodEnd));
+  const record = findPayrollRecordForPeriod(employeeDbId, records, payPeriodStart, payPeriodEnd);
+  return Boolean(record && isFinalizedPayrollStatus(record.status));
 }
 
 function normalizePayrollComponentMap(value: unknown): string {
@@ -426,7 +434,8 @@ export function resolveBatchPayrollStatus(
       payPeriodStart,
       payPeriodEnd
     );
-    if (!existing) {
+    // Draft/pending Create Payroll snapshots still need Process Payroll.
+    if (!existing || !isFinalizedPayrollStatus(existing.status)) {
       pendingConfigIds.push(config.id);
     } else if (hasPayrollDataChanged(config, existing, 0)) {
       changedConfigIds.push(config.id);

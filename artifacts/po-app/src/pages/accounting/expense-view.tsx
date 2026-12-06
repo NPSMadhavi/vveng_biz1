@@ -23,6 +23,7 @@ interface Expense {
   category: string;
   accountId?: number | null;
   amount: string;
+  gstTreatment?: string;
   gstAmount: string;
   gstClaimable: boolean;
   isDeductible: boolean;
@@ -37,6 +38,20 @@ interface Expense {
   createdAt: string;
   updatedAt: string;
 }
+
+const GST_LABELS: Record<string, string> = {
+  standard_rated: "Standard-Rated (9%)",
+  zero_rated:     "Zero-Rated (0%)",
+  exempt:         "Exempt",
+  out_of_scope:   "Out of Scope",
+};
+
+const GST_BOX: Record<string, string> = {
+  standard_rated: "→ GST F5 Box 5 & Box 7",
+  zero_rated:     "→ Not reported in GST F5 (no input tax)",
+  exempt:         "→ Not reported in GST F5 (no input tax)",
+  out_of_scope:   "→ Not reported in GST F5",
+};
 
 interface Account {
   id: number;
@@ -313,6 +328,13 @@ export default function ExpenseView() {
                 <span className="font-mono font-medium">{expense.currency} {netAmount.toLocaleString("en-SG", { minimumFractionDigits: 2 })}</span>
               </div>
               <Separator />
+              <div className="flex justify-between items-start gap-3">
+                <span className="text-muted-foreground">GST Treatment</span>
+                <span className="text-right">
+                  <span className="block font-medium">{GST_LABELS[expense.gstTreatment ?? "standard_rated"] ?? expense.gstTreatment}</span>
+                  <span className="block text-xs text-muted-foreground">{GST_BOX[expense.gstTreatment ?? "standard_rated"]}</span>
+                </span>
+              </div>
               <div className="flex justify-between items-center">
                 <span className="text-muted-foreground">GST Input Tax</span>
                 <Badge variant="outline" className={expense.gstClaimable ? "text-blue-700 border-blue-300" : "text-muted-foreground"}>

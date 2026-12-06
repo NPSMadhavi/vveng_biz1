@@ -30,6 +30,7 @@ interface ExpenseForm {
   category: string;
   accountId: number | null;
   amount: string;
+  gstTreatment: string;
   gstAmount: string;
   gstClaimable: boolean;
   isDeductible: boolean;
@@ -41,6 +42,13 @@ interface ExpenseForm {
   receiptMimeType: string;
   status: string;
 }
+
+const GST_OPTIONS = [
+  { value: "standard_rated", label: "Standard-Rated (9%)" },
+  { value: "zero_rated",     label: "Zero-Rated (0%)" },
+  { value: "exempt",         label: "Exempt" },
+  { value: "out_of_scope",   label: "Out of Scope" },
+];
 
 const PAYMENT_METHODS = [
   { value: "bank_transfer", label: "Bank Transfer" },
@@ -120,6 +128,7 @@ export default function ExpenseEdit() {
       category: "",
       accountId: null,
       amount: "",
+      gstTreatment: "standard_rated",
       gstAmount: "",
       gstClaimable: false,
       isDeductible: true,
@@ -154,6 +163,7 @@ export default function ExpenseEdit() {
       category: expense.category,
       accountId: resolvedAccountId,
       amount: String(expense.amount),
+      gstTreatment: expense.gstTreatment ?? "standard_rated",
       gstAmount: String(expense.gstAmount),
       gstClaimable: expense.gstClaimable,
       isDeductible: expense.isDeductible,
@@ -170,11 +180,13 @@ export default function ExpenseEdit() {
 
   const accountId = watch("accountId");
   const gstClaimable = watch("gstClaimable");
+  const gstTreatment = watch("gstTreatment");
   const isDeductible = watch("isDeductible");
   const deductiblePct = watch("deductiblePct");
   const amount = watch("amount");
   const gstAmount = watch("gstAmount");
   const currency = watch("currency");
+  const isStandardRated = gstTreatment === "standard_rated";
 
   function round2(n: number) {
     return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -190,9 +202,9 @@ export default function ExpenseEdit() {
     return { gross: grossCents / 100, gst: gstCents / 100, net: netCents / 100 };
   }
 
-  function syncGst(netAmount: string, claimable: boolean) {
+  function syncGst(netAmount: string, claimable: boolean, treatment = gstTreatment) {
     const net = parseFloat(netAmount);
-    if (claimable && !isNaN(net) && net > 0) {
+    if (treatment === "standard_rated" && claimable && !isNaN(net) && net > 0) {
       setValue("gstAmount", ((net * gstRate) / 100).toFixed(2));
       return;
     }
@@ -218,11 +230,12 @@ export default function ExpenseEdit() {
       return;
     }
     setValue("amount", cleaned);
-    syncGst(cleaned, gstClaimable);
+    syncGst(cleaned, gstClaimable, gstTreatment);
   }
 
   function onIncludingTaxChange(checked: boolean) {
     if (checked) {
+      if (!isStandardRated) setValue("gstTreatment", "standard_rated");
       const gross = amount;
       setGrossText(gross);
       setShowIncludingTax(true);
@@ -233,7 +246,7 @@ export default function ExpenseEdit() {
     setShowIncludingTax(false);
     setGrossText("");
     setValue("amount", gross);
-    syncGst(gross, gstClaimable);
+    syncGst(gross, gstClaimable, gstTreatment);
   }
 
   function onGstClaimableChange(checked: boolean) {
@@ -242,7 +255,26 @@ export default function ExpenseEdit() {
       applyInclusive(grossText || amount);
       return;
     }
-    syncGst(amount, checked);
+    const treatment = checked && !isStandardRated ? "standard_rated" : gstTreatment;
+    if (checked && !isStandardRated) setValue("gstTreatment", "standard_rated");
+    if (!checked) { setValue("gstAmount", ""); return; }
+    syncGst(amount, checked, treatment);
+  }
+
+  function onGstTreatmentChange(v: string) {
+    setValue("gstTreatment", v);
+    if (v !== "standard_rated") {
+      setShowIncludingTax(false);
+      setGrossText("");
+      setValue("gstClaimable", false);
+      setValue("gstAmount", "");
+      return;
+    }
+    if (showIncludingTax) {
+      applyInclusive(grossText || amount);
+      return;
+    }
+    syncGst(amount, gstClaimable, v);
   }
 
   const onReceiptChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -410,7 +442,7 @@ export default function ExpenseEdit() {
                 <div className="space-y-1.5">
                   <Label htmlFor="gstAmount" className="flex min-h-6 items-center leading-none">
                     GST Amount
-                    {(gstClaimable || showIncludingTax) && <span className="ml-1 text-xs text-muted-foreground font-normal">(auto @ {gstRate}%)</span>}
+                    {(showIncludingTax || (gstClaimable && isStandardRated)) && <span className="ml-1 text-xs text-muted-foreground font-normal">(auto @ {gstRate}%)</span>}
                   </Label>
                   <Input
                     id="gstAmount"
@@ -418,9 +450,39 @@ export default function ExpenseEdit() {
                     placeholder="0.00"
                     value={gstAmount}
                     onChange={e => setValue("gstAmount", numericOnly(e.target.value))}
-                    className={cn("[appearance:textfield]", (gstClaimable || showIncludingTax) && "bg-muted/50 text-muted-foreground")}
-                    readOnly={gstClaimable || showIncludingTax}
+                    className={cn("[appearance:textfield]", (showIncludingTax || (gstClaimable && isStandardRated)) && "bg-muted/50 text-muted-foreground")}
+                    readOnly={showIncludingTax || (gstClaimable && isStandardRated)}
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>GST Treatment</Label>
+                  <Select value={gstTreatment} onValueChange={onGstTreatmentChange}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {GST_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Deductible Percentage</Label>
+                  <Select
+                    value={String(deductiblePct)}
+                    onValueChange={v => setValue("deductiblePct", parseInt(v))}
+                    disabled={!isDeductible}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="100">100% — Fully deductible</SelectItem>
+                      <SelectItem value="50">50% — Entertainment (S14C)</SelectItem>
+                      <SelectItem value="0">0% — Non-deductible</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
@@ -439,22 +501,6 @@ export default function ExpenseEdit() {
                     <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
                   </div>
                   <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label>Deductible Percentage</Label>
-                  <Select
-                    value={String(deductiblePct)}
-                    onValueChange={v => setValue("deductiblePct", parseInt(v))}
-                    disabled={!isDeductible}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="100">100% — Fully deductible</SelectItem>
-                      <SelectItem value="50">50% — Entertainment (S14C)</SelectItem>
-                      <SelectItem value="0">0% — Non-deductible</SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
               </div>
             </CardContent>

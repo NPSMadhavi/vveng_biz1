@@ -38,7 +38,6 @@ import {
   Search,
   Download,
   CheckCircle2,
-  Send,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
@@ -65,20 +64,42 @@ type PayrollConfigRow = Ir8aPayrollConfigRow;
 function formDataFor(
   line: Ir8aLine,
   year: number,
-  company: { name?: string | null; registrationNo?: string | null; address?: string | null } | null,
-  employer?: { employerName?: string | null; uen?: string | null; address?: string | null; signatoryName?: string | null; designation?: string | null; declarationDate?: string | null; signature?: string | null } | null,
+  company: {
+    name?: string | null;
+    registrationNo?: string | null;
+    address?: string | null;
+    phone?: string | null;
+    email?: string | null;
+  } | null,
+  employer?: {
+    employerName?: string | null;
+    uen?: string | null;
+    address?: string | null;
+    signatoryName?: string | null;
+    designation?: string | null;
+    declarationDate?: string | null;
+    signature?: string | null;
+  } | null,
 ): Ir8aOfficialFormData {
+  const emp = line.employee;
+  const bank =
+    [emp.bankName, emp.bankAccount].map((v) => String(v || "").trim()).filter(Boolean).join(" — ") || "";
+  const employerContact = [company?.phone?.trim(), company?.email?.trim()].filter(Boolean).join(" / ");
   return {
     year,
-    employerName: employer?.employerName?.trim() || company?.name?.trim() || "—",
-    employerUen: employer?.uen?.trim() || company?.registrationNo?.trim() || "—",
-    employerAddress: employer?.address?.trim() || company?.address?.trim() || "—",
-    employeeName: line.employee.name?.trim() || "—",
-    nric: line.employee.nricNumber?.trim() || "—",
-    designation: line.employee.designation?.trim() || "—",
-    commencement: line.employee.joinDate || null,
+    employerName: employer?.employerName?.trim() || company?.name?.trim() || "",
+    employerUen: employer?.uen?.trim() || company?.registrationNo?.trim() || "",
+    employerAddress: employer?.address?.trim() || company?.address?.trim() || "",
+    employerContact,
+    employeeName: emp.name?.trim() || "",
+    nric: emp.nricNumber?.trim() || emp.passportNumber?.trim() || "",
+    dateOfBirth: emp.dateOfBirth || null,
+    gender: emp.gender?.trim() || "",
+    residentialAddress: emp.address?.trim() || "",
+    designation: emp.designation?.trim() || "",
+    commencement: emp.joinDate || null,
     cessation: null,
-    bank: "—",
+    bank,
     grossSalary: line.grossSalary,
     bonus: line.bonus,
     directorsFees: line.directorsFees,
@@ -92,8 +113,9 @@ function formDataFor(
     shareOption: line.shareOption,
     retirementBenefits: line.retirementBenefits,
     incomeTaxBorne: line.incomeTaxBorneByEmployee,
-    signatoryName: employer?.signatoryName?.trim() || "—",
-    signatoryDesignation: employer?.designation?.trim() || "—",
+    incomeTaxBorneByEmployer: false,
+    signatoryName: employer?.signatoryName?.trim() || "",
+    signatoryDesignation: employer?.designation?.trim() || "",
     declarationDate: employer?.declarationDate || "",
     signature: employer?.signature || "",
   };
@@ -103,9 +125,10 @@ export default function Ir8aPage() {
   const { selectedCompany } = useAuth();
   const [, setLocation] = useLocation();
   const workingYear = useWorkingYearBounds();
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(new Date().getFullYear() + 1));
   useEffect(() => {
-    if (workingYear.active) setYear(String(workingYear.year));
+    // FY / payroll calendar year N → IRAS Year of Assessment N+1
+    if (workingYear.active) setYear(String(workingYear.year + 1));
   }, [workingYear.active, workingYear.year]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -141,15 +164,17 @@ export default function Ir8aPage() {
   });
 
   const assessmentYear = Number(year);
+  // IRAS: Year of Assessment N covers employment income for calendar year N-1.
+  const incomeYear = assessmentYear > 0 ? assessmentYear - 1 : 0;
   const visibleEmployees = employees;
   const lines = useMemo(
     () => visibleEmployees.map((employee) => {
       const config = payrollConfigs.find(
         (item) => Number(item.employeeId) === Number(employee.id) && item.isActive !== false,
       ) || payrollConfigs.find((item) => Number(item.employeeId) === Number(employee.id));
-      return buildIr8aLine(employee, payrollRecords, config, assessmentYear, submittedIds.includes(employee.id));
+      return buildIr8aLine(employee, payrollRecords, config, incomeYear, submittedIds.includes(employee.id));
     }),
-    [visibleEmployees, payrollRecords, payrollConfigs, assessmentYear, submittedIds],
+    [visibleEmployees, payrollRecords, payrollConfigs, incomeYear, submittedIds],
   );
   const linesRef = useRef(lines);
   linesRef.current = lines;
@@ -229,23 +254,8 @@ export default function Ir8aPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">IR8A – Employment Income Declaration</h1>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-sm text-[#6B7280]">Year of Assessment</span>
-          <Select value={year} onValueChange={setYear}>
-            <SelectTrigger className="h-10 w-[110px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[2024, 2025, 2026, 2027, 2028].map((value) => (
-                <SelectItem key={value} value={String(value)}>{value}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">IR8A – Employment Income Declaration</h1>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -267,27 +277,34 @@ export default function Ir8aPage() {
                 className="h-10 pl-9"
               />
             </div>
-            <Button
-              type="button"
-              onClick={() => setLocation(`/payroll/ir8a/ais?year=${encodeURIComponent(year)}`)}
-              className="h-10 gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-medium shrink-0 shadow-sm"
-            >
-              <Send className="h-4 w-4" />
-              AIS Submission
-            </Button>
           </div>
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="h-10 w-[150px] shrink-0">
-              <SelectValue placeholder="All Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="Ready">Ready</SelectItem>
-              <SelectItem value="Check">Check</SelectItem>
-              <SelectItem value="Pending">Pending</SelectItem>
-              <SelectItem value="Submitted">Submitted</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border-2 border-[#2563EB] bg-[#EFF6FF] px-3 py-1.5 shadow-sm">
+              <span className="text-sm font-semibold text-[#1D4ED8]">Year of Assessment</span>
+              <Select value={year} onValueChange={setYear}>
+                <SelectTrigger className="h-9 w-[108px] border-[#93C5FD] bg-white font-bold text-[#1D4ED8] shadow-none focus:ring-[#2563EB]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[2024, 2025, 2026, 2027, 2028].map((value) => (
+                    <SelectItem key={value} value={String(value)}>{value}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="h-10 w-[150px] shrink-0">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="Ready">Ready</SelectItem>
+                <SelectItem value="Check">Check</SelectItem>
+                <SelectItem value="Pending">Pending</SelectItem>
+                <SelectItem value="Submitted">Submitted</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -417,7 +434,7 @@ export default function Ir8aPage() {
                       rows={[
                         { label: "Name", value: selected.employee.name || "—" },
                         { label: "NRIC / FIN", value: selected.employee.nricNumber || "—" },
-                        { label: "Employee ID", value: selected.employee.employeeId || "—" },
+                        { label: "Employee ID", value: String(selected.employee.employeeId || "—") },
                         { label: "Designation", value: selected.employee.designation || "—" },
                       ]}
                     />
@@ -443,16 +460,6 @@ export default function Ir8aPage() {
                         onClick={startGenerate}
                       >
                         <FileText className="h-4 w-4" /> Generate IR8A
-                      </Button>
-                      <Button
-                        type="button"
-                        className="w-full justify-center gap-2 bg-emerald-600 hover:bg-emerald-700"
-                        onClick={() => {
-                          setSelectedId(null);
-                          setLocation(`/payroll/ir8a/ais?year=${encodeURIComponent(year)}`);
-                        }}
-                      >
-                        <Send className="h-4 w-4" /> Submit AIS
                       </Button>
                     </div>
                     <Section title="Validation" source="" tone="amber">

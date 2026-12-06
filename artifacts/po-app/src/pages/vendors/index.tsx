@@ -37,7 +37,6 @@ import {
   ManagementIconAction,
 } from "@/operations-8june/components/layout/ManagementPageUI";
 import { CountrySelect } from "@/operations-8june/components/forms/CountrySelect";
-import { PartyUsageField } from "@/components/party-usage-field";
 import type { PartyUsage } from "@/lib/party-usage";
 import { SingaporePhoneInput } from "@/components/singapore-phone-input";
 import { formatSingaporePhoneForApi, parseSingaporePhoneDigits } from "@/lib/singapore-phone";
@@ -462,10 +461,6 @@ export default function VendorsPage() {
               </div>
             </div>
 
-            <PartyUsageField
-              value={form.usageType === "manpower" ? "manpower" : "general"}
-              onChange={(usageType) => setField("usageType", usageType)}
-            />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Contact Person</Label>
