@@ -113,7 +113,7 @@ router.post("/credit-notes", async (req, res): Promise<void> => {
     refInvNumber, soId, soNumber, reason, issueDate, currency,
     paymentTerms, notes, isPrivate,
     items, subtotal, discountAmount, taxRate, tax, totalAmount,
-    status,
+    status, manpowerDetails,
   } = req.body;
 
   if (!customerName?.trim()) { res.status(400).json({ error: "Customer name is required" }); return; }
@@ -143,6 +143,7 @@ router.post("/credit-notes", async (req, res): Promise<void> => {
     tax: String(tax ?? 0),
     totalAmount: String(totalAmount ?? 0),
     status: status === "confirmed" ? "confirmed" : "draft",
+    manpowerDetails: manpowerDetails && typeof manpowerDetails === "object" ? manpowerDetails : null,
     createdBy: userId,
   }).returning();
 
@@ -216,7 +217,7 @@ router.put("/credit-notes/:id", async (req, res): Promise<void> => {
     refInvNumber, reason, issueDate, currency,
     paymentTerms, notes, isPrivate,
     items, subtotal, discountAmount, taxRate, tax, totalAmount,
-    status,
+    status, manpowerDetails,
   } = req.body;
 
   const companyId = existing.companyId;
@@ -239,6 +240,9 @@ router.put("/credit-notes/:id", async (req, res): Promise<void> => {
     tax: tax !== undefined ? String(tax) : existing.tax,
     totalAmount: totalAmount !== undefined ? String(totalAmount) : existing.totalAmount,
     status: status ?? existing.status,
+    manpowerDetails: manpowerDetails !== undefined
+      ? (manpowerDetails && typeof manpowerDetails === "object" ? manpowerDetails : null)
+      : existing.manpowerDetails ?? null,
   }).where(eq(creditNotesTable.id, id)).returning();
 
   if (customerName) await upsertCustomer(companyId, customerName, customerAddress, contactPerson, contactEmail);

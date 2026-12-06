@@ -169,17 +169,10 @@ export async function syncVendorInvoiceStock(params: {
       params.vendorInvoiceId,
     );
 
-    // Lines have qty but none mapped to a stock item / warehouse → fail loudly
-    const hasQtyLines = (params.items || []).some((it) => {
-      if (it?.type === "section") return false;
-      return toQty(it.qty) > 0;
-    });
+    // No stock-linked lines (e.g. manpower / service invoices) and nothing
+    // previously posted → skip Item Master. Goods lines that resolve to a
+    // stock item still update warehouse qty via sync below.
     if (desiredLines.length === 0 && previouslyApplied.length === 0) {
-      if (hasQtyLines) {
-        throw new Error(
-          "Could not update Item Master stock — select stock items from Item Master picker (with warehouse) on each line.",
-        );
-      }
       return;
     }
 

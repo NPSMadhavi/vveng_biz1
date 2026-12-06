@@ -18,6 +18,7 @@
     "@types/nodemailer": "^8.0.0",
     "@workspace/api-zod": "*",
     "@workspace/db": "*",
+    "@workspace/gst-sg": "*",
     "@workspace/integrations-openai-ai-server": "*",
     "archiver": "^7.0.1",
     "bcryptjs": "^3.0.3",

@@ -2,8 +2,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
+import { useDocNav } from "@/lib/doc-nav";
+import { applyManpowerScopeToPayload, isManpowerPath } from "@/lib/doc-manpower";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -119,7 +120,8 @@ function mapInvoiceItemsToCn(items: any[]): FormValues["items"] {
 }
 
 export default function CreditNoteNew() {
-  const [, setLocation] = useLocation();
+  const { location, setLocation } = useDocNav();
+  const isManpower = isManpowerPath(location);
   const { toast } = useToast();
   const { selectedCompany } = useAuth();
   const qc = useQueryClient();
@@ -250,16 +252,17 @@ export default function CreditNoteNew() {
     const values = form.getValues();
     setSubmitting(true);
     try {
+      const payload = applyManpowerScopeToPayload({
+        ...values,
+        items: values.items.map((item) => ({
+          ...item,
+          amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
+        })),
+        subtotal, tax, totalAmount: total, status,
+      }, isManpower);
       const r = await fetch("/api/credit-notes", {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({
-          ...values,
-          items: values.items.map((item, idx) => ({
-            ...item,
-            amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
-          })),
-          subtotal, tax, totalAmount: total, status,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "Failed"); }
       const doc = await r.json();

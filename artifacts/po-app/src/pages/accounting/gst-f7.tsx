@@ -287,7 +287,7 @@ export default function GstF7Page() {
                             <td className={cn("px-4 py-3", isB8 ? "font-bold" : "font-medium")}>{BOX_LABELS[n]}</td>
                             <td className="text-right px-4 py-3 font-mono text-sm tabular-nums text-muted-foreground">{fmtAmt(orig)}</td>
                             <td className="text-right px-4 py-3 font-mono text-sm tabular-nums">{fmtAmt(amd)}</td>
-                            <td className={cn("text-right px-4 py-3 font-mono tabular-nums font-semibold", isB8 ? "text-base" : "text-sm", !hasDiff ? "text-muted-foreground/40" : diff > 0 ? "text-amber-700" : "text-emerald-700")}>
+                            <td className={cn("text-right px-4 py-3 font-mono tabular-nums font-semibold text-gray-900", isB8 ? "text-base" : "text-sm", !hasDiff && "text-muted-foreground/40")}>
                               {hasDiff ? (diff > 0 ? `+${fmtAmt(diff)}` : `−${fmtAmt(diff)}`) : "—"}
                             </td>
                           </tr>
@@ -300,9 +300,7 @@ export default function GstF7Page() {
                   <tr className="bg-[#1a365d] text-white">
                     <td colSpan={4} className="px-4 py-3 text-xs font-bold uppercase tracking-wider opacity-70">Net Adjustment (Box 8 difference)</td>
                     <td className={cn("text-right px-4 py-3 font-mono text-base font-bold tabular-nums",
-                      (data.delta.box8 ?? 0) > 0.005 ? "text-amber-300"
-                      : (data.delta.box8 ?? 0) < -0.005 ? "text-emerald-300"
-                      : "text-white/40"
+                      Math.abs(data.delta.box8 ?? 0) < 0.005 ? "text-white/40" : "text-white"
                     )}>
                       {Math.abs(data.delta.box8 ?? 0) < 0.005
                         ? "No change"

@@ -49,6 +49,7 @@ export type Timesheet = {
   remarks: string;
   submittedBy: string;
   approvedBy?: string;
+  supervisorSignature?: string;
   status: TimesheetStatus;
   sentTo: string;
   approvalToken?: string;

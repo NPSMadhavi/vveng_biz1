@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { Download, Loader2, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generateVendorStatement_PDF } from "@/lib/pdf";
+import { EmailSendDialog } from "@/components/email-send-dialog";
 
 interface VendorEntry {
   id: number;
@@ -107,10 +108,28 @@ export default function VendorStatementPage() {
           <h1 className="text-2xl font-bold text-[#2563EB]">Vendor Statement</h1>
         </div>
         {vendor && data && data.entries.length > 0 && (
-          <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading}>
-            {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-            Download PDF Statement
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading}>
+              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+              Download PDF Statement
+            </Button>
+            <EmailSendDialog
+              triggerSize="sm"
+              triggerLabel="Email"
+              defaultSubject={`Vendor Statement — ${vendor} | ${(selectedCompany as any)?.name || "Company"}`}
+              defaultBody={`Dear ${vendor},\n\nPlease find attached your Vendor Statement${from || to ? ` for the period ${from || "…"} to ${to || "…"}` : ""}.\n\nThank you.`}
+              pdfFilename={`Vendor_Statement_${vendor.replace(/[^\w.-]+/g, "_")}.pdf`}
+              generatePdf={async () => {
+                const content = await generateVendorStatement_PDF(
+                  selectedCompany as any, vendor, from || null, to || null,
+                  data.entries, { totalBilled: data.totalBilled, totalPaid: data.totalPaid, balance: data.balance },
+                  { returnBase64: true },
+                );
+                if (typeof content !== "string" || !content) throw new Error("Could not generate Vendor Statement PDF.");
+                return content;
+              }}
+            />
+          </div>
         )}
       </div>
 

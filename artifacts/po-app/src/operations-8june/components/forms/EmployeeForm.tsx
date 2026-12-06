@@ -29,6 +29,7 @@ import { isBefore, format } from "date-fns";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { Users, FileText, Plus, Trash2, User, Upload, Camera, KeyRound, Copy, Check, ShieldCheck, Mail, AlertTriangle, Eye, Download, MapPin } from "lucide-react";
 import { GoogleMapsPreview } from "@/components/google-maps-location-picker";
+import { hasValidCoordinates, parseCoordinate } from "@/lib/google-maps";
 import {
   EmployeeScanFile,
   EmployeeUploadedDocuments,
@@ -719,6 +720,18 @@ export default function EmployeeForm({
   const [assignToDate, setAssignToDate] = useState<string>("");
   const [assignSaving, setAssignSaving] = useState(false);
   const [historyViewOpen, setHistoryViewOpen] = useState(false);
+
+  // Sites linked to organizations for the selected customer
+  const { data: orgSitesForCustomer = [] } = useQuery<any[]>({
+    queryKey: ["/api/sites", "customer", assignCustomerId],
+    queryFn: async () => {
+      if (!assignCustomerId || assignCustomerId === "") return [];
+      const res = await fetch(`/api/sites?customerId=${assignCustomerId}`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!assignCustomerId && assignCustomerId !== "",
+  });
 
   const openAssignCustomerDialog = () => {
     if (activeAssignment) {
@@ -1924,6 +1937,8 @@ export default function EmployeeForm({
                 <DialogTitle>Assigned to Customer</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 py-2">
+
+                {/* ── 1. Select Customer ── */}
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">Select Customer *</label>
                   <Select
@@ -1931,10 +1946,13 @@ export default function EmployeeForm({
                     disabled={Boolean(activeAssignment)}
                     onValueChange={(val) => {
                       setAssignCustomerId(val);
-                      const firstSup = supervisorWorksites.find((s: any) => String(s.customerId) === val);
-                      if (firstSup) {
-                        setAssignSupervisorId(String(firstSup.supervisorId));
-                        setAssignSiteLocation(firstSup.siteAddress || firstSup.worksiteName || "");
+                      setAssignSiteLocation("");
+                      // auto-pick supervisor for this customer if only one
+                      const sups = supervisorWorksites.filter((s: any) => String(s.customerId) === val);
+                      if (sups.length === 1) {
+                        setAssignSupervisorId(String(sups[0].supervisorId));
+                      } else {
+                        setAssignSupervisorId("none");
                       }
                     }}
                   >
@@ -1951,6 +1969,65 @@ export default function EmployeeForm({
                   </Select>
                 </div>
 
+                {/* ── 2. Site Location (from Projects) ── */}
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Site Location</label>
+                  {orgSitesForCustomer.length > 0 ? (
+                    <>
+                      <Select
+                        value={
+                          orgSitesForCustomer.some(
+                            (s: any) => (s.address || s.name) === assignSiteLocation,
+                          )
+                            ? assignSiteLocation
+                            : assignSiteLocation
+                              ? "__custom__"
+                              : ""
+                        }
+                        disabled={Boolean(activeAssignment)}
+                        onValueChange={(v) => {
+                          if (v !== "__custom__") setAssignSiteLocation(v);
+                          else setAssignSiteLocation("");
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select site" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {orgSitesForCustomer.map((site: any) => (
+                            <SelectItem key={site.id} value={site.address || site.name}>
+                              {site.name}
+                              {site.address && site.address !== site.name
+                                ? ` — ${site.address}`
+                                : ""}
+                            </SelectItem>
+                          ))}
+                          <SelectItem value="__custom__">Other (type below)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {/* show text input when "Other" chosen or value doesn't match any site */}
+                      {(!orgSitesForCustomer.some(
+                        (s: any) => (s.address || s.name) === assignSiteLocation,
+                      )) && (
+                        <Input
+                          value={assignSiteLocation}
+                          disabled={Boolean(activeAssignment)}
+                          onChange={(e) => setAssignSiteLocation(e.target.value)}
+                          placeholder="Enter site address / worksite location"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <Input
+                      value={assignSiteLocation}
+                      disabled={Boolean(activeAssignment)}
+                      onChange={(e) => setAssignSiteLocation(e.target.value)}
+                      placeholder="Site address / worksite location"
+                    />
+                  )}
+                </div>
+
+                {/* ── 3. Supervisor (with its own worksite map) ── */}
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">Supervisor</label>
                   <Select
@@ -1958,12 +2035,6 @@ export default function EmployeeForm({
                     disabled={Boolean(activeAssignment)}
                     onValueChange={(v) => {
                       setAssignSupervisorId(v);
-                      if (v !== "none") {
-                        const matched = supervisorWorksites.find((s: any) => String(s.supervisorId) === v);
-                        if (matched) {
-                          setAssignSiteLocation(matched.siteAddress || matched.worksiteName || "");
-                        }
-                      }
                     }}
                   >
                     <SelectTrigger>
@@ -1972,7 +2043,12 @@ export default function EmployeeForm({
                     <SelectContent>
                       <SelectItem value="none">No supervisor assigned</SelectItem>
                       {supervisorWorksites
-                        .filter((s: any) => !assignCustomerId || !s.customerId || String(s.customerId) === assignCustomerId)
+                        .filter(
+                          (s: any) =>
+                            !assignCustomerId ||
+                            !s.customerId ||
+                            String(s.customerId) === assignCustomerId,
+                        )
                         .map((s: any) => (
                           <SelectItem key={s.supervisorId} value={String(s.supervisorId)}>
                             {s.supervisorName}
@@ -1981,25 +2057,28 @@ export default function EmployeeForm({
                         ))}
                     </SelectContent>
                   </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium">Site Location</label>
-                  <Input
-                    value={assignSiteLocation}
-                    disabled={Boolean(activeAssignment)}
-                    onChange={(e) => setAssignSiteLocation(e.target.value)}
-                    placeholder="Site address / worksite location"
-                  />
+                  {/* Supervisor's own worksite map */}
                   {(() => {
-                    const matched = supervisorWorksites.find((s: any) => String(s.supervisorId) === assignSupervisorId);
-                    if (matched && typeof matched.latitude === "number" && typeof matched.longitude === "number") {
+                    const matched = supervisorWorksites.find(
+                      (s: any) => String(s.supervisorId) === assignSupervisorId,
+                    );
+                    if (matched && hasValidCoordinates(matched.latitude, matched.longitude)) {
+                      const lat = parseCoordinate(matched.latitude)!;
+                      const lng = parseCoordinate(matched.longitude)!;
                       return (
-                        <div className="pt-1">
+                        <div className="pt-1 space-y-1">
+                          {matched.worksiteName || matched.siteAddress ? (
+                            <p className="text-xs text-muted-foreground">
+                              Supervisor worksite:{" "}
+                              <span className="font-medium">
+                                {matched.worksiteName || matched.siteAddress}
+                              </span>
+                            </p>
+                          ) : null}
                           <GoogleMapsPreview
-                            latitude={matched.latitude}
-                            longitude={matched.longitude}
-                            radius={matched.radius || 100}
+                            latitude={lat}
+                            longitude={lng}
+                            radius={Number(matched.radius) || 100}
                             heightClass="h-36"
                           />
                         </div>

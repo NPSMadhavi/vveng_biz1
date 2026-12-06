@@ -1,7 +1,26 @@
 let googleMapsPromise: Promise<any> | null = null;
 
 export function getGoogleMapsApiKey(): string {
-  return String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "").trim();
+  const key = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "").trim();
+  // OneMap JWTs start with eyJ — never pass those to Google Maps
+  if (!key || key.startsWith("eyJ")) return "";
+  return key;
+}
+
+/** Coerce API/DB values (string | number | null) into a finite coordinate. */
+export function parseCoordinate(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function hasValidCoordinates(lat: unknown, lng: unknown): boolean {
+  const latitude = parseCoordinate(lat);
+  const longitude = parseCoordinate(lng);
+  if (latitude == null || longitude == null) return false;
+  if (latitude < -90 || latitude > 90) return false;
+  if (longitude < -180 || longitude > 180) return false;
+  return true;
 }
 
 export function loadGoogleMaps(): Promise<any> {
@@ -13,7 +32,11 @@ export function loadGoogleMaps(): Promise<any> {
   }
   const apiKey = getGoogleMapsApiKey();
   if (!apiKey) {
-    return Promise.reject(new Error("VITE_GOOGLE_MAPS_API_KEY is not configured"));
+    return Promise.reject(
+      new Error(
+        "Google Maps key missing. Use a Google key starting with AIza…, or set VITE_ONEMAP_TOKEN for Singapore OneMap.",
+      ),
+    );
   }
   if (googleMapsPromise) return googleMapsPromise;
 

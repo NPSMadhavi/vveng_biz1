@@ -11,11 +11,18 @@ export type Ir8aEmployeeRow = {
   designation?: string | null;
   department?: string | null;
   nricNumber?: string | null;
+  passportNumber?: string | null;
   salary?: string | number | null;
   annualSalary?: string | number | null;
   nationality?: string | null;
   prStatus?: string | null;
   dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  email?: string | null;
+  phone?: string | null;
   joinDate?: string | null;
   createdAt?: string | null;
   status?: string | null;
@@ -104,6 +111,23 @@ function monthPayrollAmount(record: Ir8aPayrollRecord) {
   return { basic: grossPay, overtime: 0, earnings: emptyEarningsSplit() };
 }
 
+function collectPayrollMonthsForYear(
+  employeeId: number,
+  records: Ir8aPayrollRecord[],
+  year: number,
+): Ir8aPayrollRecord[] {
+  const byMonth = new Map<string, Ir8aPayrollRecord>();
+  for (const record of records) {
+    if (Number(record.employeeId) !== Number(employeeId)) continue;
+    const period = recordPayrollMonthYear(record);
+    if (period.year !== year || period.month < 1 || period.month > 12) continue;
+    const key = `${period.year}-${period.month}`;
+    const current = byMonth.get(key);
+    if (!current || Number(record.id) >= Number(current.id)) byMonth.set(key, record);
+  }
+  return [...byMonth.values()];
+}
+
 export function buildIr8aLine(
   employee: Ir8aEmployeeRow,
   records: Ir8aPayrollRecord[],
@@ -111,16 +135,11 @@ export function buildIr8aLine(
   year: number,
   submitted: boolean,
 ): Ir8aLine {
-  const byMonth = new Map<string, Ir8aPayrollRecord>();
-  for (const record of records) {
-    if (Number(record.employeeId) !== Number(employee.id)) continue;
-    const period = recordPayrollMonthYear(record);
-    if (period.year !== year || period.month < 1 || period.month > 12) continue;
-    const key = `${period.year}-${period.month}`;
-    const current = byMonth.get(key);
-    if (!current || Number(record.id) >= Number(current.id)) byMonth.set(key, record);
+  // `year` is the income/calendar year (YA - 1). Fall back to YA year if empty.
+  let months = collectPayrollMonthsForYear(employee.id, records, year);
+  if (months.length === 0 && year > 0) {
+    months = collectPayrollMonthsForYear(employee.id, records, year + 1);
   }
-  const months = [...byMonth.values()];
   const { residencyType } = mapEmployeeResidency({
     nationality: employee.nationality,
     prStatus: employee.prStatus,

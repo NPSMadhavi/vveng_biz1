@@ -62,6 +62,7 @@ interface DbPayrollConfig {
   deductions: unknown;
   cpf_employee_rate?: string | number | null;
   cpf_employer_rate?: string | number | null;
+  no_of_working_days?: number | null;
   updated_at: string | Date | null;
 }
 
@@ -81,6 +82,7 @@ interface DbPayrollRecord {
   cpf_employee: string | number;
   cpf_employer: string | number;
   created_at: string | Date | null;
+  employee_signature?: string | null;
 }
 
 function parsePayrollComponents(value: unknown): Record<string, number> {
@@ -741,7 +743,10 @@ export async function batchProcessPayrollCompany(
         resolvedPayPeriodStart,
         resolvedPayPeriodEnd,
       );
-      if (!existing) {
+      const existingStatus = String((existing as { status?: string } | null | undefined)?.status || "").toLowerCase();
+      const isFinalized = existingStatus === "processed" || existingStatus === "paid";
+      // Draft/pending Create Payroll snapshots still need Process Payroll.
+      if (!existing || !isFinalized) {
         pendingConfigs.push(config);
         continue;
       }
@@ -1216,7 +1221,10 @@ function buildPayslipDataFromConfig(
     payPeriodStart,
     payPeriodEnd,
     basicRate: baseSalary,
-    workingDays: null,
+    workingDays:
+      config.no_of_working_days != null && Number(config.no_of_working_days) > 0
+        ? Number(config.no_of_working_days)
+        : null,
     basicPay: baseSalary,
     overtime: amounts.overtimePay,
     allowance: earnings.allowances,
@@ -1227,6 +1235,10 @@ function buildPayslipDataFromConfig(
     netPay: amounts.netPay,
     employerCpf: amounts.employerCpf,
     otherDeductions: amounts.deductionsTotal,
+    employeeSignatureSvg:
+      typeof record?.employee_signature === "string" && record.employee_signature.trim()
+        ? record.employee_signature
+        : null,
   };
 }
 
@@ -1248,6 +1260,19 @@ async function generatePayslipForPeriod(
   const { config, employee, company } = ctx;
   const { month, year } = derivePayrollMonthYear(payPeriodStart);
   const record = await findPayrollRecordForMonth(pool, companyId, employee.id, year, month);
+  const recordStatus = String((record as { status?: string } | null | undefined)?.status || "").toLowerCase();
+  const isFinalized = recordStatus === "processed" || recordStatus === "paid";
+
+  // Create Payroll only stores a draft/pending snapshot — Process Payroll must finalize first.
+  if (!record || !isFinalized) {
+    return {
+      error: {
+        status: 404,
+        message: "No processed payroll found for this period. Please process payroll first.",
+      },
+    };
+  }
+
   const payslipData = buildPayslipDataFromConfig(
     employee,
     company,

@@ -20,6 +20,10 @@ export const invoicesTable = pgTable("invoices", {
   subtotal: decimal("subtotal", { precision: 15, scale: 2 }).notNull().default("0"),
   discountAmount: decimal("discount_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   tax: decimal("tax", { precision: 15, scale: 2 }).notNull().default("0"),
+  // gstTreatment: 'standard_rated' | 'zero_rated' | 'exempt' | 'out_of_scope'
+  gstTreatment: text("gst_treatment").notNull().default("standard_rated"),
+  // IRAS-aligned tax code from @workspace/gst-sg (SR, ZR, ES33, OS, …)
+  gstTaxCode: text("gst_tax_code").notNull().default("SR"),
   totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   currency: text("currency").notNull().default("SGD"),
   // Exchange rate to SGD at invoice date (1.000000 for SGD invoices)

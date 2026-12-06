@@ -48,6 +48,8 @@ const router: IRouter = Router();
 async function ensureManpowerDetails(): Promise<void> {
   try {
     await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS manpower_details jsonb`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_treatment text NOT NULL DEFAULT 'standard_rated'`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_tax_code text NOT NULL DEFAULT 'SR'`);
   } catch (error: any) {
     if (error?.code === "42P01") return;
     throw error;
@@ -348,6 +350,7 @@ router.post("/invoices", async (req, res): Promise<void> => {
     currency, discountAmount, isPrivate, status, poRefNo, soId, soNumber, exchangeRate, manpowerDetails,
     createDeliveryOrder,
     termsAndConditions, deliveryInstructions, customerNote, authorisedSignature,
+    gstTreatment, gstTaxCode,
   } = req.body;
 
   if (!customerName || !items) { res.status(400).json({ error: "customerName and items are required" }); return; }
@@ -392,6 +395,8 @@ router.post("/invoices", async (req, res): Promise<void> => {
         customerNote: customerNote || null,
         authorisedSignature: authorisedSignature || null,
         manpowerDetails: manpowerDetails && typeof manpowerDetails === "object" ? manpowerDetails : null,
+        gstTreatment: gstTreatment || (taxAmt > 0 ? "standard_rated" : "zero_rated"),
+        gstTaxCode: gstTaxCode || (taxAmt > 0 ? "SR" : "ZR"),
       }).returning();
 
       // Tax Invoice with cube-picked stock always reduces warehouse qty on confirm.
@@ -484,6 +489,8 @@ router.post("/invoices", async (req, res): Promise<void> => {
         subtotal: doc.subtotal,
         discountAmount: doc.discountAmount,
         tax: doc.tax,
+        currency: doc.currency,
+        exchangeRate: (doc as any).exchangeRate,
       },
       req.session.userId!,
       req.log,
@@ -600,6 +607,7 @@ router.put("/invoices/:id", async (req, res): Promise<void> => {
     deliveryAddress, issueDate, deliveryDate, paymentTerms, salesPerson, notes, items, tax, status,
     currency, discountAmount, isPrivate, poRefNo, soId, soNumber, exchangeRate, createDeliveryOrder, manpowerDetails,
     termsAndConditions, deliveryInstructions, customerNote, authorisedSignature,
+    gstTreatment, gstTaxCode,
   } = req.body;
 
   const subtotal = (items as any[]).reduce((s: number, item: any) => (item.type === "section" || item.isFoc) ? s : s + parseFloat(item.amount || "0"), 0);
@@ -625,6 +633,12 @@ router.put("/invoices/:id", async (req, res): Promise<void> => {
   if (deliveryInstructions !== undefined) updateData.deliveryInstructions = deliveryInstructions || null;
   if (customerNote !== undefined) updateData.customerNote = customerNote || null;
   if (authorisedSignature !== undefined) updateData.authorisedSignature = authorisedSignature || null;
+  if (gstTreatment !== undefined) updateData.gstTreatment = gstTreatment || "standard_rated";
+  if (gstTaxCode !== undefined) updateData.gstTaxCode = gstTaxCode || "SR";
+  if (gstTreatment === undefined && gstTaxCode === undefined) {
+    updateData.gstTreatment = taxAmt > 0 ? "standard_rated" : "zero_rated";
+    updateData.gstTaxCode = taxAmt > 0 ? "SR" : "ZR";
+  }
 
   const [existing] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
   if (!existing) { res.status(404).json({ error: "Invoice not found" }); return; }
@@ -748,7 +762,7 @@ router.put("/invoices/:id", async (req, res): Promise<void> => {
       req.log.error({ err: autoDoErr }, "Auto-DO / serial reservation failed (non-fatal)");
     }
 
-    // Auto-post IRAS-compliant journal entry for Singapore companies
+    // Auto-post IRAS-compliant journal entry for Singapore companies (amounts in SGD)
     await postInvoiceJE(
       {
         id: updated.id,
@@ -760,6 +774,8 @@ router.put("/invoices/:id", async (req, res): Promise<void> => {
         subtotal: updated.subtotal,
         discountAmount: updated.discountAmount,
         tax: updated.tax,
+        currency: updated.currency,
+        exchangeRate: (updated as any).exchangeRate,
       },
       req.session.userId!,
       req.log,
@@ -855,7 +871,10 @@ router.post("/invoices/:id/knock-off", async (req, res): Promise<void> => {
     }).returning();
 
     await postARPaymentJE(
-      { id: payment.id, invoiceId: id, companyId, paymentDate: today, amount: balance, reference: "Knocked off" },
+      {
+        id: payment.id, invoiceId: id, companyId, paymentDate: today, amount: balance, reference: "Knocked off",
+        currency: existing.currency, exchangeRate: (existing as any).exchangeRate,
+      },
       existing.invNumber, existing.customerName, req.session.userId!, req.log,
     );
   }
@@ -936,7 +955,10 @@ router.post("/invoices/:id/payments", async (req, res): Promise<void> => {
   }).returning();
 
   await postARPaymentJE(
-    { id: payment.id, invoiceId: id, companyId, paymentDate, amount: amtNum, reference: reference || null },
+    {
+      id: payment.id, invoiceId: id, companyId, paymentDate, amount: amtNum, reference: reference || null,
+      currency: inv.currency, exchangeRate: (inv as any).exchangeRate,
+    },
     inv.invNumber, inv.customerName, req.session.userId!, req.log,
   );
 

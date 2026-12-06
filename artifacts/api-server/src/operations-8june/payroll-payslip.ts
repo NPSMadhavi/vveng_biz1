@@ -247,7 +247,11 @@ async function generatePayslipFilesForMonths(
       monthEnd
     );
 
-    if (!record) {
+    const recordStatus = String((record as { status?: string } | null | undefined)?.status || "").toLowerCase();
+    const isFinalized = recordStatus === "processed" || recordStatus === "paid";
+
+    // Create Payroll only stores a draft/pending snapshot — Process Payroll must finalize first.
+    if (!record || !isFinalized) {
       missingMonths.push(`${MONTH_NAMES[month - 1]} ${yearNum}`);
       continue;
     }
@@ -435,7 +439,10 @@ export async function batchProcessPayroll(req: Request, res: Response) {
         resolvedPayPeriodStart,
         resolvedPayPeriodEnd
       );
-      if (!existing) {
+      const existingStatus = String((existing as { status?: string } | null | undefined)?.status || "").toLowerCase();
+      const isFinalized = existingStatus === "processed" || existingStatus === "paid";
+      // Draft/pending Create Payroll snapshots still need Process Payroll.
+      if (!existing || !isFinalized) {
         pendingConfigs.push(config);
         continue;
       }

@@ -11,7 +11,6 @@ import {
   BookOpen,
   Banknote,
   Monitor,
-  KeyRound,
   Settings,
   X,
 } from "lucide-react";
@@ -47,13 +46,12 @@ const PAGES: PageEntry[] = [
 
   { label: "Employees", href: "/employees", keywords: ["staff", "hr"], category: "Payroll", path: ["Employees"], module: "employees" },
   { label: "Payroll", href: "/payroll", keywords: ["salary"], category: "Payroll", path: ["Payroll"], module: "payroll" },
-  { label: "IR8A / AIS", href: "/payroll/ir8a", keywords: ["ir8a", "ais", "tax", "cpf"], category: "Payroll", path: ["IR8A / AIS"], module: "payroll" },
-  { label: "AIS Submission", href: "/payroll/ir8a/ais", keywords: ["ais", "iras", "auto inclusion", "submission"], category: "Payroll", path: ["IR8A / AIS", "AIS Submission"], module: "payroll" },
+  { label: "IR8A", href: "/payroll/ir8a", keywords: ["ir8a", "tax", "cpf"], category: "Payroll", path: ["IR8A"], module: "payroll" },
   { label: "Employer's (IR8A)", href: "/payroll/ir8a/employers", keywords: ["ir8a", "employer", "uen", "declaration"], category: "Payroll", path: ["Employer's (IR8A)"], module: "payroll" },
   { label: "Fixed Assets", href: "/assets", keywords: ["assets", "fixed asset"], category: "Fixed Assets", path: ["Fixed Assets"], module: "assets" },
   { label: "Asset Disposal", href: "/assets/disposal", keywords: ["dispose", "disposal", "scrap", "write off"], category: "Fixed Assets", path: ["Fixed Assets", "Asset Disposal"], module: "assets" },
   { label: "Asset Disposal Report", href: "/assets/disposal-report", keywords: ["disposal report", "disposed assets", "gain loss", "scrap report"], category: "Fixed Assets", path: ["Fixed Assets", "Asset Disposal Report"], module: "assets" },
-  { label: "Licenses", href: "/licenses", keywords: ["licence"], category: "Licenses", path: ["Licenses"], module: "licenses" },
+  { label: "Licenses", href: "/licenses", keywords: ["licence", "license"], category: "Fixed Assets", path: ["Fixed Assets", "Licenses"], module: "licenses" },
 
   { label: "Purchase Quotations", href: "/purchase-quotations", keywords: ["pq", "rfq"], category: "Transactions", path: ["Purchases", "Purchase Quotations"], module: "purchase_quotations" },
   { label: "Purchase Orders", href: "/purchase-orders", keywords: ["po", "purchase"], category: "Transactions", path: ["Purchases", "Purchase Orders"], module: "purchase_orders" },
@@ -67,7 +65,7 @@ const PAGES: PageEntry[] = [
   { label: "Proforma Invoices", href: "/proforma-invoices", keywords: ["proforma"], category: "Transactions", path: ["Sales", "Proforma Invoices"], module: "proforma_invoices" },
   { label: "Tax Invoices", href: "/invoices", keywords: ["invoice", "sales invoice", "bill"], category: "Transactions", path: ["Sales", "Tax Invoices"], module: "invoices" },
   { label: "Delivery Orders", href: "/delivery-orders", keywords: ["do", "delivery"], category: "Transactions", path: ["Sales", "Delivery Orders"], module: "delivery_orders" },
-  { label: "Credit Notes", href: "/credit-notes", keywords: ["cn", "credit"], category: "Transactions", path: ["Sales", "Credit Notes"], module: "credit_notes" },
+  { label: "Credit Notes", href: "/manpower/customers/credit-notes", keywords: ["cn", "credit"], category: "Transactions", path: ["Manpower Supply", "Credit Note"], module: "credit_notes" },
   { label: "Retail", href: "/point-of-sale/retail", keywords: ["pos", "retail"], category: "Point of Sale", path: ["Point of Sale", "Retail"], module: "pos_retail" },
   { label: "Supermarket", href: "/point-of-sale/supermarket", keywords: ["pos", "supermarket"], category: "Point of Sale", path: ["Point of Sale", "Supermarket"], module: "pos_supermarket" },
   { label: "Restaurants", href: "/point-of-sale/restaurants", keywords: ["pos", "restaurant"], category: "Point of Sale", path: ["Point of Sale", "Restaurants"], module: "pos_restaurants" },
@@ -85,35 +83,33 @@ const PAGES: PageEntry[] = [
   { label: "Stock Reports", href: "/inventory/reports", keywords: ["inventory report"], category: "Inventory", path: ["Stock Reports"], module: "inventory_reports" },
   { label: "Sales Person Wise Report", href: "/inventory/sales-person-wise-report", keywords: ["salesperson report"], category: "Inventory", path: ["Sales Person Wise Report"], module: "sales_person_wise_report" },
 
-  { label: "Vendors", href: "/vendors", keywords: ["supplier"], category: "Directory", path: ["Vendors"], module: "vendors" },
-  { label: "Customers", href: "/customers", keywords: ["client", "buyer"], category: "Directory", path: ["Customers"], module: "customers" },
-  { label: "Address Book", href: "/address-book", keywords: ["contacts", "email"], category: "Directory", path: ["Address Book"], module: "address_book" },
+  { label: "Vendors", href: "/vendors", keywords: ["supplier"], category: "Business Entities", path: ["Vendors"], module: "vendors" },
+  { label: "Customers", href: "/customers", keywords: ["client", "buyer"], category: "Business Entities", path: ["Customers"], module: "customers" },
+  { label: "Address Book", href: "/address-book", keywords: ["contacts", "email"], category: "Business Entities", path: ["Address Book"], module: "address_book" },
 
   { label: "Projects", href: "/projects", keywords: ["project"], category: "Projects", path: ["Projects"], module: "projects" },
 
   { label: "Bank Reconciliation", href: "/accounting/bank-reconciliation", keywords: ["bank recon"], category: "Accounting", path: ["Bank Reconciliation"], module: "accounting_bank_recon", singaporeOnly: true },
-  { label: "Chart of Accounts", href: "/accounting/chart-of-accounts", keywords: ["coa", "ledger"], category: "Accounting", path: ["Core Books", "Chart of Accounts"], module: "accounting_coa", singaporeOnly: true },
-  { label: "Journal Entries", href: "/accounting/journal-entries", keywords: ["je", "journal"], category: "Accounting", path: ["Core Books", "Journal Entries"], module: "accounting_je", singaporeOnly: true },
-  { label: "General Ledger", href: "/accounting/general-ledger", keywords: ["gl", "ledger"], category: "Accounting", path: ["Core Books", "General Ledger"], module: "accounting_gl", singaporeOnly: true },
-  { label: "Trial Balance", href: "/accounting/trial-balance", keywords: ["tb"], category: "Accounting", path: ["Core Books", "Trial Balance"], module: "accounting_tb", singaporeOnly: true },
-  { label: "Balance Sheet", href: "/accounting/balance-sheet", keywords: ["bs"], category: "Accounting", path: ["Core Books", "Balance Sheet"], module: "accounting_bs", singaporeOnly: true },
-  { label: "Profit & Loss", href: "/accounting/profit-loss", keywords: ["p&l", "income statement"], category: "Accounting", path: ["Core Books", "Profit & Loss"], module: "accounting_pl", singaporeOnly: true },
-  { label: "Cash Flow", href: "/accounting/cash-flow", keywords: ["cf"], category: "Accounting", path: ["Core Books", "Cash Flow"], module: "accounting_cf", singaporeOnly: true },
-  { label: "Income", href: "/accounting/income", keywords: ["non-trade income"], category: "Accounting", path: ["Income & Expenses", "Income"], module: "accounting_income", singaporeOnly: true },
-  { label: "Expenses", href: "/accounting/expenses", keywords: ["expense"], category: "Accounting", path: ["Income & Expenses", "Expenses"], module: "accounting_expenses", singaporeOnly: true },
-  { label: "GST F5 Return", href: "/accounting/gst-f5", keywords: ["gst", "f5", "iras"], category: "Accounting", path: ["Tax & Compliance", "GST F5 Return"], module: "accounting_gst_f5", singaporeOnly: true },
-  { label: "GST F7 Amended", href: "/accounting/gst-f7", keywords: ["gst", "f7"], category: "Accounting", path: ["Tax & Compliance", "GST F7 Amended"], module: "accounting_gst_f7", singaporeOnly: true },
-  { label: "GST IO Listing", href: "/accounting/gst-io", keywords: ["input", "output tax"], category: "Accounting", path: ["Tax & Compliance", "GST IO Listing"], module: "accounting_gst_io", singaporeOnly: true },
-  { label: "Withholding Tax", href: "/accounting/wht", keywords: ["wht", "section 45"], category: "Accounting", path: ["Tax & Compliance", "Withholding Tax"], module: "accounting_wht", singaporeOnly: true },
-  { label: "ECI", href: "/accounting/eci", keywords: ["estimated chargeable"], category: "Accounting", path: ["Tax & Compliance", "ECI"], module: "accounting_eci", singaporeOnly: true },
-  { label: "Form C-S", href: "/accounting/form-cs", keywords: ["corporate tax"], category: "Accounting", path: ["Tax & Compliance", "Form C-S"], module: "accounting_formcs", singaporeOnly: true },
-  { label: "IRAS Audit File", href: "/accounting/iaf", keywords: ["iaf"], category: "Accounting", path: ["Tax & Compliance", "IRAS Audit File"], module: "accounting_iaf", singaporeOnly: true },
-  { label: "AR Collections", href: "/accounting/ar", keywords: ["receivable", "collection"], category: "Accounting", path: ["Receivables", "AR Collections"], module: "accounting_ar", singaporeOnly: true },
-  { label: "AR Aging", href: "/accounting/ar-aging", keywords: ["aging receivable"], category: "Accounting", path: ["Receivables", "AR Aging"], module: "accounting_ar_aging", singaporeOnly: true },
-  { label: "Customer Statement", href: "/accounting/customer-statement", keywords: ["statement"], category: "Accounting", path: ["Receivables", "Customer Statement"], module: "accounting_cust_stmt", singaporeOnly: true },
-  { label: "AP Payments", href: "/accounting/ap", keywords: ["payable", "payment"], category: "Accounting", path: ["Payables", "AP Payments"], module: "accounting_ap", singaporeOnly: true },
-  { label: "AP Aging", href: "/accounting/ap-aging", keywords: ["aging payable"], category: "Accounting", path: ["Payables", "AP Aging"], module: "accounting_ap_aging", singaporeOnly: true },
-  { label: "Vendor Statement", href: "/accounting/vendor-statement", keywords: ["vendor statement"], category: "Accounting", path: ["Payables", "Vendor Statement"], module: "accounting_vendor_stmt", singaporeOnly: true },
+  { label: "Chart of Accounts", href: "/accounting/chart-of-accounts", keywords: ["coa", "ledger"], category: "Core Accounting", path: ["Chart of Accounts"], module: "accounting_coa", singaporeOnly: true },
+  { label: "Journal Entries", href: "/accounting/journal-entries", keywords: ["je", "journal"], category: "Core Accounting", path: ["Journal Entries"], module: "accounting_je", singaporeOnly: true },
+  { label: "General Ledger", href: "/accounting/general-ledger", keywords: ["gl", "ledger"], category: "Core Accounting", path: ["General Ledger"], module: "accounting_gl", singaporeOnly: true },
+  { label: "Trial Balance", href: "/accounting/trial-balance", keywords: ["tb"], category: "Core Accounting", path: ["Trial Balance"], module: "accounting_tb", singaporeOnly: true },
+  { label: "Accounts Receivable", href: "/accounting/ar", keywords: ["receivable", "collection", "ar"], category: "Core Accounting", path: ["Accounts Receivable"], module: "accounting_ar", singaporeOnly: true },
+  { label: "AR Aging", href: "/accounting/ar-aging", keywords: ["aging receivable"], category: "Core Accounting", path: ["AR Aging"], module: "accounting_ar_aging", singaporeOnly: true },
+  { label: "Customer Statement", href: "/accounting/customer-statement", keywords: ["statement"], category: "Core Accounting", path: ["Customer Statement"], module: "accounting_cust_stmt", singaporeOnly: true },
+  { label: "Accounts Payable", href: "/accounting/ap", keywords: ["payable", "payment", "ap"], category: "Core Accounting", path: ["Accounts Payable"], module: "accounting_ap", singaporeOnly: true },
+  { label: "AP Aging", href: "/accounting/ap-aging", keywords: ["aging payable"], category: "Core Accounting", path: ["AP Aging"], module: "accounting_ap_aging", singaporeOnly: true },
+  { label: "Vendor Statement", href: "/accounting/vendor-statement", keywords: ["vendor statement"], category: "Core Accounting", path: ["Vendor Statement"], module: "accounting_vendor_stmt", singaporeOnly: true },
+  { label: "Income", href: "/accounting/income", keywords: ["non-trade income"], category: "Income & Expenses", path: ["Income"], module: "accounting_income", singaporeOnly: true },
+  { label: "Expenses", href: "/accounting/expenses", keywords: ["expense"], category: "Income & Expenses", path: ["Expenses"], module: "accounting_expenses", singaporeOnly: true },
+  { label: "Reports", href: "/accounting/income-expenses", keywords: ["income expenses", "ie reports", "net profit"], category: "Income & Expenses", path: ["Reports"], module: "accounting_pl", singaporeOnly: true },
+  { label: "Balance Sheet", href: "/accounting/balance-sheet", keywords: ["bs"], category: "Financial Statements", path: ["Balance Sheet"], module: "accounting_bs", singaporeOnly: true },
+  { label: "Profit & Loss", href: "/accounting/profit-loss", keywords: ["p&l", "income statement"], category: "Financial Statements", path: ["Profit & Loss"], module: "accounting_pl", singaporeOnly: true },
+  { label: "Cash Flow", href: "/accounting/cash-flow", keywords: ["cf"], category: "Financial Statements", path: ["Cash Flow"], module: "accounting_cf", singaporeOnly: true },
+  { label: "GST F5 Return", href: "/accounting/gst-f5", keywords: ["gst", "f5", "iras"], category: "Taxations", path: ["GST F5 Return"], module: "accounting_gst_f5", singaporeOnly: true },
+  { label: "GST F7 (Amended)", href: "/accounting/gst-f7", keywords: ["gst", "f7", "amended"], category: "Taxations", path: ["GST F7 (Amended)"], module: "accounting_gst_f7", singaporeOnly: true },
+  { label: "Form C-S", href: "/accounting/form-cs", keywords: ["corporate tax"], category: "Taxations", path: ["Form C-S"], module: "accounting_formcs", singaporeOnly: true },
+  { label: "IRAS Audit File", href: "/accounting/iaf", keywords: ["iaf"], category: "Taxations", path: ["IRAS Audit File"], module: "accounting_iaf", singaporeOnly: true },
 
   { label: "User Management", href: "/admin", keywords: ["users", "roles"], category: "System", path: ["User Management"], module: "user_management" },
   { label: "Audit Log", href: "/audit-log", keywords: ["audit"], category: "System", path: ["Audit Log"], module: "audit_log" },
@@ -136,8 +132,8 @@ const DOC_PATH: Record<string, { category: string; path: string[] }> = {
   vendor_proforma_invoice: { category: "Transactions", path: ["Purchases", "Vendor Proforma Invoice"] },
   grn: { category: "Transactions", path: ["Purchases", "Goods Receipt Note"] },
   debit_note: { category: "Transactions", path: ["Purchases", "Debit Notes"] },
-  customer: { category: "Directory", path: ["Customers"] },
-  vendor: { category: "Directory", path: ["Vendors"] },
+  customer: { category: "Business Entities", path: ["Customers"] },
+  vendor: { category: "Business Entities", path: ["Vendors"] },
   stock_item: { category: "Inventory", path: ["Item Master"] },
   project: { category: "Projects", path: ["Projects"] },
 };
@@ -146,13 +142,16 @@ const CATEGORY_ORDER = [
   "General",
   "Payroll",
   "Fixed Assets",
-  "Licenses",
   "Transactions",
   "Point of Sale",
   "Bill of Materials",
   "Inventory",
-  "Directory",
+  "Business Entities",
   "Projects",
+  "Core Accounting",
+  "Income & Expenses",
+  "Financial Statements",
+  "Taxations",
   "Accounting",
   "System",
   "Sales",
@@ -168,19 +167,22 @@ function categoryIcon(category: string) {
       return Banknote;
     case "Fixed Assets":
       return Monitor;
-    case "Licenses":
-      return KeyRound;
     case "Transactions":
     case "Sales":
     case "Purchases":
       return FileText;
     case "Directory":
+    case "Business Entities":
       return Users;
     case "Inventory":
       return Package;
     case "Projects":
       return FolderKanban;
     case "Accounting":
+    case "Core Accounting":
+    case "Income & Expenses":
+    case "Financial Statements":
+    case "Taxations":
       return BookOpen;
     case "System":
       return Settings;

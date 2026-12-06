@@ -106,6 +106,7 @@ export default function CashFlowStatement() {
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Cash Flow Statement</h1>
+          <p className="text-xs text-muted-foreground mt-0.5">All amounts in SGD</p>
         </div>
         <Button onClick={handleDownload} disabled={!data || downloading} className="gap-2">
           {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}

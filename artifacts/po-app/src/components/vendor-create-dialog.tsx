@@ -16,7 +16,6 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { useGetSettings } from "@workspace/api-client-react";
 import { CURRENCIES } from "@/lib/currencies";
-import { PartyUsageField } from "@/components/party-usage-field";
 import { isInternationalParty } from "@/lib/countries";
 
 interface Vendor {
@@ -178,10 +177,6 @@ export function VendorCreateDialog({ open, onOpenChange, onSuccess, initialName 
             </div>
           </div>
 
-          <PartyUsageField
-            value={form.usageType === "manpower" ? "manpower" : "general"}
-            onChange={(usageType) => setField("usageType", usageType)}
-          />
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Contact Person</Label>

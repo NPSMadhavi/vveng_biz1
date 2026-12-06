@@ -28,6 +28,7 @@ interface Expense {
   category: string;
   accountId?: number | null;
   amount: string;
+  gstTreatment?: string;
   gstAmount: string;
   gstClaimable: boolean;
   isDeductible: boolean;
@@ -45,6 +46,20 @@ interface Account {
   name: string;
   isActive: boolean;
 }
+
+const GST_LABELS: Record<string, string> = {
+  standard_rated: "Standard-Rated (9%)",
+  zero_rated:     "Zero-Rated (0%)",
+  exempt:         "Exempt",
+  out_of_scope:   "Out of Scope",
+};
+
+const GST_COLORS: Record<string, string> = {
+  standard_rated: "bg-blue-100 text-blue-700",
+  zero_rated:     "bg-cyan-100 text-cyan-700",
+  exempt:         "bg-gray-100 text-gray-600",
+  out_of_scope:   "bg-orange-100 text-orange-700",
+};
 
 const LEGACY_CATEGORY_LABELS: Record<string, string> = {
   staff_costs: "Staff Costs",
@@ -242,6 +257,7 @@ export default function ExpensesList() {
                   <th className="px-4 py-3 text-left font-medium">Vendor / Payee</th>
                   <th className="px-4 py-3 text-left font-medium">Ledger</th>
                   <th className="px-4 py-3 text-right font-medium">Amount</th>
+                  <th className="px-4 py-3 text-left font-medium">GST Treatment</th>
                   <th className="px-4 py-3 text-right font-medium">GST</th>
                   <th className="px-4 py-3 text-center font-medium">Deductible</th>
                   <th className="px-4 py-3 text-center font-medium">Status</th>
@@ -260,6 +276,11 @@ export default function ExpensesList() {
                       <Badge variant="outline" className="text-xs">{ledgerLabel(exp)}</Badge>
                     </td>
                     <td className="px-4 py-3 text-right font-mono">{fmtMoney(exp.currency, exp.amount)}</td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${GST_COLORS[exp.gstTreatment ?? "standard_rated"] ?? ""}`}>
+                        {GST_LABELS[exp.gstTreatment ?? "standard_rated"] ?? exp.gstTreatment}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-right font-mono text-blue-600">
                       {parseFloat(exp.gstAmount) > 0 ? fmtMoney(exp.currency, exp.gstAmount) : <span className="text-muted-foreground">—</span>}
                     </td>

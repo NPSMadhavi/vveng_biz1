@@ -47,9 +47,18 @@ import {
   ArrowRight,
   Landmark,
   BookOpen,
+  Loader2,
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
+import { GST_TREATMENTS, type GstTreatment } from "@/lib/gst-classification";
+
+const VOUCHER_GST_LABELS: Record<string, string> = {
+  standard_rated: "Standard-Rated (9%)",
+  zero_rated: "Zero-Rated (0%)",
+  exempt: "Exempt",
+  out_of_scope: "Out of Scope",
+};
 import { jsPDF } from "jspdf";
 import "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -76,7 +85,32 @@ interface BankTransaction {
   matchedType?: string;
   matchedRef?: string;
   matchedDetails?: string;
+  matchedJournalId?: number;
+  matchedSourceKey?: string;
   status: "matched" | "need_review" | "unmatched" | "ignored";
+}
+
+interface BookMatchCandidate {
+  key: string;
+  journalEntryId?: number;
+  date: string;
+  amount: number;
+  /** bank statement credit = money in; debit = money out */
+  direction: "credit" | "debit";
+  matchedType: string;
+  matchedRef: string;
+  matchedDetails: string;
+  description: string;
+  reference?: string | null;
+}
+
+interface QuickMatchDialogState {
+  open: boolean;
+  title: string;
+  message: string;
+  detail?: string;
+  tx?: BankTransaction;
+  canCreateVoucher?: boolean;
 }
 
 interface Account {
@@ -141,6 +175,124 @@ function normalizeFilterDate(value: string): string {
   const raw = value.includes("T") ? value.split("T")[0] : value.trim();
   if (isValidIsoDate(raw)) return raw;
   return "";
+}
+
+function daysBetweenIso(a: string, b: string): number | null {
+  if (!isValidIsoDate(a) || !isValidIsoDate(b)) return null;
+  const ms = Math.abs(new Date(a + "T00:00:00").getTime() - new Date(b + "T00:00:00").getTime());
+  return Math.round(ms / 86_400_000);
+}
+
+function amountsClose(a: number, b: number, tol = 0.02): boolean {
+  return Math.abs(Number(a) - Number(b)) <= tol;
+}
+
+function tokenizeMatchText(...parts: Array<string | null | undefined>): string[] {
+  return parts
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
+}
+
+function scoreBookMatch(tx: BankTransaction, cand: BookMatchCandidate): number {
+  if (cand.direction !== tx.type) return -1;
+  if (!amountsClose(tx.amount, cand.amount)) return -1;
+
+  let score = 100; // exact amount + direction
+  const txDate = getTransactionSortDate(tx);
+  const dayGap = daysBetweenIso(txDate, cand.date);
+  if (dayGap == null) score += 5;
+  else if (dayGap === 0) score += 40;
+  else if (dayGap <= 3) score += 25;
+  else if (dayGap <= 7) score += 10;
+  else if (dayGap <= 14) score += 0;
+  else return -1; // too far — treat as mismatch / no usable match
+
+  const txTokens = new Set(tokenizeMatchText(tx.description, tx.refNo));
+  const bookTokens = tokenizeMatchText(cand.description, cand.matchedDetails, cand.matchedRef, cand.reference || "");
+  let overlap = 0;
+  for (const t of bookTokens) if (txTokens.has(t)) overlap += 1;
+  score += Math.min(30, overlap * 8);
+
+  if (tx.refNo && cand.matchedRef && tx.refNo.toLowerCase().includes(cand.matchedRef.toLowerCase().replace(/^je-/i, ""))) {
+    score += 20;
+  }
+  if (tx.refNo && cand.reference && String(cand.reference).toLowerCase() === tx.refNo.toLowerCase()) {
+    score += 25;
+  }
+
+  return score;
+}
+
+function buildCandidatesFromSources(glTxs: any[], incomes: any[], expenses: any[]): BookMatchCandidate[] {
+  const list: BookMatchCandidate[] = [];
+  for (const row of glTxs || []) {
+    const debit = Number(row.debit) || 0;
+    const credit = Number(row.credit) || 0;
+    if (debit > 0) {
+      list.push({
+        key: `je-${row.journalEntryId}-dr`,
+        journalEntryId: row.journalEntryId,
+        date: String(row.date || "").slice(0, 10),
+        amount: +debit.toFixed(2),
+        direction: "credit",
+        matchedType: row.voucherType || "Journal Entry",
+        matchedRef: row.reference || `JE-${row.journalEntryId}`,
+        matchedDetails: row.description || "Bank ledger entry",
+        description: row.description || "",
+        reference: row.reference,
+      });
+    }
+    if (credit > 0) {
+      list.push({
+        key: `je-${row.journalEntryId}-cr`,
+        journalEntryId: row.journalEntryId,
+        date: String(row.date || "").slice(0, 10),
+        amount: +credit.toFixed(2),
+        direction: "debit",
+        matchedType: row.voucherType || "Journal Entry",
+        matchedRef: row.reference || `JE-${row.journalEntryId}`,
+        matchedDetails: row.description || "Bank ledger entry",
+        description: row.description || "",
+        reference: row.reference,
+      });
+    }
+  }
+  for (const r of incomes || []) {
+    if (String(r.status || "").toLowerCase() === "void") continue;
+    const total = +((parseFloat(r.amount ?? "0") || 0) + (parseFloat(r.gstAmount ?? "0") || 0)).toFixed(2);
+    if (total <= 0) continue;
+    list.push({
+      key: `income-${r.id}`,
+      date: String(r.incomeDate || "").slice(0, 10),
+      amount: total,
+      direction: "credit",
+      matchedType: "Income",
+      matchedRef: r.reference || `INC-${r.id}`,
+      matchedDetails: r.payerName || r.description || "Income",
+      description: `${r.payerName || ""} ${r.description || ""}`,
+      reference: r.reference,
+    });
+  }
+  for (const e of expenses || []) {
+    if (String(e.status || "").toLowerCase() === "void") continue;
+    const total = +((parseFloat(e.amount ?? "0") || 0) + (parseFloat(e.gstAmount ?? "0") || 0)).toFixed(2);
+    if (total <= 0) continue;
+    list.push({
+      key: `expense-${e.id}`,
+      date: String(e.expenseDate || "").slice(0, 10),
+      amount: total,
+      direction: "debit",
+      matchedType: "Expense",
+      matchedRef: e.reference || `EXP-${e.id}`,
+      matchedDetails: e.vendorName || e.description || "Expense",
+      description: `${e.vendorName || ""} ${e.description || ""}`,
+      reference: e.reference,
+    });
+  }
+  return list;
 }
 
 function validateAndFilterStatementByPeriod(
@@ -290,8 +442,14 @@ export default function BankReconciliation() {
   const [selectedTxForVoucher, setSelectedTxForVoucher] = useState<BankTransaction | null>(null);
   const [voucherType, setVoucherType] = useState("payment");
   const [ledgerAccount, setLedgerAccount] = useState<string>("");
-  const [voucherGst, setVoucherGst] = useState("No GST");
+  const [voucherGstTreatment, setVoucherGstTreatment] = useState<GstTreatment | string>("out_of_scope");
   const [voucherDesc, setVoucherDescription] = useState("");
+  const [quickMatchDialog, setQuickMatchDialog] = useState<QuickMatchDialogState>({
+    open: false,
+    title: "",
+    message: "",
+  });
+  const [quickMatchLoadingId, setQuickMatchLoadingId] = useState<number | null>(null);
 
   // Fetch real accounts from Chart of Accounts
   const { data: accounts = [], isLoading: accountsLoading } = useQuery<Account[]>({
@@ -302,6 +460,75 @@ export default function BankReconciliation() {
       return res.json();
     }
   });
+
+  // Book vouchers posted to the selected bank account (for Quick Match)
+  const { data: bankLedger } = useQuery<{
+    transactions: Array<{
+      journalEntryId: number;
+      date: string;
+      reference?: string | null;
+      voucherType?: string;
+      description?: string;
+      debit: number;
+      credit: number;
+      refType?: string | null;
+      refId?: number | null;
+    }>;
+  }>({
+    queryKey: ["bank-recon-gl", selectedAccount, dateFrom, dateTo],
+    enabled: !!selectedAccount,
+    queryFn: async () => {
+      const from = normalizeFilterDate(dateFrom) || dateFrom;
+      const to = normalizeFilterDate(dateTo) || dateTo;
+      // widen ±14 days so near-date vouchers still match
+      const padFrom = (() => {
+        if (!isValidIsoDate(from)) return from;
+        const d = new Date(from + "T00:00:00");
+        d.setDate(d.getDate() - 14);
+        return d.toISOString().slice(0, 10);
+      })();
+      const padTo = (() => {
+        if (!isValidIsoDate(to)) return to;
+        const d = new Date(to + "T00:00:00");
+        d.setDate(d.getDate() + 14);
+        return d.toISOString().slice(0, 10);
+      })();
+      const qs = new URLSearchParams({
+        accountId: selectedAccount,
+        from: padFrom,
+        to: padTo,
+      });
+      const res = await fetch(`/api/general-ledger?${qs}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load bank ledger");
+      return res.json();
+    },
+    staleTime: 30_000,
+  });
+
+  const { data: incomeRecords = [] } = useQuery<any[]>({
+    queryKey: ["income", "bank-recon"],
+    queryFn: async () => {
+      const res = await fetch("/api/income", { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    staleTime: 60_000,
+  });
+
+  const { data: expenseRecords = [] } = useQuery<any[]>({
+    queryKey: ["expenses", "bank-recon"],
+    queryFn: async () => {
+      const res = await fetch("/api/expenses", { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    staleTime: 60_000,
+  });
+
+  const bookCandidates = useMemo(
+    () => buildCandidatesFromSources(bankLedger?.transactions || [], incomeRecords, expenseRecords),
+    [bankLedger, incomeRecords, expenseRecords],
+  );
 
   // Sync Expenses "Select Bank Account" banks into Chart of Accounts so they appear here
   useEffect(() => {
@@ -385,31 +612,8 @@ export default function BankReconciliation() {
     }
   });
 
-  function autoMatchFromDescription(description: string) {
-    let status: "matched" | "need_review" = "need_review";
-    let matchedType: string | undefined;
-    let matchedRef: string | undefined;
-    let matchedDetails: string | undefined;
-    const lower = description.toLowerCase();
-
-    if (lower.includes("abc pte ltd")) {
-      status = "matched";
-      matchedType = "Receipt";
-      matchedRef = "INV-1004";
-      matchedDetails = "ABC Pte Ltd";
-    } else if (lower.includes("uob bank charge")) {
-      status = "matched";
-      matchedType = "Bank Charges";
-      matchedRef = "BC-9921";
-      matchedDetails = "Bank Charges";
-    }
-
-    return { status, matchedType, matchedRef, matchedDetails };
-  }
-
   function rowsToTransactions(rows: ParsedStatementRow[]) {
     const mapped = rows.map((row, idx) => {
-      const match = autoMatchFromDescription(row.description);
       // Only fill missing dates from narration — never replace column dates
       let date = row.date;
       let dateDisplay = row.dateDisplay;
@@ -441,7 +645,7 @@ export default function BankReconciliation() {
         type: row.type,
         balance: row.balance,
         balanceDisplay: row.balanceDisplay,
-        ...match,
+        status: "need_review" as const,
       } satisfies BankTransaction;
     });
 
@@ -2146,7 +2350,9 @@ export default function BankReconciliation() {
     setSelectedTxForVoucher(tx);
     setVoucherType(tx.type === "debit" ? "payment" : "receipt");
     setVoucherDescription(tx.description);
-    
+    // Same GST Treatment options as Expenses — default Out of Scope for bank lines
+    setVoucherGstTreatment("out_of_scope");
+
     // Auto select ledger account if possible
     if (tx.description.toLowerCase().includes("charge")) {
       const chargeAcc = accounts.find(a => a.name.toLowerCase().includes("charge"));
@@ -2215,18 +2421,175 @@ export default function BankReconciliation() {
     }
   };
 
+  function applyBookMatch(tx: BankTransaction, cand: BookMatchCandidate) {
+    setTransactions((prev) =>
+      prev.map((t) =>
+        t.id === tx.id
+          ? {
+              ...t,
+              status: "matched" as const,
+              matchedType: cand.matchedType,
+              matchedRef: cand.matchedRef,
+              matchedDetails: cand.matchedDetails,
+              matchedJournalId: cand.journalEntryId,
+              matchedSourceKey: cand.key,
+            }
+          : t,
+      ),
+    );
+    toast({
+      title: "Matched",
+      description: `Linked to ${cand.matchedType} ${cand.matchedRef}${cand.matchedDetails ? ` — ${cand.matchedDetails}` : ""}.`,
+    });
+  }
+
+  function openQuickMatchPopup(opts: Omit<QuickMatchDialogState, "open">) {
+    setQuickMatchDialog({ open: true, ...opts });
+  }
+
+  function findBestBookMatches(
+    tx: BankTransaction,
+    candidates: BookMatchCandidate[],
+  ): { best: BookMatchCandidate | null; runners: Array<{ cand: BookMatchCandidate; score: number }>; nearAmount: BookMatchCandidate[] } {
+    const usedKeys = new Set(
+      transactions
+        .filter((t) => t.id !== tx.id && t.status === "matched" && t.matchedSourceKey)
+        .map((t) => t.matchedSourceKey as string),
+    );
+    const usedJes = new Set(
+      transactions
+        .filter((t) => t.id !== tx.id && t.status === "matched" && t.matchedJournalId)
+        .map((t) => t.matchedJournalId as number),
+    );
+
+    const scored: Array<{ cand: BookMatchCandidate; score: number }> = [];
+    const nearAmount: BookMatchCandidate[] = [];
+
+    for (const cand of candidates) {
+      if (usedKeys.has(cand.key)) continue;
+      if (cand.journalEntryId && usedJes.has(cand.journalEntryId)) continue;
+
+      const score = scoreBookMatch(tx, cand);
+      if (score >= 0) {
+        scored.push({ cand, score });
+        continue;
+      }
+
+      // Same direction + amount close but failed date/token gate → potential mismatch
+      if (cand.direction === tx.type && amountsClose(tx.amount, cand.amount, 0.5)) {
+        nearAmount.push(cand);
+      } else if (cand.direction === tx.type && Math.abs(cand.amount - tx.amount) <= Math.max(1, tx.amount * 0.05)) {
+        nearAmount.push(cand);
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const best = scored[0] && scored[0].score >= 100 ? scored[0].cand : null;
+    return { best, runners: scored, nearAmount };
+  }
+
+  async function fetchFreshBookCandidates(): Promise<BookMatchCandidate[]> {
+    if (!selectedAccount) return bookCandidates;
+    const from = normalizeFilterDate(dateFrom) || dateFrom;
+    const to = normalizeFilterDate(dateTo) || dateTo;
+    const padFrom = (() => {
+      if (!isValidIsoDate(from)) return from;
+      const d = new Date(from + "T00:00:00");
+      d.setDate(d.getDate() - 14);
+      return d.toISOString().slice(0, 10);
+    })();
+    const padTo = (() => {
+      if (!isValidIsoDate(to)) return to;
+      const d = new Date(to + "T00:00:00");
+      d.setDate(d.getDate() + 14);
+      return d.toISOString().slice(0, 10);
+    })();
+    const qs = new URLSearchParams({ accountId: selectedAccount, from: padFrom, to: padTo });
+    const [glRes, incRes, expRes] = await Promise.all([
+      fetch(`/api/general-ledger?${qs}`, { credentials: "include" }),
+      fetch("/api/income", { credentials: "include" }),
+      fetch("/api/expenses", { credentials: "include" }),
+    ]);
+    const gl = glRes.ok ? await glRes.json() : { transactions: [] };
+    const incomes = incRes.ok ? await incRes.json() : [];
+    const expenses = expRes.ok ? await expRes.json() : [];
+    return buildCandidatesFromSources(gl.transactions || [], incomes, expenses);
+  }
+
+  async function handleQuickMatch(tx: BankTransaction) {
+    setQuickMatchLoadingId(tx.id);
+    try {
+      const candidates = await fetchFreshBookCandidates();
+      const { best, runners, nearAmount } = findBestBookMatches(tx, candidates);
+      const top = runners[0];
+      const second = runners[1];
+
+      // Clear unique match in books
+      if (best && (!second || top.score - second.score >= 15 || second.score < 100)) {
+        applyBookMatch(tx, best);
+        return;
+      }
+
+      // Multiple equally good matches
+      if (runners.length >= 2 && top && second && top.score >= 100 && top.score - second.score < 15) {
+        openQuickMatchPopup({
+          title: "Multiple matches found",
+          message:
+            "More than one voucher in the application matches this bank line (same amount / similar date). Quick Match cannot choose safely.",
+          detail: `Bank: ${tx.type === "credit" ? "Inflow" : "Outflow"} S$ ${formatIndianAmount(tx.amount)} on ${tx.dateDisplay || formatPeriodDate(tx.date) || tx.date}.\nCandidates: ${runners
+            .slice(0, 3)
+            .map((r) => `${r.cand.matchedType} ${r.cand.matchedRef} (S$ ${formatIndianAmount(r.cand.amount)}, ${formatPeriodDate(r.cand.date)})`)
+            .join("; ")}.`,
+          tx,
+          canCreateVoucher: true,
+        });
+        return;
+      }
+
+      // Amount-like voucher exists but date/details mismatch
+      if (!best && nearAmount.length > 0) {
+        const sample = nearAmount[0];
+        const dayGap = daysBetweenIso(getTransactionSortDate(tx), sample.date);
+        openQuickMatchPopup({
+          title: "Mismatch — cannot Quick Match",
+          message:
+            "A similar voucher exists in the application, but it does not line up cleanly with this bank statement row (date or details differ).",
+          detail: `Bank line: ${tx.description.slice(0, 120)}${tx.description.length > 120 ? "…" : ""}\nAmount: S$ ${formatIndianAmount(tx.amount)}\nClosest book voucher: ${sample.matchedType} ${sample.matchedRef} — S$ ${formatIndianAmount(sample.amount)} on ${formatPeriodDate(sample.date)}${dayGap != null ? ` (${dayGap} day${dayGap === 1 ? "" : "s"} apart)` : ""}.\nUse Create Voucher if this bank movement is not yet recorded, or fix the voucher and try again.`,
+          tx,
+          canCreateVoucher: true,
+        });
+        return;
+      }
+
+      // Nothing in application
+      openQuickMatchPopup({
+        title: "No match in application",
+        message:
+          "No matching receipt, payment, income, expense, or journal entry was found for this bank transaction.",
+        detail: `Bank: ${tx.type === "credit" ? "Credit (inflow)" : "Debit (outflow)"} S$ ${formatIndianAmount(tx.amount)} · ${tx.dateDisplay || formatPeriodDate(tx.date) || tx.date}${tx.refNo ? ` · Ref ${tx.refNo}` : ""}.\nCreate a voucher first (or record the AR/AP payment), then Quick Match will link it.`,
+        tx,
+        canCreateVoucher: true,
+      });
+    } catch (err: any) {
+      openQuickMatchPopup({
+        title: "Quick Match failed",
+        message: err?.message || "Could not search application vouchers. Please try again.",
+        tx,
+        canCreateVoucher: true,
+      });
+    } finally {
+      setQuickMatchLoadingId(null);
+    }
+  }
+
   const handleActionClick = (tx: BankTransaction, action: "match" | "ignore" | "review") => {
+    if (action === "match") {
+      void handleQuickMatch(tx);
+      return;
+    }
     setTransactions(prev => prev.map(t => {
       if (t.id === tx.id) {
-        if (action === "match") {
-          return {
-            ...t,
-            status: "matched",
-            matchedType: "Receipt",
-            matchedRef: `INV-${Math.floor(1000 + Math.random() * 9000)}`,
-            matchedDetails: "Auto Matched Customer"
-          };
-        } else if (action === "ignore") {
+        if (action === "ignore") {
           return { ...t, status: "ignored" };
         } else if (action === "review") {
           return { ...t, status: "need_review" };
@@ -2509,7 +2872,9 @@ export default function BankReconciliation() {
                                 <div className="flex items-center justify-end gap-1.5">
                                   {tx.status === "need_review" && (
                                     <>
-                                      <Button size="sm" variant="outline" className="h-7 text-[10px] border-emerald-500 text-emerald-600 hover:bg-emerald-50" onClick={() => handleActionClick(tx, "match")}>Quick Match</Button>
+                                      <Button size="sm" variant="outline" className="h-7 text-[10px] border-emerald-500 text-emerald-600 hover:bg-emerald-50" disabled={quickMatchLoadingId === tx.id} onClick={() => handleActionClick(tx, "match")}>
+                                        {quickMatchLoadingId === tx.id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Quick Match"}
+                                      </Button>
                                       <Button size="sm" variant="outline" className="h-7 text-[10px]" onClick={() => { setStep(2); handleCreateVoucherClick(tx); }}>Create Voucher</Button>
                                     </>
                                   )}
@@ -2720,9 +3085,10 @@ export default function BankReconciliation() {
                                 size="sm"
                                 variant="outline"
                                 className="h-8 text-amber-600 border-amber-200 hover:bg-amber-50 text-xs"
+                                disabled={quickMatchLoadingId === tx.id}
                                 onClick={() => handleActionClick(tx, "match")}
                               >
-                                Find Match
+                                {quickMatchLoadingId === tx.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Find Match"}
                               </Button>
                             </div>
                           </td>
@@ -2808,16 +3174,23 @@ export default function BankReconciliation() {
                     <label className="text-xs font-semibold text-slate-700">Amount</label>
                     <Input type="number" value={selectedTxForVoucher.amount} disabled className="h-9" />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">GST</label>
-                    <select
-                      value={voucherGst}
-                      onChange={(e) => setVoucherGst(e.target.value)}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none"
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="text-xs font-semibold text-slate-700">GST Treatment</label>
+                    <Select
+                      value={voucherGstTreatment || "out_of_scope"}
+                      onValueChange={setVoucherGstTreatment}
                     >
-                      <option value="No GST">No GST</option>
-                      <option value="SR (9%)">SR (9%)</option>
-                    </select>
+                      <SelectTrigger className="h-9 bg-background">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {GST_TREATMENTS.map((t) => (
+                          <SelectItem key={t} value={t}>
+                            {VOUCHER_GST_LABELS[t] ?? t}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 
@@ -3165,6 +3538,52 @@ export default function BankReconciliation() {
           </div>
         </div>
       )}
+
+      {/* Quick Match result popup — shown when no book match / mismatch / ambiguous */}
+      <Dialog
+        open={quickMatchDialog.open}
+        onOpenChange={(open) => {
+          if (!open) setQuickMatchDialog((prev) => ({ ...prev, open: false }));
+        }}
+      >
+        <DialogContent className="max-w-md sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertCircle className="h-5 w-5 text-amber-500 shrink-0" />
+              {quickMatchDialog.title}
+            </DialogTitle>
+            <DialogDescription className="text-sm text-foreground/80 pt-1 whitespace-pre-line">
+              {quickMatchDialog.message}
+            </DialogDescription>
+          </DialogHeader>
+          {quickMatchDialog.detail && (
+            <div className="rounded-lg border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
+              {quickMatchDialog.detail}
+            </div>
+          )}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setQuickMatchDialog((prev) => ({ ...prev, open: false }))}
+            >
+              Close
+            </Button>
+            {quickMatchDialog.canCreateVoucher && quickMatchDialog.tx && (
+              <Button
+                className="bg-[#2563EB] hover:bg-[#1D4ED8]"
+                onClick={() => {
+                  const tx = quickMatchDialog.tx!;
+                  setQuickMatchDialog((prev) => ({ ...prev, open: false }));
+                  setStep(2);
+                  handleCreateVoucherClick(tx);
+                }}
+              >
+                Create Voucher
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

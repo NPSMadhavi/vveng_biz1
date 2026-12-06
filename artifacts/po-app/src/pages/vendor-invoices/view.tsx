@@ -1,6 +1,6 @@
 import { useDocNav } from "@/lib/doc-nav";
 import { useState } from "react";
-import { useParams } from "wouter";
+import { useParams, useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +56,8 @@ const PAYMENT_METHODS_LIST = [
 export default function VendorInvoiceView() {
   const { id: paramsId } = useParams<{ id: string }>();
   const id = Number(paramsId);
+  const [location] = useLocation();
+  const isManpower = location.split("?")[0].startsWith("/manpower/");
   const { setLocation } = useDocNav();
   const { toast } = useToast();
   const { isAdmin, canManage, selectedCompany } = useAuth();
@@ -78,7 +80,8 @@ export default function VendorInvoiceView() {
   const openEdit = () => {
     if (!id) return;
     setPreviewOpen(false);
-    setLocation(withReturnTo(`/vendor-invoices/${id}/edit`));
+    const base = isManpower ? `/manpower/suppliers/vendor-invoices/${id}/edit` : `/vendor-invoices/${id}/edit`;
+    setLocation(withReturnTo(base));
   };
 
   useVedaFormActions({
@@ -217,7 +220,7 @@ export default function VendorInvoiceView() {
       toast({ title: "Vendor PI Deleted" });
       queryClient.invalidateQueries({ queryKey: ["vendor-invoices"] });
       await invalidateInventoryQueries(queryClient);
-      setLocation("/vendor-invoices");
+      setLocation(isManpower ? "/manpower/suppliers/vendor-invoices" : "/vendor-invoices");
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "destructive" });
     }
@@ -236,15 +239,19 @@ export default function VendorInvoiceView() {
   const balance = pi.totalAmount - pi.paidAmount;
   const progress = pi.totalAmount > 0 ? Math.min(100, (pi.paidAmount / pi.totalAmount) * 100) : 0;
   const lineItems: any[] = Array.isArray(pi.items) ? pi.items : [];
-  const hasViHours = lineItems.some((it: any) => it.type !== "section" && it.hours != null && String(it.hours).trim() !== "");
-  const hasLineItems = lineItems.some((it) => it.type !== "section" && (Number(it.amount) > 0 || Number(it.qty) * Number(it.unitPrice) > 0));
-  const hasPartNo = lineItems.some((it) => it.partNumber);
+  const showManpowerCols = isManpower || !!pi.manpowerDetails || lineItems.some((it: any) => it.type !== "section" && it.hours != null && String(it.hours).trim() !== "");
+  const hasLineItems = lineItems.some((it) => {
+    if (it.type === "section") return false;
+    const amt = calcViLineAmount(Number(it.qty) || 0, Number(it.unitPrice) || 0, 0, false, it.hours, it.uom);
+    return amt > 0 || Number(it.qty) > 0 || Number(it.unitPrice) > 0 || (it.hours != null && String(it.hours).trim() !== "");
+  });
+  const hasPartNo = !showManpowerCols && lineItems.some((it) => it.partNumber);
   const fmtAmt = (n: number) => new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <StickyPageHeader className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={() => setLocation(readReturnTo() || "/vendor-invoices")}>
+        <Button variant="ghost" size="icon" onClick={() => setLocation(readReturnTo() || (isManpower ? "/manpower/suppliers/vendor-invoices" : "/vendor-invoices"))}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div className="flex-1">
@@ -393,18 +400,18 @@ export default function VendorInvoiceView() {
                   <tr>
                     <th className="px-6 py-3 font-medium w-12 text-center">#</th>
                     {hasPartNo && <th className="px-6 py-3 font-medium whitespace-nowrap">Part No.</th>}
-                    <th className="px-6 py-3 font-medium">Description</th>
-                    <th className="px-6 py-3 font-medium text-center whitespace-nowrap">Qty</th>
-                    {hasViHours && <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Hours</th>}
-                    <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Unit Price</th>
-                    <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Disc %</th>
+                    <th className="px-6 py-3 font-medium">{showManpowerCols ? "Designation" : "Description"}</th>
+                    <th className="px-6 py-3 font-medium text-center whitespace-nowrap">{showManpowerCols ? "Workers" : "Qty"}</th>
+                    {showManpowerCols && <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Hours</th>}
+                    {showManpowerCols && <th className="px-6 py-3 font-medium text-center whitespace-nowrap">Billing</th>}
+                    <th className="px-6 py-3 font-medium text-right whitespace-nowrap">{showManpowerCols ? "Supplier Rate" : "Unit Price"}</th>
                     <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y border-b">
                   {lineItems.map((item: any, idx: number) => {
                     if (item.type === "section") {
-                      const colSpan = 6 + (hasPartNo ? 1 : 0) + (hasViHours ? 1 : 0);
+                      const colSpan = 4 + (hasPartNo ? 1 : 0) + (showManpowerCols ? 2 : 0);
                       return (
                         <tr key={idx} className="bg-muted/30">
                           <td colSpan={colSpan} className="px-6 py-2 font-semibold text-sm text-foreground">
@@ -415,16 +422,16 @@ export default function VendorInvoiceView() {
                     }
                     let lineNum = 0;
                     lineItems.slice(0, idx + 1).forEach((i: any) => { if (i.type !== "section") lineNum++; });
-                    const lineAmount = calcViLineAmount(Number(item.qty) || 0, Number(item.unitPrice) || 0, Number(item.discount) || 0, item.isFoc, item.hours, item.uom);
+                    const lineAmount = calcViLineAmount(Number(item.qty) || 0, Number(item.unitPrice) || 0, 0, false, item.hours, item.uom);
                     return (
                       <tr key={idx} className="bg-card">
                         <td className="px-6 py-4 text-center text-muted-foreground align-top">{lineNum}</td>
                         {hasPartNo && <td className="px-6 py-4 text-muted-foreground align-top font-mono text-xs">{item.partNumber || "—"}</td>}
                         <td className="px-6 py-4 text-muted-foreground align-top">{stripHtml(item.description || "") || "—"}</td>
                         <td className="px-6 py-4 text-center font-medium align-top">{item.qty}</td>
-                        {hasViHours && <td className="px-6 py-4 text-right font-medium align-top">{item.hours || "—"}</td>}
+                        {showManpowerCols && <td className="px-6 py-4 text-right font-medium align-top">{item.hours != null && String(item.hours).trim() !== "" ? item.hours : "—"}</td>}
+                        {showManpowerCols && <td className="px-6 py-4 text-center text-muted-foreground align-top">{item.uom || "—"}</td>}
                         <td className="px-6 py-4 text-right text-muted-foreground align-top">{fmtAmt(Number(item.unitPrice))}</td>
-                        <td className="px-6 py-4 text-right text-muted-foreground align-top">{Number(item.discount) > 0 ? `${item.discount}%` : "—"}</td>
                         <td className="px-6 py-4 text-right font-medium align-top">{fmtAmt(lineAmount)}</td>
                       </tr>
                     );
@@ -440,12 +447,6 @@ export default function VendorInvoiceView() {
                     <span className="text-muted-foreground">Subtotal</span>
                     <span className="font-medium">{formatCurrency(Number(pi.subtotal ?? 0), pi.currency)}</span>
                   </div>
-                  {Number((pi as any).discountAmount) > 0 && (
-                    <div className="flex justify-between text-sm text-muted-foreground">
-                      <span>Discount</span>
-                      <span>- {formatCurrency(Number((pi as any).discountAmount), pi.currency)}</span>
-                    </div>
-                  )}
                   {(pi as any).gstAmount > 0 && (pi as any).gstTreatment === "standard_rated" && (
                     <>
                       <div className="flex justify-between text-sm text-muted-foreground">

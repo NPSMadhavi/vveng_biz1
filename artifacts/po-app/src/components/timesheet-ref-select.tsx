@@ -34,7 +34,7 @@ export function TimesheetRefSelect({
     void tick;
     return loadTimesheets()
       .filter((row) => row.side === side && row.companyId === companyId && String(row.timesheetNo || "").trim())
-      .sort((a, b) => String(b.timesheetNo).localeCompare(String(a.timesheetNo)));
+      .sort((a, b) => String(b.timesheetNo).localeCompare(String(a.timesheetNo), undefined, { numeric: true, sensitivity: "base" }));
   }, [side, companyId, tick]);
 
   const filtered = search.trim()

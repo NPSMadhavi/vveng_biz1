@@ -51,6 +51,7 @@ export async function ensureExpensesSchema(): Promise<void> {
   for (const stmt of [
     `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS account_id integer`,
     `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_amount numeric(15,2) NOT NULL DEFAULT 0`,
+    `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_treatment text NOT NULL DEFAULT 'standard_rated'`,
     `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS gst_claimable boolean NOT NULL DEFAULT false`,
     `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS is_deductible boolean NOT NULL DEFAULT true`,
     `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deductible_pct integer NOT NULL DEFAULT 100`,
@@ -150,7 +151,7 @@ router.post("/expenses", async (req, res): Promise<void> => {
     const companyId = req.session.companyId!;
     const {
       expenseDate, vendorName, description, category, accountId,
-      amount, gstAmount, gstClaimable, isDeductible, deductiblePct,
+      amount, gstTreatment, gstAmount, gstClaimable, isDeductible, deductiblePct,
       currency, paymentMethod, receiptData, receiptMimeType,
       vendorId, projectId, voucherId, notes, status,
     } = req.body;
@@ -174,6 +175,7 @@ router.post("/expenses", async (req, res): Promise<void> => {
       category: category || String(parsedAccountId),
       accountId: Number.isFinite(parsedAccountId) ? parsedAccountId : null,
       amount: parseFloat(amount).toFixed(2),
+      gstTreatment: gstTreatment || "standard_rated",
       gstAmount: parseFloat(gstAmount ?? 0).toFixed(2),
       gstClaimable: !!gstClaimable,
       isDeductible: isDeductible !== false,
@@ -221,7 +223,7 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
 
     const {
       expenseDate, vendorName, description, category, accountId,
-      amount, gstAmount, gstClaimable, isDeductible, deductiblePct,
+      amount, gstTreatment, gstAmount, gstClaimable, isDeductible, deductiblePct,
       currency, paymentMethod, receiptData, receiptMimeType,
       vendorId, projectId, voucherId, notes, status,
     } = req.body;
@@ -241,6 +243,7 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
       updateData.accountId = Number.isFinite(parsedAccountId) ? parsedAccountId : null;
     }
     if (amount !== undefined) updateData.amount = parseFloat(amount).toFixed(2);
+    if (gstTreatment !== undefined) updateData.gstTreatment = gstTreatment || "standard_rated";
     if (gstAmount !== undefined) updateData.gstAmount = parseFloat(gstAmount ?? 0).toFixed(2);
     if (gstClaimable !== undefined) updateData.gstClaimable = !!gstClaimable;
     if (isDeductible !== undefined) updateData.isDeductible = isDeductible;

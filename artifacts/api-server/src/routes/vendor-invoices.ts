@@ -61,9 +61,20 @@ function parsePI(doc: any) {
   };
 }
 
-function calcViLineAmount(qty: number, unitPrice: number, discount: number): number {
-  const base = qty * unitPrice;
-  return +(base - (base * discount) / 100).toFixed(2);
+function calcViLineAmount(
+  qty: number,
+  unitPrice: number,
+  discount: number,
+  hours?: number | string,
+  uom?: string,
+): number {
+  const hrs = Number(hours) || 0;
+  const u = String(uom || "").toLowerCase();
+  const hourly = u.startsWith("hour") || u === "hr" || u === "hrs";
+  // Prefer hours when billing is Hourly, or hours were entered but billing left blank
+  const useHours = hourly || (hrs > 0 && !u);
+  const base = useHours ? (hrs > 0 ? hrs : qty) : qty;
+  return +(base * unitPrice - (base * unitPrice * discount) / 100).toFixed(2);
 }
 
 function normalizeViItems(items: any[]) {
@@ -76,16 +87,24 @@ function normalizeViItems(items: any[]) {
       (Number.isFinite(stockItemId) && stockItemId > 0)
       || partNumber.length > 0
       || it.isStockItem === true;
+    const qty = Number(it.qty) || 0;
+    const unitPrice = Number(it.unitPrice) || 0;
+    const discount = Number(it.discount) || 0;
+    const hours = it.hours != null && String(it.hours).trim() !== "" ? String(it.hours) : "";
+    const uom = it.uom || "";
     return {
       type: it.type || "item",
       sectionLabel: it.sectionLabel || "",
+      sectionAlign: it.sectionAlign === "center" ? "center" : "left",
       partNumber,
       description: String(it.description || "").trim(),
-      qty: Number(it.qty) || 0,
-      unitPrice: Number(it.unitPrice) || 0,
-      discount: Number(it.discount) || 0,
-      uom: it.uom || "",
-      amount: it.type === "section" ? 0 : calcViLineAmount(Number(it.qty) || 0, Number(it.unitPrice) || 0, Number(it.discount) || 0),
+      qty,
+      hours,
+      unitPrice,
+      discount,
+      uom,
+      isFoc: !!it.isFoc,
+      amount: it.type === "section" ? 0 : calcViLineAmount(qty, unitPrice, discount, hours, uom),
       isStockItem: hasStockLink,
       stockItemId: Number.isFinite(stockItemId) && stockItemId > 0 ? stockItemId : undefined,
       warehouseId: Number.isFinite(warehouseId) && warehouseId > 0 ? warehouseId : undefined,
@@ -226,6 +245,8 @@ router.post("/vendor-invoices", async (req, res): Promise<void> => {
           gstTreatment: gstTreatment || "standard_rated",
           expenseAccountId: doc.expenseAccountId,
           items: normalizedItems,
+          currency: doc.currency,
+          exchangeRate: (doc as any).exchangeRate,
         },
         userId,
         req.log,
@@ -419,6 +440,8 @@ router.put("/vendor-invoices/:id", async (req, res): Promise<void> => {
           gstTreatment: updated.gstTreatment ?? undefined,
           expenseAccountId: updated.expenseAccountId,
           items: (updated.items as Array<{ stockItemId?: number | null }> | null) ?? null,
+          currency: updated.currency,
+          exchangeRate: (updated as any).exchangeRate,
         },
         req.session.userId,
         req.log,
@@ -558,7 +581,10 @@ router.post("/vendor-invoices/:id/payments", async (req, res): Promise<void> => 
   const [updatedPI] = await db.select().from(vendorInvoicesTable).where(eq(vendorInvoicesTable.id, id));
 
   await postPaymentJE(
-    { id: payment.id, vendorInvoiceId: id, companyId, paymentDate, amount: parseFloat(amount), reference: reference || null },
+    {
+      id: payment.id, vendorInvoiceId: id, companyId, paymentDate, amount: parseFloat(amount), reference: reference || null,
+      currency: existing.currency, exchangeRate: (existing as any).exchangeRate,
+    },
     existing.piNumber,
     existing.vendorName,
     userId,

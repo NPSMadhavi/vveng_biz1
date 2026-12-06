@@ -101,3 +101,37 @@ export const SUPPORTED_FX_CURRENCIES = [
   "IDR", "PHP", "AED", "SAR", "CHF", "NZD", "KRW", "TWD", "VND", "ZAR",
   "BND", "QAR", "KWD", "BHD", "OMR"
 ];
+
+/** Resolve document FX rate (1 unit of currency → SGD). SGD / missing → 1. */
+export function resolveExchangeRate(
+  currency?: string | null,
+  exchangeRate?: string | number | null,
+): number {
+  const cur = String(currency || "SGD").trim().toUpperCase() || "SGD";
+  if (cur === "SGD") return 1;
+  const r = parseFloat(String(exchangeRate ?? "1"));
+  return Number.isFinite(r) && r > 0 ? r : 1;
+}
+
+/**
+ * Convert a document amount to SGD for the general ledger / financial statements.
+ * Ledger stays SGD-only so Trial Balance, Balance Sheet, P&L, Cash Flow are consistent.
+ */
+export function toSgd(
+  amount: number | string | null | undefined,
+  currency?: string | null,
+  exchangeRate?: string | number | null,
+): number {
+  const n = typeof amount === "number" ? amount : parseFloat(String(amount ?? "0"));
+  if (!Number.isFinite(n)) return 0;
+  const sgd = n * resolveExchangeRate(currency, exchangeRate);
+  return Math.round((sgd + Number.EPSILON) * 100) / 100;
+}
+
+export function toSgdFixed(
+  amount: number | string | null | undefined,
+  currency?: string | null,
+  exchangeRate?: string | number | null,
+): string {
+  return toSgd(amount, currency, exchangeRate).toFixed(2);
+}

@@ -21,6 +21,7 @@ import { db, accountsTable, journalEntriesTable, journalLinesTable, vendorInvoic
 import { eq, and, sql } from "drizzle-orm";
 import { ensureAccountsSeeded, ensureNamedAccount } from "./accounts-seed.js";
 import { assertPeriodWritable } from "./financial-year.js";
+import { toSgd, toSgdFixed } from "./exchange-rate.js";
 
 const COST_OF_SERVICES = { code: "5010", name: "Cost of Services", type: "expense", subType: "cost_of_sales", isSystem: false };
 
@@ -117,6 +118,8 @@ export async function postVendorInvoiceJE(
     gstTreatment?: string;
     expenseAccountId?: number | null;
     items?: Array<{ stockItemId?: number | null }> | null;
+    currency?: string | null;
+    exchangeRate?: string | number | null;
   },
   userId: number,
   log?: any,
@@ -144,9 +147,12 @@ export async function postVendorInvoiceJE(
     return;
   }
 
-  const total    = parseFloat(String(pi.totalAmount));
-  const gst      = parseFloat(String(pi.gstAmount ?? "0"));
-  const net      = total - gst;
+  const cur = pi.currency;
+  const fx = pi.exchangeRate;
+  // Ledger always in SGD for financial statements
+  const total    = toSgd(pi.totalAmount, cur, fx);
+  const gst      = toSgd(pi.gstAmount ?? "0", cur, fx);
+  const net      = parseFloat((total - gst).toFixed(2));
   const isSR     = !pi.gstTreatment || pi.gstTreatment === "standard_rated";
   const desc     = `Vendor PI ${pi.piNumber} — ${pi.vendorName}`;
 
@@ -224,6 +230,8 @@ export async function postPaymentJE(
     paymentDate: string;
     amount: number | string;
     reference?: string | null;
+    currency?: string | null;
+    exchangeRate?: string | number | null;
   },
   piNumber: string,
   vendorName: string,
@@ -251,7 +259,8 @@ export async function postPaymentJE(
     return;
   }
 
-  const amount = parseFloat(String(payment.amount)).toFixed(2);
+  // Ledger is SGD-only — convert document-currency payment amounts
+  const amount = toSgdFixed(payment.amount, payment.currency, payment.exchangeRate);
   const ref    = payment.reference ? ` (Ref: ${payment.reference})` : "";
   const desc   = `Payment — Vendor PI ${piNumber} — ${vendorName}${ref}`;
 
@@ -329,6 +338,8 @@ export async function backfillVendorInvoiceJEs(companyId: number, userId: number
         gstTreatment: pi.gstTreatment ?? undefined,
         expenseAccountId: pi.expenseAccountId,
         items: (pi.items as Array<{ stockItemId?: number | null }> | null) ?? null,
+        currency: pi.currency,
+        exchangeRate: (pi as any).exchangeRate,
       }, userId, log);
       posted++;
     } catch (err) {

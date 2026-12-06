@@ -3,20 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useAuth } from "@/contexts/auth-context";
-import { useSalesPersons } from "@/hooks/use-sales-persons";
 import { ChevronDown, ChevronRight, Download, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
 import { ListPagination } from "@/components/list-pagination";
 import { generateAPAgingReport_PDF } from "@/lib/pdf";
+import { EmailSendDialog } from "@/components/email-send-dialog";
 
 interface PiLine { id: number; piNumber: string; piDate: string | null; balance: number; daysPastDue: number; status: string }
 interface AgingRow { vendorName: string; salesPerson?: string; current: number; b1_30: number; b31_60: number; b61_90: number; b91plus: number; total: number; invoices: PiLine[] }
@@ -48,10 +41,8 @@ function amountCls(key: string, val: number) {
 
 export default function ApAgingPage() {
   const { selectedCompany } = useAuth();
-  const { salesPersons } = useSalesPersons();
   const today = new Date().toISOString().split("T")[0];
   const [asOf, setAsOf] = useState(today);
-  const [selectedSalesPerson, setSelectedSalesPerson] = useState<string>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [pdfLoading, setPdfLoading] = useState(false);
 
@@ -65,48 +56,11 @@ export default function ApAgingPage() {
     staleTime: 30_000,
   });
 
-  const filteredVendors = useMemo(() => {
-    if (!data?.vendors) return [];
-    if (selectedSalesPerson === "all") return data.vendors;
-    const sel = selectedSalesPerson.toLowerCase().trim();
-    return data.vendors
-      .map((v: any) => {
-        const matchedInvoices = (v.invoices || []).filter((inv: any) => {
-          const invSp = String(inv.salesPerson || inv.salesPersonName || inv.sales_person || "").toLowerCase().trim();
-          return invSp === sel;
-        });
-
-        if (matchedInvoices.length === 0) return null;
-
-        let current = 0, b1_30 = 0, b31_60 = 0, b61_90 = 0, b91plus = 0, total = 0;
-        for (const inv of matchedInvoices) {
-          const amt = Number(inv.balance) || 0;
-          const days = Number(inv.daysPastDue) || 0;
-          if (days <= 0) current += amt;
-          else if (days <= 30) b1_30 += amt;
-          else if (days <= 60) b31_60 += amt;
-          else if (days <= 90) b61_90 += amt;
-          else b91plus += amt;
-          total += amt;
-        }
-
-        return {
-          ...v,
-          current: +current.toFixed(2),
-          b1_30: +b1_30.toFixed(2),
-          b31_60: +b31_60.toFixed(2),
-          b61_90: +b61_90.toFixed(2),
-          b91plus: +b91plus.toFixed(2),
-          total: +total.toFixed(2),
-          invoices: matchedInvoices,
-        };
-      })
-      .filter(Boolean) as any[];
-  }, [data?.vendors, selectedSalesPerson]);
+  const vendors = data?.vendors ?? [];
 
   const t = useMemo(() => {
-    if (!filteredVendors) return null;
-    return filteredVendors.reduce(
+    if (!vendors.length) return null;
+    return vendors.reduce(
       (acc, v) => ({
         current: acc.current + v.current,
         b1_30: acc.b1_30 + v.b1_30,
@@ -117,7 +71,7 @@ export default function ApAgingPage() {
       }),
       { current: 0, b1_30: 0, b31_60: 0, b61_90: 0, b91plus: 0, total: 0 }
     );
-  }, [filteredVendors]);
+  }, [vendors]);
 
   function toggle(name: string) {
     setExpanded(prev => { const s = new Set(prev); s.has(name) ? s.delete(name) : s.add(name); return s; });
@@ -130,7 +84,7 @@ export default function ApAgingPage() {
       await generateAPAgingReport_PDF(
         selectedCompany as any,
         asOf,
-        filteredVendors.map(v => ({ name: v.vendorName, current: v.current, b1_30: v.b1_30, b31_60: v.b31_60, b61_90: v.b61_90, b91plus: v.b91plus, total: v.total })),
+        vendors.map(v => ({ name: v.vendorName, current: v.current, b1_30: v.b1_30, b31_60: v.b31_60, b61_90: v.b61_90, b91plus: v.b91plus, total: v.total })),
         t || data.totals
       );
     } finally {
@@ -138,7 +92,7 @@ export default function ApAgingPage() {
     }
   }
 
-  const { page, setPage, totalPages, paginatedItems } = usePagination(filteredVendors);
+  const { page, setPage, totalPages, paginatedItems } = usePagination(vendors);
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
@@ -153,27 +107,32 @@ export default function ApAgingPage() {
             <Label className="text-xs text-gray-500">As of Date</Label>
             <Input type="date" value={asOf} max={today} onChange={e => setAsOf(e.target.value)} className="w-36 text-xs sm:text-sm h-8 border-gray-200" />
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-gray-500">Sales Person</Label>
-            <Select value={selectedSalesPerson} onValueChange={setSelectedSalesPerson}>
-              <SelectTrigger className="w-36 sm:w-44 text-xs sm:text-sm h-8 border-gray-200 bg-white">
-                <SelectValue placeholder="All Sales Persons" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Sales Persons</SelectItem>
-                {salesPersons.map((sp) => (
-                  <SelectItem key={sp.id} value={sp.name}>
-                    {sp.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
           {data && (
-            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading || filteredVendors.length === 0} className="border-gray-200 text-gray-600 hover:text-gray-900 shrink-0">
-              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-              Download PDF
-            </Button>
+            <>
+              <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading || vendors.length === 0} className="border-gray-200 text-gray-600 hover:text-gray-900 shrink-0">
+                {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+                Download PDF
+              </Button>
+              <EmailSendDialog
+                triggerSize="sm"
+                triggerLabel="Email"
+                triggerDisabled={vendors.length === 0}
+                defaultSubject={`AP Aging Report as of ${asOf} | ${(selectedCompany as any)?.name || "Company"}`}
+                defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AP Aging Report as of ${asOf}.\n\nThank you.`}
+                pdfFilename={`AP_Aging_${asOf}.pdf`}
+                generatePdf={async () => {
+                  const content = await generateAPAgingReport_PDF(
+                    selectedCompany as any,
+                    asOf,
+                    vendors.map(v => ({ name: v.vendorName, current: v.current, b1_30: v.b1_30, b31_60: v.b31_60, b61_90: v.b61_90, b91plus: v.b91plus, total: v.total })),
+                    t || data.totals,
+                    { returnBase64: true },
+                  );
+                  if (typeof content !== "string" || !content) throw new Error("Could not generate AP Aging PDF.");
+                  return content;
+                }}
+              />
+            </>
           )}
         </div>
       </div>
@@ -223,7 +182,7 @@ export default function ApAgingPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredVendors.length === 0 && (
+                {vendors.length === 0 && (
                   <tr><td colSpan={8} className="text-center py-16 text-sm text-gray-400">No outstanding payables as of {fmtDate(asOf)}.</td></tr>
                 )}
                 {paginatedItems.map(v => (
@@ -259,7 +218,7 @@ export default function ApAgingPage() {
                   </Fragment>
                 ))}
               </tbody>
-              {filteredVendors.length > 0 && t && (
+              {vendors.length > 0 && t && (
                 <tfoot>
                   <tr className="bg-gray-900 text-white">
                     <td></td>

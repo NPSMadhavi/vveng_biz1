@@ -2,8 +2,10 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useParams, useLocation } from "wouter";
+import { useParams } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDocNav } from "@/lib/doc-nav";
+import { applyManpowerScopeToPayload, isManpowerPath } from "@/lib/doc-manpower";
 import { Button } from "@/components/ui/button";
 import { FormStickyActions } from "@/components/form-sticky-actions";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -124,7 +126,8 @@ function mapInvoiceItemsToCn(items: any[]): FormValues["items"] {
 
 export default function CreditNoteEdit() {
   const { id } = useParams<{ id: string }>();
-  const [, setLocation] = useLocation();
+  const { location, setLocation, href } = useDocNav();
+  const isManpower = isManpowerPath(location);
   const { toast } = useToast();
   const { selectedCompany } = useAuth();
   const qc = useQueryClient();
@@ -298,16 +301,17 @@ export default function CreditNoteEdit() {
     const values = form.getValues();
     setSubmitting(true);
     try {
+      const payload = applyManpowerScopeToPayload({
+        ...values,
+        items: values.items.map((item) => ({
+          ...item,
+          amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
+        })),
+        subtotal, tax, totalAmount: total, status,
+      }, isManpower);
       const r = await fetch(`/api/credit-notes/${id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({
-          ...values,
-          items: values.items.map((item) => ({
-            ...item,
-            amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
-          })),
-          subtotal, tax, totalAmount: total, status,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "Failed"); }
       const updated = await r.json();
@@ -352,7 +356,7 @@ await invalidateDocumentList(qc, "invoices");
   if (doc?.status === "void") return (
     <div className="text-center py-16">
       <p className="text-red-500">This credit note has been voided and cannot be edited.</p>
-      <Link href={`/credit-notes/${id}`}><Button variant="outline" className="mt-4">View Credit Note</Button></Link>
+      <Link href={href(`/credit-notes/${id}`)}><Button variant="outline" className="mt-4">View Credit Note</Button></Link>
     </div>
   );
 

@@ -1,7 +1,6 @@
 import { Fragment, useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Trash2, Plus, Layers, FileInput, Package, Upload, AlignLeft, AlignCenter } from "lucide-react";
@@ -13,7 +12,6 @@ import { cn } from "@/lib/utils";
 import type { ImportedItem } from "@/lib/import-items";
 import {
   calcViLineAmount,
-  calcViSubtotal,
   emptyViLineItem,
   emptyViSection,
   getUomOptions,
@@ -141,7 +139,11 @@ export function VendorInvoiceLineItems({
   const [importExcelOpen, setImportExcelOpen] = useState(false);
   const [importPoOpen, setImportPoOpen] = useState(false);
   const [stockPickerIndex, setStockPickerIndex] = useState<number | null>(null);
-  const [discountPct, setDiscountPct] = useState(0);
+
+  // Discount UI removed — keep invoice discount at 0
+  useEffect(() => {
+    if (discountAmount !== 0) onDiscountAmountChange(0);
+  }, [discountAmount, onDiscountAmountChange]);
 
   useEffect(() => {
     const reopen = sessionStorage.getItem("bizone_stock_picker_reopen");
@@ -169,16 +171,10 @@ export function VendorInvoiceLineItems({
     onChange(next);
   };
 
-  const subtotal = calcViSubtotal(items);
   const taxPercent = gstTreatment === "standard_rated" ? gstRate : 0;
 
   const updateItem = (idx: number, patch: Partial<VendorInvoiceLineItem>) => {
     commitItems(itemsRef.current.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
-  };
-
-  const updateNumeric = (idx: number, field: "qty" | "unitPrice" | "discount", raw: string) => {
-    const num = raw === "" ? 0 : Number(raw);
-    updateItem(idx, { [field]: Number.isFinite(num) ? num : 0 });
   };
 
   const append = (item: VendorInvoiceLineItem) => {
@@ -251,18 +247,15 @@ export function VendorInvoiceLineItems({
     setImportPoOpen(false);
   };
 
-  const onDiscountPctChange = (raw: string) => {
-    const n = Math.min(parseFloat(raw.replace(/[^0-9.]/g, "")) || 0, 100);
-    setDiscountPct(n);
-    onDiscountAmountChange(+(subtotal * n / 100).toFixed(2));
-  };
-
-  const onDiscountAmtChange = (raw: string) => {
-    setDiscountPct(0);
-    onDiscountAmountChange(parseFloat(raw) || 0);
-  };
-
   const rowKey = (item: VendorInvoiceLineItem, idx: number) => item.lineId ?? `vi-row-${idx}`;
+  // # + (item?) + desc + qty + (hours?) + uom + rate + amount + delete
+  const colCount = manpower ? 8 : 8;
+
+  const newLine = (): VendorInvoiceLineItem => {
+    const row = emptyViLineItem();
+    if (manpower) row.uom = "Hourly";
+    return row;
+  };
 
   return (
     <>
@@ -310,9 +303,7 @@ export function VendorInvoiceLineItems({
                   {manpower && <th className="px-4 py-3 text-right w-20">Hours</th>}
                   <th className="px-4 py-3 text-center w-28">{manpower ? "Billing" : "UOM"}</th>
                   <th className="px-4 py-3 text-right w-28">{manpower ? "Supplier Rate" : "Unit Price"}</th>
-                  <th className="px-4 py-3 text-right w-24">Disc %</th>
                   <th className="px-4 py-3 text-right w-28">Amount</th>
-                  <th className="px-4 py-3 text-center w-12">FOC</th>
                   <th className="w-10" />
                 </tr>
               </thead>
@@ -322,13 +313,13 @@ export function VendorInvoiceLineItems({
                   const rowNodes = items.map((item, idx) => {
                     const insertBar = (
                       <tr key={`ins-${rowKey(item, idx)}`} className="group/ins border-0 h-5">
-                        <td colSpan={manpower ? 10 : 10} className="p-0 overflow-visible">
+                        <td colSpan={colCount} className="p-0 overflow-visible">
                           <div className="relative flex items-center justify-center h-5">
                             <div className="absolute inset-x-0 top-1/2 h-px bg-border/40 group-hover/ins:bg-primary/40 transition-colors" />
                             <div className="absolute flex items-center gap-2 opacity-0 group-hover/ins:opacity-100 transition-opacity">
                               <button
                                 type="button"
-                                onClick={() => insert(idx, emptyViLineItem())}
+                                onClick={() => insert(idx, newLine())}
                                 className="flex items-center gap-1 text-[10px] text-primary bg-background border border-primary/30 rounded px-2 leading-5 whitespace-nowrap shadow-sm"
                               >
                                 <Plus className="h-2.5 w-2.5" /> + line item here
@@ -351,7 +342,7 @@ export function VendorInvoiceLineItems({
                         <Fragment key={rowKey(item, idx)}>
                           {insertBar}
                           <tr className="border-b bg-muted/40">
-                            <td colSpan={manpower ? 10 : 10} className="px-4 py-2">
+                            <td colSpan={colCount} className="px-4 py-2">
                               <div className="flex items-start gap-2">
                                 <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-2" />
                                 <div className="flex-1 min-w-0">
@@ -384,7 +375,7 @@ export function VendorInvoiceLineItems({
                     }
 
                     itemNo++;
-                    const amount = calcViLineAmount(item.qty, item.unitPrice, item.discount, item.isFoc, item.hours, item.uom);
+                    const amount = calcViLineAmount(item.qty, item.unitPrice, 0, false, item.hours, item.uom);
                     return (
                       <Fragment key={rowKey(item, idx)}>
                         {insertBar}
@@ -439,7 +430,11 @@ export function VendorInvoiceLineItems({
                               value={item.hours ?? ""}
                               onChange={(e) => {
                                 const value = e.target.value;
-                                if (value === "" || /^\d*\.?\d*$/.test(value)) updateItem(idx, { hours: value });
+                                if (value === "" || /^\d*\.?\d*$/.test(value)) {
+                                  const patch: Partial<VendorInvoiceLineItem> = { hours: value };
+                                  if (!item.uom) patch.uom = "Hourly";
+                                  updateItem(idx, patch);
+                                }
                               }}
                             />
                           </td>
@@ -447,10 +442,10 @@ export function VendorInvoiceLineItems({
                           <td className="px-4 py-2">
                             <select
                               className="h-8 text-sm w-full border-0 bg-transparent focus:outline-none cursor-pointer"
-                              value={item.uom || ""}
+                              value={item.uom || (manpower ? "Hourly" : "")}
                               onChange={(e) => updateItem(idx, { uom: e.target.value })}
                             >
-                              <option value="">—</option>
+                              {!manpower && <option value="">—</option>}
                               {(manpower ? ["Hourly", "Daily", "Monthly"] : getUomOptions()).map((u) => (
                                 <option key={u} value={u}>{u}</option>
                               ))}
@@ -464,23 +459,8 @@ export function VendorInvoiceLineItems({
                               onChange={(val) => updateItem(idx, { unitPrice: val })}
                             />
                           </td>
-                          <td className="px-4 py-2">
-                            <NumericCellInput
-                              className="h-8 text-sm text-right border-0 bg-transparent focus:bg-background"
-                              placeholder="0"
-                              value={item.discount}
-                              onChange={(val) => updateItem(idx, { discount: val })}
-                            />
-                          </td>
-                          <td className={cn("px-4 py-2 text-right text-sm font-medium", item.isFoc ? "text-amber-600" : "text-muted-foreground")}>
+                          <td className="px-4 py-2 text-right text-sm font-medium text-muted-foreground">
                             {fmt(amount)}
-                          </td>
-                          <td className="px-4 py-2 text-center">
-                            <Checkbox
-                              checked={!!item.isFoc}
-                              onCheckedChange={(v) => updateItem(idx, { isFoc: !!v })}
-                              title="Free of Charge — excluded from subtotal"
-                            />
                           </td>
                           <td className="px-4 py-2">
                             {items.length > 1 && (
@@ -497,13 +477,13 @@ export function VendorInvoiceLineItems({
                   return [
                     ...rowNodes,
                     <tr key="trailing-bar" className="group/ins border-0 h-5">
-                      <td colSpan={manpower ? 10 : 10} className="p-0 overflow-visible">
+                      <td colSpan={colCount} className="p-0 overflow-visible">
                         <div className="relative flex items-center justify-center h-5">
                           <div className="absolute inset-x-0 top-1/2 h-px bg-border/40 group-hover/ins:bg-primary/40 transition-colors" />
                           <div className="absolute flex items-center gap-2 opacity-0 group-hover/ins:opacity-100 transition-opacity">
                             <button
                               type="button"
-                              onClick={() => append(emptyViLineItem())}
+                              onClick={() => append(newLine())}
                               className="flex items-center gap-1 text-[10px] text-primary bg-background border border-primary/30 rounded px-2 leading-5 whitespace-nowrap shadow-sm"
                             >
                               <Plus className="h-2.5 w-2.5" /> + line item here
@@ -530,37 +510,6 @@ export function VendorInvoiceLineItems({
                 <span className="text-muted-foreground">Subtotal</span>
                 <span className="font-mono">{currency} {fmt(totals.subtotal)}</span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground whitespace-nowrap">Discount</span>
-                <div className="flex items-center gap-1.5">
-                  <div className="relative">
-                    <Input
-                      inputMode="decimal"
-                      maxLength={5}
-                      placeholder="0"
-                      className="h-7 w-14 text-sm text-center pr-5"
-                      value={discountPct || ""}
-                      onChange={(e) => onDiscountPctChange(e.target.value)}
-                    />
-                    <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none">%</span>
-                  </div>
-                  <NumericCellInput
-                    className="h-7 w-24 text-sm text-right"
-                    placeholder="0.00"
-                    value={discountAmount}
-                    onChange={(val) => {
-                      setDiscountPct(0);
-                      onDiscountAmountChange(val);
-                    }}
-                  />
-                </div>
-              </div>
-              {totals.discountAmount > 0 && (
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Net Amount</span>
-                  <span className="font-mono">{currency} {fmt(totals.taxableAmount)}</span>
-                </div>
-              )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">GST ({taxPercent}%)</span>
                 <span className="font-mono">{currency} {fmt(totals.gstAmount)}</span>

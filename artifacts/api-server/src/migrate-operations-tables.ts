@@ -332,6 +332,7 @@ export const OPERATIONS_COLUMN_MIGRATIONS = [
   `ALTER TABLE payroll_records ADD COLUMN IF NOT EXISTS notes TEXT`,
   `ALTER TABLE payroll_records ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ`,
   `ALTER TABLE payroll_records ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+  `ALTER TABLE payroll_records ADD COLUMN IF NOT EXISTS employee_signature TEXT`,
 
   // licenses
   `ALTER TABLE licenses ADD COLUMN IF NOT EXISTS vendor_id INTEGER`,
@@ -357,6 +358,7 @@ export const OPERATIONS_COLUMN_MIGRATIONS = [
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_by INTEGER`,
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`,
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS rejection_reason TEXT`,
+  `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS supervisor_signature TEXT`,
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_from TEXT`,
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS work_to TEXT`,
   `ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS worksite TEXT`,

@@ -146,6 +146,7 @@ const RULES: Rule[] = [
 
   { prefix: "/expenses", anyOf: ["accounting_expenses"] },
   { prefix: "/income", anyOf: ["accounting_income"] },
+  { prefix: "/income-expenses", anyOf: ["accounting_pl", "accounting_income", "accounting_expenses"] },
   { prefix: "/wht", anyOf: ["accounting_wht"] },
   { prefix: "/tax-filings", anyOf: ["accounting_eci", "accounting_formcs"] },
 

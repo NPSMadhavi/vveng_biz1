@@ -24,6 +24,8 @@ const basePath = process.env.BASE_PATH ?? "/";
 
 export default defineConfig({
   base: basePath,
+  // Load VITE_* from monorepo root .env (Google Maps key, etc.)
+  envDir: path.resolve(import.meta.dirname, "..", ".."),
   plugins: [
     {
       name: "dev-api-proxy",

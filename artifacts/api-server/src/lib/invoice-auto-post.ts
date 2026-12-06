@@ -19,6 +19,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { ensureAccountsSeeded } from "./accounts-seed.js";
 import { isSingaporeCountry } from "./singapore.js";
 import { assertPeriodWritable } from "./financial-year.js";
+import { toSgd } from "./exchange-rate.js";
 
 interface InvoiceSnap {
   id: number;
@@ -26,10 +27,12 @@ interface InvoiceSnap {
   invNumber: string;
   customerName: string;
   issueDate?: string | null;
-  totalAmount: string;   // dollar amount incl. GST
+  totalAmount: string;   // document currency amount incl. GST
   subtotal: string;      // sum of line items before overall discount
   discountAmount: string;// overall invoice discount
-  tax: string;           // GST dollar amount (NOT the %)
+  tax: string;           // GST amount in document currency
+  currency?: string | null;
+  exchangeRate?: string | number | null;
 }
 
 async function isSingapore(companyId: number): Promise<boolean> {
@@ -87,17 +90,20 @@ export async function postInvoiceJE(invoice: InvoiceSnap, userId: number, log?: 
     return;
   }
 
-  const totalAmt   = parseFloat(invoice.totalAmount)    || 0;
-  const subtotalAmt= parseFloat(invoice.subtotal)        || 0;
-  const discAmt    = parseFloat(invoice.discountAmount)  || 0;
+  const cur = invoice.currency;
+  const fx = invoice.exchangeRate;
+  // Ledger always in SGD so Trial Balance / BS / P&L / Cash Flow stay consistent
+  const totalAmt   = toSgd(invoice.totalAmount, cur, fx);
+  const subtotalAmt= toSgd(invoice.subtotal, cur, fx);
+  const discAmt    = toSgd(invoice.discountAmount, cur, fx);
   const taxableAmt = parseFloat((subtotalAmt - discAmt).toFixed(2));
-  const gstAmt     = parseFloat(invoice.tax)             || 0; // already in dollars
+  const gstAmt     = toSgd(invoice.tax, cur, fx);
 
   const desc = `Invoice ${invNumber} — ${customerName}`;
 
   const lines: Array<{ accountId: number; description: string; debit: string; credit: string }> = [];
 
-  // DR: Trade Debtors — full receivable (incl. GST)
+  // DR: Trade Debtors — full receivable (incl. GST) in SGD
   lines.push({ accountId: arAcct.id, description: desc, debit: totalAmt.toFixed(2), credit: "0.00" });
 
   if (gstAmt > 0.004 && gstAcct) {
@@ -153,10 +159,12 @@ export async function backfillInvoiceJEs(
   const rows = await db.execute<{
     id: number; inv_number: string; customer_name: string; issue_date: string | null;
     total_amount: string; subtotal: string; discount_amount: string; tax: string;
+    currency: string | null; exchange_rate: string | null;
   }>(
     sql.raw(`
       SELECT i.id, i.inv_number, i.customer_name, i.issue_date,
-             i.total_amount, i.subtotal, i.discount_amount, i.tax
+             i.total_amount, i.subtotal, i.discount_amount, i.tax,
+             i.currency, i.exchange_rate
       FROM invoices i
       WHERE i.company_id = ${companyId}
         AND COALESCE(i.is_deleted, 0) = 0
@@ -166,6 +174,7 @@ export async function backfillInvoiceJEs(
           WHERE je.company_id = ${companyId}
             AND je.ref_type = 'invoice'
             AND je.ref_id = i.id
+            AND COALESCE(je.is_deleted, 0) = 0
         )
     `)
   );
@@ -183,6 +192,8 @@ export async function backfillInvoiceJEs(
         subtotal: r.subtotal,
         discountAmount: r.discount_amount,
         tax: r.tax,
+        currency: r.currency,
+        exchangeRate: r.exchange_rate,
       }, userId, log);
       posted++;
     } catch (err) {

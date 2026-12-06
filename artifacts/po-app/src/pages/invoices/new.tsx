@@ -106,6 +106,15 @@ const schema = z.object({
   items: z.array(itemSchema).min(1, "At least one item is required"),
 });
 
+function generateInvoicePreviewPdf(invoice: any, company: any, opts?: { returnBase64?: boolean }) {
+  const fallback = () => generateInvoice_PDF(invoice, company, undefined, opts);
+  if (Array.isArray(invoice.manpowerDetails?.timesheetSnapshot?.entries)) return fallback();
+  return generateInvoicePdfSmart(invoice.id, fallback, {
+    ...opts,
+    filename: `${invoice.invNumber}.pdf`,
+  });
+}
+
 export default function InvoiceNew() {
   const { location, setLocation } = useDocNav();
   const isManpower = location.split("?")[0].startsWith("/manpower/");
@@ -557,6 +566,64 @@ export default function InvoiceNew() {
           employeeId: found.employeeId,
           employeeLabel: found.employeeLabel,
         }];
+    let employees: any[] = [];
+    try {
+      const employeesRes = await fetch("/api/employees", { credentials: "include" });
+      if (!employeesRes.ok) throw new Error("Failed to load employee details");
+      const employeeData = await employeesRes.json();
+      employees = Array.isArray(employeeData) ? employeeData : [];
+    } catch (err: any) {
+      toast({
+        title: "Employee details could not be loaded",
+        description: err?.message || "Timesheet employee names will be used instead.",
+        variant: "destructive",
+      });
+    }
+
+    const employeesById = new Map<string, any>();
+    for (const employee of employees) {
+      if (employee.id != null) employeesById.set(String(employee.id), employee);
+      if (employee.employeeId) employeesById.set(String(employee.employeeId), employee);
+    }
+    const billingGroups = new Map<string, {
+      designation: string;
+      employeeIds: Set<string>;
+      employeeNames: Set<string>;
+      hours: number;
+    }>();
+    for (const [index, entry] of (entries as any[]).entries()) {
+      const ids = String(entry.employeeId || "").split(",").map((id) => id.trim()).filter(Boolean);
+      const labels = String(entry.employeeLabel || "").split(",").map((label) => label.trim()).filter(Boolean);
+      const people = ids.length ? ids : [labels[0] || `employee-${index}`];
+      const scaled = scaleEntryHours({
+        workFrom: entry.workFrom ?? found.workFrom,
+        workTo: entry.workTo ?? found.workTo,
+        workDate: entry.workDate ?? found.workDate,
+        dayType: entry.dayType ?? found.dayType,
+        normalHours: entry.normalHours ?? found.normalHours,
+        overtimeHours: entry.overtimeHours ?? found.overtimeHours,
+        days: entry.days,
+      });
+
+      people.forEach((personId, personIndex) => {
+        const employee = employeesById.get(personId);
+        const label = labels[personIndex] || labels[0] || "";
+        const employeeName = String(employee?.name || label.split(/—|–/).pop()?.trim() || personId);
+        const designation = String(employee?.designation || employeeName || "General").trim();
+        const groupKey = designation.toLowerCase();
+        const group = billingGroups.get(groupKey) || {
+          designation,
+          employeeIds: new Set<string>(),
+          employeeNames: new Set<string>(),
+          hours: 0,
+        };
+        group.employeeIds.add(personId);
+        group.employeeNames.add(employeeName);
+        // Normal hours only in designation rows; OT / Rest / PH added as separate lines below
+        group.hours += scaled.normal / people.length;
+        billingGroups.set(groupKey, group);
+      });
+    }
     const workersByType = {
       normal: new Set<string>(),
       ot15: new Set<string>(),
@@ -588,6 +655,7 @@ export default function InvoiceNew() {
       if (hours.publicHoliday > 0) workersByType.publicHoliday.add(workerKey);
     }
     const round2 = (n: number) => Math.round(n * 100) / 100;
+    const ot20Rate = otRate > 0 ? Math.round(otRate * (2 / 1.5) * 100) / 100 : 0;
     const nextItems: any[] = [];
     if (isManpower) {
       const pushLine = (designation: string, hours: number, rate: number, workerCount: number) => {
@@ -601,7 +669,6 @@ export default function InvoiceNew() {
         });
         nextItems.push({ ...line, amount: quotationLineAmount(line), hours: String(round2(hours)) });
       };
-      const ot20Rate = otRate > 0 ? Math.round(otRate * (2 / 1.5) * 100) / 100 : 0;
       pushLine("Normal Hours", classified.normal, billing, workersByType.normal.size);
       pushLine("OT 1.5x", classified.ot15, otRate, workersByType.ot15.size);
       pushLine("OT 2.0x", classified.ot20, ot20Rate || otRate, workersByType.ot20.size);
@@ -627,6 +694,82 @@ export default function InvoiceNew() {
       }
     } else {
       toast({ title: "Timesheet loaded", description: found.timesheetNo });
+    }
+
+    const currentMd = form.getValues("manpowerDetails") as any;
+    const currentRates = Array.isArray(currentMd?.customerBillingRates) ? currentMd.customerBillingRates : [];
+    const rateByDesignation = new Map<string, string>();
+    for (const row of currentRates) {
+      const designation = String(row?.designation || "").trim().toLowerCase();
+      const rate = String(row?.rate ?? "").trim();
+      if (designation && rate) rateByDesignation.set(designation, rate);
+    }
+    const invoiceEmployees = new Set<string>();
+    const invoiceEmployeeNames = new Set<string>();
+    const customerBillingRates: Array<{ designation: string; workers: string; hours: string; rate: string }> = [];
+    for (const group of billingGroups.values()) {
+      if (group.hours <= 0) continue;
+      group.employeeIds.forEach((id) => invoiceEmployees.add(id));
+      group.employeeNames.forEach((name) => invoiceEmployeeNames.add(name));
+      const rate = rateByDesignation.get(group.designation.toLowerCase()) || (billing > 0 ? String(billing) : "");
+      const headcount = Math.max(1, group.employeeIds.size || group.employeeNames.size);
+      customerBillingRates.push({
+        designation: group.designation,
+        workers: String(headcount),
+        hours: String(round2(group.hours / headcount)),
+        rate,
+      });
+    }
+    // Auto-show OT / Rest / Public Holiday in Customer Billing Rates when timesheet has those hours
+    const pushBillingCategory = (designation: string, hours: number, rate: number, workerCount: number) => {
+      if (hours <= 0) return;
+      const headcount = Math.max(1, workerCount);
+      customerBillingRates.push({
+        designation,
+        workers: String(headcount),
+        hours: String(round2(hours / headcount)),
+        rate: rate > 0 ? String(rate) : "",
+      });
+    };
+    pushBillingCategory("OT 1.5x", classified.ot15, otRate, workersByType.ot15.size);
+    pushBillingCategory("OT 2.0x", classified.ot20, ot20Rate || otRate, workersByType.ot20.size);
+    pushBillingCategory("Rest Day", classified.restDay, otRate, workersByType.restDay.size);
+    pushBillingCategory("Public Holiday", classified.publicHoliday, otRate, workersByType.publicHoliday.size);
+    const timesheetSnapshot = {
+      timesheetNo: found.timesheetNo || raw.trim(),
+      workFrom: found.workFrom || found.workDate || "",
+      workTo: found.workTo || found.workDate || "",
+      workLocation: found.workLocation || "",
+      entries: (entries as any[]).map((entry) => ({
+        employeeId: String(entry.employeeId || ""),
+        employeeLabel: String(entry.employeeLabel || found.employeeLabel || ""),
+        workDate: String(entry.workDate || found.workDate || ""),
+        workFrom: String(entry.workFrom || found.workFrom || found.workDate || ""),
+        workTo: String(entry.workTo || found.workTo || found.workDate || ""),
+        workLocation: String(entry.workLocation || found.workLocation || ""),
+        timeIn: String(entry.timeIn || found.timeIn || ""),
+        timeOut: String(entry.timeOut || found.timeOut || ""),
+        days: entry.days,
+        normalHours: String(entry.normalHours ?? found.normalHours ?? "0"),
+        overtimeHours: String(entry.overtimeHours ?? found.overtimeHours ?? "0"),
+        dayType: String(entry.dayType || found.dayType || ""),
+      })),
+    };
+    form.setValue("manpowerDetails", {
+      ...(currentMd || {}),
+      workLocation: found.workLocation || currentMd?.workLocation || "",
+      employeeIds: Array.from(invoiceEmployees).map(Number).filter((id) => Number.isFinite(id) && id > 0),
+      employeeNames: Array.from(invoiceEmployeeNames).join(", "),
+      workers: String(invoiceEmployeeNames.size || invoiceEmployees.size),
+      designation: customerBillingRates.map((row) => row.designation).join(", "),
+      customerBillingRates,
+      timesheetReferenceNo: found.timesheetNo || raw.trim(),
+      timesheetReferenceId: found.id,
+      timesheetSnapshot,
+    }, { shouldDirty: true });
+    form.setValue("manpowerDetails.customerBillingRates", customerBillingRates, { shouldDirty: true });
+    if (nextItems.length > 0) {
+      form.setValue("items", nextItems, { shouldDirty: true, shouldValidate: true });
     }
   };
 
@@ -778,11 +921,32 @@ export default function InvoiceNew() {
   async function doSubmit(values: z.infer<typeof schema>, openPreview = false) {
     if (isSubmitting) return;
     setIsSubmitting(true);
-    const filledItems = values.items.filter(i =>
-      (i as any).type === "section"
-        ? ((i as any).sectionLabel || "").trim() !== ""
-        : (i.partNumber || "").replace(/<[^>]*>/g, "").trim() !== "" || (i.description || "").replace(/<[^>]*>/g, "").trim() !== "" || (isManpower && Number(i.unitPrice) > 0)
-    );
+    // Manpower: invoice amounts come from Customer Billing Rates (workers × hours × rate)
+    const billingRateRows = isManpower
+      ? (((values.manpowerDetails as any)?.customerBillingRates as any[]) || []).filter(
+          (r) => String(r?.designation || "").trim() && (Number(r?.rate) || 0) > 0,
+        )
+      : [];
+    const filledItems = billingRateRows.length > 0
+      ? billingRateRows.map((r) => {
+          const workers = Math.max(1, Number(r.workers) || 1);
+          const hoursText = r?.hours == null || r?.hours === "" ? "1" : String(r.hours);
+          const hours = Number(hoursText) || 0;
+          const rate = Number(r.rate) || 0;
+          const line = blankManpowerLine({
+            designation: String(r.designation || "").trim(),
+            workers: String(workers),
+            hours: String(Math.round(workers * hours * 100) / 100), // total hours for Hourly amount = hours × rate
+            billingType: "Hourly",
+            customerRate: String(rate),
+          });
+          return { ...line, amount: quotationLineAmount(line) };
+        })
+      : values.items.filter(i =>
+          (i as any).type === "section"
+            ? ((i as any).sectionLabel || "").trim() !== ""
+            : (i.partNumber || "").replace(/<[^>]*>/g, "").trim() !== "" || (i.description || "").replace(/<[^>]*>/g, "").trim() !== "" || (isManpower && Number(i.unitPrice) > 0)
+        );
     const realItems = filledItems.filter((i: any) => i.type !== "section");
     if (realItems.length === 0) {
       toast({ title: "Error", description: "At least one line item is required.", variant: "destructive" });
@@ -841,10 +1005,15 @@ export default function InvoiceNew() {
       createDeliveryOrder,
       exchangeRate: currency !== "SGD" ? parseFloat(exchangeRate) || 1 : 1,
     };
-    payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? payload.manpowerDetails : {}) : null;
+    payload.manpowerDetails = isManpower ? (payload.manpowerDetails && typeof payload.manpowerDetails === "object" ? { ...payload.manpowerDetails } : {}) : null;
       if (payload.manpowerDetails && typeof payload.manpowerDetails === "object") {
         payload.manpowerDetails.timesheetReferenceNo = values.timesheetReferenceNo?.trim() || payload.manpowerDetails.timesheetReferenceNo || "";
         payload.manpowerDetails.timesheetReferenceId = values.timesheetReferenceId || payload.manpowerDetails.timesheetReferenceId || "";
+        // Keep snapshot so later invoice Preview includes attached timesheet pages
+        const snap = (values.manpowerDetails as any)?.timesheetSnapshot;
+        if (snap && Array.isArray(snap.entries) && snap.entries.length > 0) {
+          payload.manpowerDetails.timesheetSnapshot = snap;
+        }
       }
     // Tax invoice always confirms on save so entered stock qty is reduced once
     // (Save Changes used to stay draft and never touch stock).
@@ -1001,13 +1170,29 @@ export default function InvoiceNew() {
             </CardContent>
           </Card>
 
-          <div className="space-y-6">
-            <Card>
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Customer Details</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Card>
+            <CardHeader className="pb-4">
+              <CardTitle className="text-lg">Customer & Invoice Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <FormField control={form.control} name="timesheetReferenceNo" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Timesheet Reference No.</FormLabel>
+                    <FormControl>
+                      <TimesheetRefSelect
+                        value={field.value || ""}
+                        placeholder="Select timesheet reference"
+                        onChange={(value) => field.onChange(value)}
+                        onSelect={(timesheetNo, sheet) => {
+                          void loadTimesheetByRef(timesheetNo, sheet);
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                {isManpower ? <ManpowerInvoiceWorkLocation control={form.control} /> : null}
                 <FormField control={form.control} name="customerName" render={({ field }) => (
                   <FormItem>
                     <div className="flex h-5 items-center justify-between gap-1.5">
@@ -1064,20 +1249,13 @@ export default function InvoiceNew() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField control={form.control} name="customerAddress" render={({ field }) => (
-                  <FormItem><FormLabel>Address</FormLabel>
-                    <FormControl><Textarea className="resize-none" rows={3} {...field} /></FormControl><FormMessage /></FormItem>
+                  <FormItem>
+                    <FormLabel>Address</FormLabel>
+                    <FormControl><Input {...field} /></FormControl>
+                    <FormMessage />
+                  </FormItem>
                 )} />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-4"><CardTitle className="text-lg">Invoice Details</CardTitle></CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField control={form.control} name="issueDate" render={({ field }) => (
                   <FormItem>
                     <FormControl>
@@ -1089,24 +1267,6 @@ export default function InvoiceNew() {
                   <FormItem><FormLabel>Payment Terms</FormLabel>
                     <FormControl><PaymentTermsSelect value={field.value} onChange={field.onChange} /></FormControl><FormMessage /></FormItem>
                 )} />
-                <FormField control={form.control} name="timesheetReferenceNo" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Timesheet Reference No.</FormLabel>
-                    <FormControl>
-                      <TimesheetRefSelect
-                        value={field.value || ""}
-                        placeholder="Select timesheet reference"
-                        onChange={(value) => field.onChange(value)}
-                        onSelect={(timesheetNo, sheet) => {
-                          void loadTimesheetByRef(timesheetNo, sheet);
-                        }}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <FormField control={form.control} name="poRefNo" render={({ field }) => (
                   <FormItem><FormLabel>PO Reference No.</FormLabel>
                     <FormControl><PORefSelect value={field.value ?? ""} onChange={field.onChange} /></FormControl><FormMessage /></FormItem>
@@ -1132,7 +1292,7 @@ export default function InvoiceNew() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                {isManpower ? <ManpowerInvoiceWorkLocation control={form.control} /> : (
+                {!isManpower ? (
                 <FormField control={form.control} name="salesPerson" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Sales Person</FormLabel>
@@ -1153,7 +1313,7 @@ export default function InvoiceNew() {
                     <FormMessage />
                   </FormItem>
                 )} />
-                )}
+                ) : null}
                 <FormField control={form.control} name="isPrivate" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Private Document</FormLabel>
@@ -1164,10 +1324,9 @@ export default function InvoiceNew() {
                     </div>
                   </FormItem>
                 )} />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+              </div>
+            </CardContent>
+          </Card>
 
           {currency !== "SGD" && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 space-y-1.5">
@@ -1208,7 +1367,10 @@ export default function InvoiceNew() {
                   {(() => {
                     const mpTaxable =
                       ((form.watch("manpowerDetails.customerBillingRates") as any[]) || []).reduce(
-                        (sum, r) => sum + (Number(r?.workers) || 0) * (Number(r?.rate) || 0),
+                        (sum, r) => sum
+                          + (Number(r?.workers) || 0)
+                          * (r?.hours === "" || r?.hours == null ? 1 : Number(r.hours) || 0)
+                          * (Number(r?.rate) || 0),
                         0,
                       ) || subtotal;
                     const mpGst = mpTaxable * (taxPercent / 100);
@@ -1722,19 +1884,11 @@ export default function InvoiceNew() {
             if (!open) setLocation(`/invoices`);
           }}
  title={`Invoice ${savedDoc.invNumber}`}
- generatePdf={(opts) => generateInvoicePdfSmart(
-            savedDoc.id,
-            () => generateInvoice_PDF(savedDoc, selectedCompany, undefined, opts),
-            { ...opts, filename: `${savedDoc.invNumber}.pdf` },
-          )}
+ generatePdf={(opts) => generateInvoicePreviewPdf(savedDoc, selectedCompany, opts)}
  pdfFilename={`${savedDoc.invNumber}.pdf`}
  pdfFilenames={[`${savedDoc.invNumber}.pdf`, ...deliveryOrderAttachmentNames(linkedDos, [savedDoc])]}
  generateAttachments={async () => {
-          const content = await generateInvoicePdfSmart(
-            savedDoc.id,
-            () => generateInvoice_PDF(savedDoc, selectedCompany, undefined, { returnBase64: true }),
-            { returnBase64: true, filename: `${savedDoc.invNumber}.pdf` },
-          );
+          const content = await generateInvoicePreviewPdf(savedDoc, selectedCompany, { returnBase64: true });
           if (typeof content !== "string" || !content) throw new Error("Could not generate the invoice PDF.");
           const deliveryOrders = await deliveryOrderPdfAttachments(savedDoc, selectedCompany);
           return [{ filename: `${savedDoc.invNumber}.pdf`, content }, ...deliveryOrders];

@@ -29,6 +29,8 @@ export const expensesTable = pgTable("expenses", {
   category: text("category").notNull(),
   accountId: integer("account_id"),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  // gstTreatment: 'standard_rated' | 'zero_rated' | 'exempt' | 'out_of_scope'
+  gstTreatment: text("gst_treatment").notNull().default("standard_rated"),
   gstAmount: decimal("gst_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   gstClaimable: boolean("gst_claimable").notNull().default(false),
   isDeductible: boolean("is_deductible").notNull().default(true),

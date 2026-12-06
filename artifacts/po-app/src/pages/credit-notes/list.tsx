@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import { isoInBounds } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,8 @@ import { useBulkPartyEmail } from "@/hooks/use-bulk-party-email";
 import { BulkEmailBar, BulkSelectHeader, BulkSelectCell, ListBulkEmailDialog, markDocsSent, fetchDocJson } from "@/components/bulk-email-bar";
 import { generateCreditNote_PDF } from "@/lib/pdf";
 import { formatCurrency as formatCurrencySafe } from "@/lib/currencies";
+import { useDocNav } from "@/lib/doc-nav";
+import { filterDocsByManpowerScope, isManpowerPath } from "@/lib/doc-manpower";
 
 function fmt(amount: number, currency = "SGD") {
   return formatCurrencySafe(amount, currency);
@@ -34,6 +36,7 @@ interface CreditNote {
   createdByUsername: string | null; isPrivate: boolean; reason: string | null;
   contactPerson?: string | null; contactEmail?: string | null; emailSentTo?: string | null;
   items?: any[];
+  manpowerDetails?: unknown;
 }
 
 function SentToCell({ emailSentTo }: { emailSentTo?: string | null }) {
@@ -81,7 +84,8 @@ export default function CreditNoteList() {
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const qc = useQueryClient();
-  const [, setLocation] = useLocation();
+  const { setLocation, href, location } = useDocNav();
+  const manpowerScope = isManpowerPath(location);
   const { selectedCompany } = useAuth();
   const currentYear = Math.max(new Date().getFullYear(), workingYear.year);
 
@@ -94,13 +98,18 @@ export default function CreditNoteList() {
     },
   });
 
+  const scopedDocs = useMemo(
+    () => filterDocsByManpowerScope(data, manpowerScope),
+    [data, manpowerScope],
+  );
+
   const filteredByDate = useMemo(() => {
     if (filterMode === "all") {
-      return workingYear.active ? data.filter((d) => isoInBounds(d.issueDate, workingYear.from, workingYear.to)) : data;
+      return workingYear.active ? scopedDocs.filter((d) => isoInBounds(d.issueDate, workingYear.from, workingYear.to)) : scopedDocs;
     }
     if (filterMode === "custom") {
-      if (!customFrom && !customTo) return data;
-      return data.filter(d => {
+      if (!customFrom && !customTo) return scopedDocs;
+      return scopedDocs.filter(d => {
         const s = (d.issueDate || "").slice(0, 10);
         if (!s) return false;
         if (customFrom && s < customFrom) return false;
@@ -110,15 +119,15 @@ export default function CreditNoteList() {
     }
     const qIdx = ["q1","q2","q3","q4"].indexOf(filterMode);
     const months = QUARTERS[qIdx].months;
-    return data.filter(d => {
+    return scopedDocs.filter(d => {
       if (!d.issueDate) return false;
       const dt = new Date(d.issueDate + "T00:00:00");
       return dt.getFullYear() === filterYear && months.includes(dt.getMonth());
     });
-  }, [data, filterMode, filterYear, customFrom, customTo, workingYear.active, workingYear.from, workingYear.to]);
+  }, [scopedDocs, filterMode, filterYear, customFrom, customTo, workingYear.active, workingYear.from, workingYear.to]);
 
   const getPartyName = (d: CreditNote) => d.customerName || "";
-  const bulk = useBulkPartyEmail<CreditNote>({ allDocs: data, dateFiltered: filteredByDate, getPartyName });
+  const bulk = useBulkPartyEmail<CreditNote>({ allDocs: scopedDocs, dateFiltered: filteredByDate, getPartyName });
 
   const filtered = useMemo(() => filteredByDate.filter(note => {
     if (!bulk.matchesParty(note)) return false;
@@ -161,7 +170,7 @@ export default function CreditNoteList() {
         <div>
           <h1 className="text-2xl font-bold text-[#2563EB]">Credit Notes</h1>
         </div>
-        <Link href="/credit-notes/new">
+        <Link href={href("/credit-notes/new")}>
           <Button className="gap-2"><Plus className="h-4 w-4" />Create Credit Note</Button>
         </Link>
       </div>
@@ -342,12 +351,12 @@ export default function CreditNoteList() {
                   <td className="px-4 py-3"><SentToCell emailSentTo={note.emailSentTo} /></td>
                   <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-end gap-1">
-                      <Link href={`/credit-notes/${note.id}`}>
+                      <Link href={href(`/credit-notes/${note.id}`)}>
                         <Button size="icon" variant="ghost" className="h-8 w-8" title="View">
                           <Eye className="h-4 w-4" />
                         </Button>
                       </Link>
-                      <Link href={`/credit-notes/${note.id}/edit`}>
+                      <Link href={href(`/credit-notes/${note.id}/edit`)}>
                         <Button size="icon" variant="ghost" className="h-8 w-8" title="Edit">
                           <Pencil className="h-4 w-4" />
                         </Button>

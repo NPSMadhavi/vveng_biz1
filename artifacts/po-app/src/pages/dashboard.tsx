@@ -421,6 +421,7 @@ export default function Dashboard() {
 
   const invoicesEnabled = hasModuleAccess("invoices") && !!companyId;
   const purchaseOrdersEnabled = hasModuleAccess("purchase_orders") && !!companyId;
+  const purchaseQuotationsEnabled = hasModuleAccess("purchase_quotations") && !!companyId;
   const quotationsEnabled = hasModuleAccess("quotations") && !!companyId;
   const deliveryOrdersEnabled = hasModuleAccess("delivery_orders") && !!companyId;
   const expensesEnabled = hasModuleAccess("accounting_expenses") && !!companyId;
@@ -477,11 +478,18 @@ export default function Dashboard() {
     queryFn: () => fetchJsonList("/api/vendor-invoices"),
     retry: false,
   });
+  const purchaseQuotationsQuery = useQuery({
+    queryKey: ["dashboard-purchase-quotations", companyId],
+    enabled: purchaseQuotationsEnabled,
+    queryFn: () => fetchJsonList("/api/purchase-quotations"),
+    retry: false,
+  });
 
   const expenses = expensesQuery.data ?? [];
   const incomeRecords = incomeQuery.data ?? [];
   const stockItems = stockQuery.data ?? [];
   const vendorInvoices = vendorInvoicesQuery.data ?? [];
+  const purchaseQuotations = purchaseQuotationsQuery.data ?? [];
 
   const metrics = useMemo(() => {
     const invList = (invoices as any[]) || [];
@@ -729,19 +737,37 @@ export default function Dashboard() {
     },
   ];
 
-  const recentPurchaseOrders = ((purchaseOrders as any[]) || [])
+  const isManpowerDoc = (doc: any) =>
+    doc?.manpowerDetails != null && typeof doc.manpowerDetails === "object";
+
+  const recentPurchaseQuotations = ((purchaseQuotations as any[]) || [])
+    .filter(isManpowerDoc)
     .slice()
     .sort((a, b) => new Date(b.issueDate || b.createdAt || 0).getTime() - new Date(a.issueDate || a.createdAt || 0).getTime())
     .slice(0, 5)
-    .map((po) => ({
-      id: po.id,
-      number: po.poNumber || "—",
-      party: po.vendorName || "—",
-      amount: money(parseFloat(String(po.totalAmount)) || 0),
-      href: `/purchase-orders/${po.id}`,
+    .map((pq) => ({
+      id: pq.id,
+      number: pq.pqNumber || pq.quotationNumber || "—",
+      party: pq.vendorName || "—",
+      amount: money(parseFloat(String(pq.totalAmount)) || 0),
+      href: `/manpower/suppliers/quotations/${pq.id}`,
     }));
 
-  const recentQuotations = ((quotations as any[]) || [])
+  const recentVendorInvoices = ((vendorInvoices as any[]) || [])
+    .filter(isManpowerDoc)
+    .slice()
+    .sort((a, b) => new Date(b.piDate || b.issueDate || b.createdAt || 0).getTime() - new Date(a.piDate || a.issueDate || a.createdAt || 0).getTime())
+    .slice(0, 5)
+    .map((vi) => ({
+      id: vi.id,
+      number: vi.piNumber || vi.invoiceNumber || "—",
+      party: vi.vendorName || "—",
+      amount: money(parseFloat(String(vi.totalAmount)) || 0),
+      href: `/manpower/suppliers/vendor-invoices/${vi.id}`,
+    }));
+
+  const recentCustomerQuotations = ((quotations as any[]) || [])
+    .filter(isManpowerDoc)
     .slice()
     .sort((a, b) => new Date(b.issueDate || b.createdAt || 0).getTime() - new Date(a.issueDate || a.createdAt || 0).getTime())
     .slice(0, 5)
@@ -750,10 +776,11 @@ export default function Dashboard() {
       number: qt.qtNumber || "—",
       party: qt.customerName || "—",
       amount: money(parseFloat(String(qt.totalAmount)) || 0),
-      href: `/quotations/${qt.id}`,
+      href: `/manpower/customers/quotations/${qt.id}`,
     }));
 
-  const recentInvoices = ((invoices as any[]) || [])
+  const recentTaxInvoices = ((invoices as any[]) || [])
+    .filter(isManpowerDoc)
     .slice()
     .sort((a, b) => new Date(b.issueDate || b.createdAt || 0).getTime() - new Date(a.issueDate || a.createdAt || 0).getTime())
     .slice(0, 5)
@@ -762,29 +789,17 @@ export default function Dashboard() {
       number: inv.invNumber || "—",
       party: inv.customerName || "—",
       amount: money(parseFloat(String(inv.totalAmount)) || 0),
-      href: `/invoices/${inv.id}`,
-    }));
-
-  const recentDeliveryOrders = ((deliveryOrders as any[]) || [])
-    .slice()
-    .sort((a, b) => new Date(b.issueDate || b.createdAt || 0).getTime() - new Date(a.issueDate || a.createdAt || 0).getTime())
-    .slice(0, 5)
-    .map((d) => ({
-      id: d.id,
-      number: d.doNumber || "—",
-      party: d.customerName || "—",
-      status: String(d.status || "draft"),
-      href: `/delivery-orders/${d.id}`,
+      href: `/manpower/customers/tax-invoices/${inv.id}`,
     }));
 
   const activityPanels = [
     {
-      title: "Purchase Orders",
-      href: "/purchase-orders",
+      title: "Purchase Quotation",
+      href: "/manpower/suppliers/quotations",
       headerClass: "bg-[#2B7BE8]",
-      show: purchaseOrdersEnabled,
+      show: purchaseQuotationsEnabled,
       cols: ["Invoice", "Customers", "Amount"] as const,
-      rows: recentPurchaseOrders.map((r) => ({
+      rows: recentPurchaseQuotations.map((r) => ({
         key: String(r.id),
         href: r.href,
         cells: [r.number, r.party, r.amount] as const,
@@ -792,12 +807,25 @@ export default function Dashboard() {
       })),
     },
     {
-      title: "Quotations",
-      href: "/quotations",
+      title: "Vendor Invoice",
+      href: "/manpower/suppliers/vendor-invoices",
       headerClass: "bg-[#3B82F6]",
+      show: vendorInvoicesEnabled,
+      cols: ["Invoice", "Customers", "Amount"] as const,
+      rows: recentVendorInvoices.map((r) => ({
+        key: String(r.id),
+        href: r.href,
+        cells: [r.number, r.party, r.amount] as const,
+        status: null as string | null,
+      })),
+    },
+    {
+      title: "Customer Quotations",
+      href: "/manpower/customers/quotations",
+      headerClass: "bg-[#1E3A8A]",
       show: quotationsEnabled,
       cols: ["Invoice", "Customers", "Amount"] as const,
-      rows: recentQuotations.map((r) => ({
+      rows: recentCustomerQuotations.map((r) => ({
         key: String(r.id),
         href: r.href,
         cells: [r.number, r.party, r.amount] as const,
@@ -805,40 +833,27 @@ export default function Dashboard() {
       })),
     },
     {
-      title: "Invoices",
-      href: "/invoices",
-      headerClass: "bg-[#1E3A8A]",
+      title: "Tax Invoice",
+      href: "/manpower/customers/tax-invoices",
+      headerClass: "bg-[#1E40AF]",
       show: invoicesEnabled,
       cols: ["Invoice", "Customers", "Amount"] as const,
-      rows: recentInvoices.map((r) => ({
+      rows: recentTaxInvoices.map((r) => ({
         key: String(r.id),
         href: r.href,
         cells: [r.number, r.party, r.amount] as const,
         status: null as string | null,
-      })),
-    },
-    {
-      title: "Delivery Orders",
-      href: "/delivery-orders",
-      headerClass: "bg-[#1E40AF]",
-      show: deliveryOrdersEnabled,
-      cols: ["Invoice", "Customers", "Status"] as const,
-      rows: recentDeliveryOrders.map((r) => ({
-        key: String(r.id),
-        href: r.href,
-        cells: [r.number, r.party, ""] as const,
-        status: r.status,
       })),
     },
   ].filter((p) => p.show);
 
   const quickActions = [
-    { label: "New Invoice", icon: FileText, bg: "bg-[#DBEAFE]", color: "text-[#2563EB]", href: "/invoices/new", module: "invoices" as const },
+    { label: "New Tax Invoice", icon: FileText, bg: "bg-[#DBEAFE]", color: "text-[#2563EB]", href: "/manpower/customers/tax-invoices/new", module: "invoices" as const },
     { label: "New Receipt", icon: Receipt, bg: "bg-[#DCFCE7]", color: "text-[#16A34A]", href: "/accounting/income/new", module: "accounting_income" as const },
-    { label: "New Purchase Order", icon: ShoppingCart, bg: "bg-[#FFEDD5]", color: "text-[#EA580C]", href: "/purchase-orders/new", module: "purchase_orders" as const },
+    { label: "New Purchase Order", icon: ShoppingCart, bg: "bg-[#FFEDD5]", color: "text-[#EA580C]", href: "/manpower/suppliers/purchase-orders/new", module: "purchase_orders" as const },
     { label: "New Payment", icon: CreditCard, bg: "bg-[#F3E8FF]", color: "text-[#9333EA]", href: "/accounting/expenses/new", module: "accounting_expenses" as const },
-    { label: "New Product", icon: Package, bg: "bg-[#CCFBF1]", color: "text-[#0D9488]", href: "/stock", module: "stock_items" as const },
-    { label: "New Credit Note", icon: RotateCcw, bg: "bg-[#FEE2E2]", color: "text-[#DC2626]", href: "/credit-notes/new", module: "credit_notes" as const },
+    { label: "New Vendor Invoice", icon: Package, bg: "bg-[#CCFBF1]", color: "text-[#0D9488]", href: "/manpower/suppliers/vendor-invoices/new", module: "vendor_invoices" as const },
+    { label: "New Credit Note", icon: RotateCcw, bg: "bg-[#FEE2E2]", color: "text-[#DC2626]", href: "/manpower/customers/credit-notes/new", module: "credit_notes" as const },
   ].filter((action) =>
     fyReadOnly ? false : hasModuleAccess(action.module),
   );

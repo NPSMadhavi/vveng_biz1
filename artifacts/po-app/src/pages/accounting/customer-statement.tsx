@@ -8,6 +8,7 @@ import { Download, Loader2, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { generateCustomerStatement_PDF } from "@/lib/pdf";
+import { EmailSendDialog } from "@/components/email-send-dialog";
 
 interface StmtEntry {
   id: number;
@@ -108,10 +109,28 @@ export default function CustomerStatementPage() {
           <h1 className="text-2xl font-bold text-[#2563EB]">Customer Statement</h1>
         </div>
         {customer && data && data.entries.length > 0 && (
-          <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading} className="border-gray-200 text-gray-600 hover:text-gray-900">
-            {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-            Download PDF Statement
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading} className="border-gray-200 text-gray-600 hover:text-gray-900">
+              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+              Download PDF Statement
+            </Button>
+            <EmailSendDialog
+              triggerSize="sm"
+              triggerLabel="Email"
+              defaultSubject={`Customer Statement — ${customer} | ${(selectedCompany as any)?.name || "Company"}`}
+              defaultBody={`Dear ${customer},\n\nPlease find attached your Statement of Account${from || to ? ` for the period ${from || "…"} to ${to || "…"}` : ""}.\n\nThank you.`}
+              pdfFilename={`Customer_Statement_${customer.replace(/[^\w.-]+/g, "_")}.pdf`}
+              generatePdf={async () => {
+                const content = await generateCustomerStatement_PDF(
+                  selectedCompany as any, customer, from || null, to || null,
+                  data.entries, { totalBilled: data.totalBilled, totalPaid: data.totalPaid, balance: data.balance },
+                  { returnBase64: true },
+                );
+                if (typeof content !== "string" || !content) throw new Error("Could not generate Customer Statement PDF.");
+                return content;
+              }}
+            />
+          </div>
         )}
       </div>
 

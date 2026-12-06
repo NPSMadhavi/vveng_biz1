@@ -340,6 +340,8 @@ router.post("/income/:id/confirm", async (req, res): Promise<void> => {
       gstAmount:    updated.gstAmount,
       gstTreatment: updated.gstTreatment,
       accountId:    updated.accountId,
+      currency:     updated.currency,
+      exchangeRate: (updated as any).exchangeRate,
     },
     req.session.userId!,
     req.log,

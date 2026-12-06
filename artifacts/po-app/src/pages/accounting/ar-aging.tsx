@@ -3,20 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useAuth } from "@/contexts/auth-context";
-import { useSalesPersons } from "@/hooks/use-sales-persons";
 import { ChevronDown, ChevronRight, Download, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
 import { ListPagination } from "@/components/list-pagination";
 import { generateARAgingReport_PDF } from "@/lib/pdf";
+import { EmailSendDialog } from "@/components/email-send-dialog";
 
 interface InvLine { id: number; invNumber: string; issueDate: string | null; amount: number; daysPastDue: number }
 interface AgingRow { customerName: string; salesPerson?: string; current: number; b1_30: number; b31_60: number; b61_90: number; b91plus: number; total: number; invoices: InvLine[] }
@@ -48,10 +41,8 @@ function amountCls(key: string, val: number) {
 
 export default function ArAgingPage() {
   const { selectedCompany } = useAuth();
-  const { salesPersons } = useSalesPersons();
   const today = new Date().toISOString().split("T")[0];
   const [asOf, setAsOf] = useState(today);
-  const [selectedSalesPerson, setSelectedSalesPerson] = useState<string>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [pdfLoading, setPdfLoading] = useState(false);
 
@@ -65,48 +56,11 @@ export default function ArAgingPage() {
     staleTime: 30_000,
   });
 
-  const filteredCustomers = useMemo(() => {
-    if (!data?.customers) return [];
-    if (selectedSalesPerson === "all") return data.customers;
-    const sel = selectedSalesPerson.toLowerCase().trim();
-    return data.customers
-      .map((c: any) => {
-        const matchedInvoices = (c.invoices || []).filter((inv: any) => {
-          const invSp = String(inv.salesPerson || inv.salesPersonName || inv.sales_person || "").toLowerCase().trim();
-          return invSp === sel;
-        });
-
-        if (matchedInvoices.length === 0) return null;
-
-        let current = 0, b1_30 = 0, b31_60 = 0, b61_90 = 0, b91plus = 0, total = 0;
-        for (const inv of matchedInvoices) {
-          const amount = Number(inv.amount) || 0;
-          const days = Number(inv.daysPastDue) || 0;
-          if (days <= 0) current += amount;
-          else if (days <= 30) b1_30 += amount;
-          else if (days <= 60) b31_60 += amount;
-          else if (days <= 90) b61_90 += amount;
-          else b91plus += amount;
-          total += amount;
-        }
-
-        return {
-          ...c,
-          current: +current.toFixed(2),
-          b1_30: +b1_30.toFixed(2),
-          b31_60: +b31_60.toFixed(2),
-          b61_90: +b61_90.toFixed(2),
-          b91plus: +b91plus.toFixed(2),
-          total: +total.toFixed(2),
-          invoices: matchedInvoices,
-        };
-      })
-      .filter(Boolean) as any[];
-  }, [data?.customers, selectedSalesPerson]);
+  const customers = data?.customers ?? [];
 
   const t = useMemo(() => {
-    if (!filteredCustomers) return null;
-    return filteredCustomers.reduce(
+    if (!customers.length) return null;
+    return customers.reduce(
       (acc, c) => ({
         current: acc.current + c.current,
         b1_30: acc.b1_30 + c.b1_30,
@@ -117,7 +71,7 @@ export default function ArAgingPage() {
       }),
       { current: 0, b1_30: 0, b31_60: 0, b61_90: 0, b91plus: 0, total: 0 }
     );
-  }, [filteredCustomers]);
+  }, [customers]);
 
   function toggle(name: string) {
     setExpanded(prev => { const s = new Set(prev); s.has(name) ? s.delete(name) : s.add(name); return s; });
@@ -130,7 +84,7 @@ export default function ArAgingPage() {
       await generateARAgingReport_PDF(
         selectedCompany as any,
         asOf,
-        filteredCustomers.map(c => ({ name: c.customerName, current: c.current, b1_30: c.b1_30, b31_60: c.b31_60, b61_90: c.b61_90, b91plus: c.b91plus, total: c.total })),
+        customers.map(c => ({ name: c.customerName, current: c.current, b1_30: c.b1_30, b31_60: c.b31_60, b61_90: c.b61_90, b91plus: c.b91plus, total: c.total })),
         t || data.totals
       );
     } finally {
@@ -138,7 +92,7 @@ export default function ArAgingPage() {
     }
   }
 
-  const { page, setPage, totalPages, paginatedItems } = usePagination(filteredCustomers);
+  const { page, setPage, totalPages, paginatedItems } = usePagination(customers);
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
@@ -152,27 +106,32 @@ export default function ArAgingPage() {
             <Label className="text-xs text-gray-500">As of Date</Label>
             <Input type="date" value={asOf} max={today} onChange={e => setAsOf(e.target.value)} className="w-36 text-xs sm:text-sm h-8 border-gray-200" />
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-gray-500">Sales Person</Label>
-            <Select value={selectedSalesPerson} onValueChange={setSelectedSalesPerson}>
-              <SelectTrigger className="w-36 sm:w-44 text-xs sm:text-sm h-8 border-gray-200 bg-white">
-                <SelectValue placeholder="All Sales Persons" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Sales Persons</SelectItem>
-                {salesPersons.map((sp) => (
-                  <SelectItem key={sp.id} value={sp.name}>
-                    {sp.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
           {data && (
-            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading || filteredCustomers.length === 0} className="border-gray-200 text-gray-600 hover:text-gray-900 shrink-0">
-              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-              Download PDF
-            </Button>
+            <>
+              <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading || customers.length === 0} className="border-gray-200 text-gray-600 hover:text-gray-900 shrink-0">
+                {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+                Download PDF
+              </Button>
+              <EmailSendDialog
+                triggerSize="sm"
+                triggerLabel="Email"
+                triggerDisabled={customers.length === 0}
+                defaultSubject={`AR Aging Report as of ${asOf} | ${(selectedCompany as any)?.name || "Company"}`}
+                defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AR Aging Report as of ${asOf}.\n\nThank you.`}
+                pdfFilename={`AR_Aging_${asOf}.pdf`}
+                generatePdf={async () => {
+                  const content = await generateARAgingReport_PDF(
+                    selectedCompany as any,
+                    asOf,
+                    customers.map(c => ({ name: c.customerName, current: c.current, b1_30: c.b1_30, b31_60: c.b31_60, b61_90: c.b61_90, b91plus: c.b91plus, total: c.total })),
+                    t || data.totals,
+                    { returnBase64: true },
+                  );
+                  if (typeof content !== "string" || !content) throw new Error("Could not generate AR Aging PDF.");
+                  return content;
+                }}
+              />
+            </>
           )}
         </div>
       </div>
@@ -222,7 +181,7 @@ export default function ArAgingPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredCustomers.length === 0 && (
+                {customers.length === 0 && (
                   <tr><td colSpan={8} className="text-center py-16 text-sm text-gray-400">No outstanding receivables as of {fmtDate(asOf)}.</td></tr>
                 )}
                 {paginatedItems.map(c => (
@@ -259,7 +218,7 @@ export default function ArAgingPage() {
                   </Fragment>
                 ))}
               </tbody>
-              {filteredCustomers.length > 0 && t && (
+              {customers.length > 0 && t && (
                 <tfoot>
                   <tr className="bg-gray-900 text-white">
                     <td></td>
