@@ -23,6 +23,8 @@ import {
   Clock,
   ArrowRight,
   ChevronDown,
+  Wallet,
+  HandCoins,
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { fmtDate } from "@/lib/utils";
@@ -427,7 +429,6 @@ export default function Dashboard() {
   const expensesEnabled = hasModuleAccess("accounting_expenses") && !!companyId;
   const incomeEnabled = hasModuleAccess("accounting_income") && !!companyId;
   const vendorInvoicesEnabled = hasModuleAccess("vendor_invoices") && !!companyId;
-  const stockEnabled = hasModuleAccess("stock_items") && !!companyId;
 
   const { data: invoices = [] } = useListInvoices({
     query: {
@@ -466,12 +467,6 @@ export default function Dashboard() {
     queryFn: () => fetchJsonList("/api/income"),
     retry: false,
   });
-  const stockQuery = useQuery({
-    queryKey: ["stock-items-dashboard", companyId],
-    enabled: stockEnabled,
-    queryFn: () => fetchJsonList("/api/stock-items"),
-    retry: false,
-  });
   const vendorInvoicesQuery = useQuery({
     queryKey: ["dashboard-vendor-invoices", companyId],
     enabled: vendorInvoicesEnabled,
@@ -487,7 +482,6 @@ export default function Dashboard() {
 
   const expenses = expensesQuery.data ?? [];
   const incomeRecords = incomeQuery.data ?? [];
-  const stockItems = stockQuery.data ?? [];
   const vendorInvoices = vendorInvoicesQuery.data ?? [];
   const purchaseQuotations = purchaseQuotationsQuery.data ?? [];
 
@@ -601,7 +595,6 @@ export default function Dashboard() {
     }).length;
 
     const draftCount = monthInvoices.filter((i) => i.status === "draft").length;
-    const lowStock = (stockItems as any[]).filter((i) => Number(i.stockQty) <= 5).length;
 
     // Recent transactions mix
     const txns: {
@@ -697,12 +690,11 @@ export default function Dashboard() {
       overdueCount,
       overdueAmount: overdueReceivable,
       draftCount,
-      lowStock,
       transactions: txns.slice(0, 5),
       hasSourceActivity,
       hasPeriodActivity,
     };
-  }, [invoices, expenses, incomeRecords, purchaseOrders, vendorInvoices, stockItems, rangeFrom, rangeTo, money]);
+  }, [invoices, expenses, incomeRecords, purchaseOrders, vendorInvoices, rangeFrom, rangeTo, money]);
 
   const showEmptyPeriodBanner =
     metrics.hasSourceActivity && !metrics.hasPeriodActivity;
@@ -858,15 +850,22 @@ export default function Dashboard() {
     fyReadOnly ? false : hasModuleAccess(action.module),
   );
 
-  const lowStockCount = metrics.lowStock;
   const reminders = [
     {
-      title: `${lowStockCount} Low Stock Item${lowStockCount === 1 ? "" : "s"}`,
-      amount: "≤ 5 units",
-      icon: Package,
-      href: "/stock",
-      kind: "low_stock" as const,
-      show: true,
+      title: "Accounts Receivable",
+      amount: money(cardsData?.receivables.value),
+      icon: Wallet,
+      href: "/accounting/ar",
+      kind: "primary" as const,
+      show: hasModuleAccess("accounting_ar"),
+    },
+    {
+      title: "Accounts Payable",
+      amount: money(cardsData?.payables.value),
+      icon: HandCoins,
+      href: "/accounting/ap",
+      kind: "primary" as const,
+      show: hasModuleAccess("accounting_ap"),
     },
     {
       title: `${metrics.overdueCount} Invoice${metrics.overdueCount === 1 ? "" : "s"} Overdue`,
@@ -1059,13 +1058,14 @@ export default function Dashboard() {
             <div className="space-y-3">
               {reminders.map((item) => {
                 const Icon = item.icon;
-                const isLowStock = item.kind === "low_stock";
+                const isPrimary = item.kind === "primary";
                 return (
-                  <div
+                  <Link
                     key={item.title}
-                    className="flex items-center gap-3 rounded-xl border border-[#eef2f8] bg-white p-3"
+                    href={item.href}
+                    className="flex items-center gap-3 rounded-xl border border-[#eef2f8] bg-white p-3 transition hover:border-[#d6e2f5] hover:bg-[#f8faff]"
                   >
-                    {isLowStock ? (
+                    {isPrimary ? (
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E8EEF9] p-[3px]">
                         <div className="flex h-full w-full items-center justify-center rounded-full bg-[#1E3A8A]">
                           <Icon size={16} className="text-white" strokeWidth={2} />
@@ -1080,13 +1080,10 @@ export default function Dashboard() {
                       <p className="truncate text-[13px] font-semibold text-[#0F1C33]">{item.title}</p>
                       <p className="text-[11px] text-[#64748b]">{item.amount}</p>
                     </div>
-                    <Link
-                      href={item.href}
-                      className="shrink-0 rounded-lg bg-[#2B7BE8] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#2569c7]"
-                    >
+                    <span className="shrink-0 rounded-lg bg-[#2B7BE8] px-3 py-1.5 text-[11px] font-semibold text-white">
                       View All
-                    </Link>
-                  </div>
+                    </span>
+                  </Link>
                 );
               })}
             </div>

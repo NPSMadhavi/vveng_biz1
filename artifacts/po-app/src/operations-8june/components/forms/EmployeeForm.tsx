@@ -1301,7 +1301,7 @@ export default function EmployeeForm({
 
             {/* Employee Profile Photo Upload */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 p-4 rounded-xl border border-slate-200 bg-slate-50/70">
-              <div className="relative group shrink-0">
+              <div className="shrink-0">
                 <div className="h-24 w-24 rounded-full border-2 border-dashed border-slate-300 bg-white overflow-hidden flex items-center justify-center shadow-sm">
                   {form.watch("profilePhoto") ? (
                     <img
@@ -1319,16 +1319,6 @@ export default function EmployeeForm({
                     </div>
                   )}
                 </div>
-                {form.watch("profilePhoto") && (
-                  <button
-                    type="button"
-                    onClick={handlePhotoRemove}
-                    title="Remove photograph"
-                    className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-700 transition"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
               </div>
               <div className="space-y-1.5 flex-1">
                 <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -1371,6 +1361,18 @@ export default function EmployeeForm({
                     <Camera className="h-3.5 w-3.5 text-blue-600" />
                     {form.watch("profilePhoto") ? "Change Photo" : "Upload Photograph"}
                   </Button>
+                  {form.watch("profilePhoto") && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handlePhotoRemove}
+                      className="h-8 gap-1.5 bg-white text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 shadow-none font-medium"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

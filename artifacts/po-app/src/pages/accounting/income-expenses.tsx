@@ -493,15 +493,14 @@ export default function IncomeExpensesPage() {
           <Button
             type="button"
             size="sm"
-            variant="outline"
-            className="h-9 gap-1.5 min-w-[140px] justify-between border-gray-200"
+            className="h-9 gap-1.5 min-w-[140px] justify-between bg-[#2563EB] text-white hover:bg-[#1d4ed8]"
             disabled={pdfLoading || !dash}
           >
             <span className="inline-flex items-center gap-1.5">
-              {pdfLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5 text-[#2563EB]" />}
+              {pdfLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
               Reports
             </span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            <ChevronDown className="h-3.5 w-3.5 opacity-80" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
@@ -732,7 +731,7 @@ export default function IncomeExpensesPage() {
             <Card className="border-gray-200 shadow-sm">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">
-                  {tab === "income" ? "Income by Chart of Accounts" : "Expenses by Chart of Accounts"}
+                  {tab === "income" ? "Total income summary" : "Total expenses summary"}
                 </CardTitle>
               </CardHeader>
               <CardContent>

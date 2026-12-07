@@ -877,9 +877,13 @@ export default function GstF5Page() {
                   exempt:         { label: "Exempt",       cls: "bg-gray-100 text-gray-700 border-gray-300",    box: "Box 3" },
                   out_of_scope:   { label: "Out of Scope", cls: "bg-orange-100 text-orange-800 border-orange-300", box: "Not in F5" },
                 };
-                const incomeSR = incomeRecords.filter(r => r.gstTreatment === "standard_rated");
-                const incomeOutputGst = incomeSR.reduce((s, r) => s + (r.gstAmountSGD ?? r.gstAmount), 0);
-                const incomeBox1 = incomeSR.reduce((s, r) => s + (r.amountSGD ?? r.amount), 0);
+                const incomeSR = incomeRecords.filter(r => (r.gstTreatment || "standard_rated") === "standard_rated");
+                const incomeOutputGst = incomeSR.reduce((s, r) => s + (Number(r.gstAmountSGD ?? r.gstAmount) || 0), 0);
+                const incomeNetTotal = incomeRecords.reduce((s, r) => {
+                  const treatment = r.gstTreatment || "standard_rated";
+                  if (treatment === "out_of_scope") return s;
+                  return s + (Number(r.amountSGD ?? r.amount) || 0);
+                }, 0);
 
                 return (
                   <div className="border rounded-lg overflow-hidden">
@@ -956,8 +960,8 @@ export default function GstF5Page() {
                                 );
                               })}
                               <tr className="bg-muted/30 font-semibold border-t-2">
-                                <td colSpan={6} className="px-4 py-2 text-xs text-right text-muted-foreground">SR totals (Box 1 + Box 6)</td>
-                                <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-bold">{fmtAmt(incomeBox1)}</td>
+                                <td colSpan={6} className="px-4 py-2 text-xs text-right text-muted-foreground">Totals</td>
+                                <td className="px-4 py-2 text-right font-mono text-xs text-emerald-700 font-bold">{fmtAmt(incomeNetTotal)}</td>
                                 <td className="px-4 py-2 text-right font-mono text-xs text-blue-700 font-bold">{fmtAmt(incomeOutputGst)}</td>
                               </tr>
                             </tbody>

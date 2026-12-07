@@ -563,60 +563,88 @@ router.post("/system-backups/browse-folder", async (req, res): Promise<void> => 
 
   const rawPath = typeof req.body?.initialPath === "string" ? req.body.initialPath.trim() : "";
   const initialPath = rawPath || "C:\\BizOneBackups";
-
-  const safeInitial = initialPath.replace(/["`$\r\n]/g, "");
-  const psScript = `
-Add-Type -AssemblyName System.Windows.Forms
-$start = "${safeInitial}"
-if (-not (Test-Path -LiteralPath $start)) { $start = "C:\\" }
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$owner.ShowInTaskbar = $false
-$owner.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
-$owner.Show()
-$owner.Activate()
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = "Select the folder where backups should be saved"
-$dialog.SelectedPath = $start
-$dialog.ShowNewFolderButton = $true
-$result = $dialog.ShowDialog($owner)
-$owner.Close()
-if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) {
-    [Console]::Out.WriteLine($dialog.SelectedPath)
-}
-`;
+  const psLiteral = initialPath.replace(/'/g, "''");
+  const psScript = [
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -AssemblyName System.Windows.Forms",
+    "[System.Windows.Forms.Application]::EnableVisualStyles()",
+    `$start = '${psLiteral}'`,
+    "if (-not (Test-Path -LiteralPath $start)) {",
+    "  $parent = Split-Path -Parent $start -ErrorAction SilentlyContinue",
+    "  if ($parent -and (Test-Path -LiteralPath $parent)) { $start = $parent } else { $start = 'C:\\' }",
+    "}",
+    "$form = New-Object System.Windows.Forms.Form",
+    "$form.TopMost = $true",
+    "$form.ShowInTaskbar = $false",
+    "$form.FormBorderStyle = 'None'",
+    "$form.Opacity = 0",
+    "$form.Size = New-Object System.Drawing.Size(1, 1)",
+    "$form.StartPosition = 'CenterScreen'",
+    "$form.Add_Shown({",
+    "  $form.Activate()",
+    "  $dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
+    "  $dialog.Description = 'Select the folder where backups should be saved'",
+    "  $dialog.SelectedPath = $start",
+    "  $dialog.ShowNewFolderButton = $true",
+    "  $result = $dialog.ShowDialog($form)",
+    "  if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) {",
+    "    [Console]::Out.WriteLine($dialog.SelectedPath)",
+    "  }",
+    "  $form.Close()",
+    "})",
+    "[void]$form.ShowDialog()",
+  ].join("\n");
 
   try {
     const ps = spawn(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
-      { windowsHide: false }
+      ["-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
+      { windowsHide: false },
     );
 
     let output = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (body: Record<string, unknown>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      res.json(body);
+    };
+
     ps.stdout.on("data", (data) => {
       output += data.toString();
+    });
+    ps.stderr.on("data", (data) => {
+      stderr += data.toString();
     });
 
     const timeout = setTimeout(() => {
       try {
         ps.kill();
       } catch {}
-    }, 45000);
+      finish({ supported: false, error: "Folder picker timed out" });
+    }, 120000);
 
     ps.on("close", (code) => {
-      clearTimeout(timeout);
-      const selectedPath = output.trim();
+      const selectedPath = output
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^[A-Za-z]:\\/.test(line) || line.startsWith("\\\\"))
+        .pop();
       if (selectedPath) {
-        res.json({ supported: true, success: true, path: selectedPath });
-      } else {
-        res.json({ supported: true, success: true, path: null, cancelled: true });
+        finish({ supported: true, success: true, path: selectedPath });
+        return;
       }
+      if (code === 0) {
+        finish({ supported: true, success: true, path: null, cancelled: true });
+        return;
+      }
+      finish({ supported: false, error: stderr.trim() || "Folder dialog failed" });
     });
 
     ps.on("error", (err) => {
-      clearTimeout(timeout);
-      res.json({ supported: false, error: err.message });
+      finish({ supported: false, error: err.message });
     });
   } catch (err: any) {
     res.json({ supported: false, error: err.message });

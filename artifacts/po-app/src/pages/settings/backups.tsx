@@ -31,7 +31,6 @@ import {
   FolderPlus,
   CornerLeftUp,
 } from "lucide-react";
-import { ensureBackupFolder } from "@/lib/local-backup-download";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -522,54 +521,37 @@ export default function SettingsBackupsPage() {
     }
   };
 
-  const handleBrowseFolder = async () => {
-    setIsBrowsingFolder(true);
-
-    // 1. Modern Web File System Access API - works in Chrome, Edge, Chromium directly on client machine
-    try {
-      const picked = await ensureBackupFolder(true);
-      if (picked) {
-        setFolderHandle(picked);
-        setLocalBackupPath(picked.name);
-        toast({
-          title: "Local Folder Selected",
-          description: `Linked folder "${picked.name}". Backups will download directly into this folder.`,
-        });
-        setIsBrowsingFolder(false);
-        return;
-      }
-    } catch (err: any) {
-      if (err.name === "AbortError") {
-        // User cancelled folder picker dialog
-        setIsBrowsingFolder(false);
-        return;
-      }
-      console.warn("Client directory picker error:", err);
-    }
-
-    // 2. If running locally on Windows, try backend Windows PowerShell dialog
+  const pickWindowsFolder = async (initialPath: string): Promise<string | null | "cancelled"> => {
     try {
       const res = await api("/api/system-backups/browse-folder", {
         method: "POST",
-        body: JSON.stringify({ initialPath: localBackupPath }),
+        body: JSON.stringify({ initialPath }),
       });
       if (res.supported && res.success && res.path) {
-        setLocalBackupPath(res.path);
-        toast({ title: "Folder Selected", description: res.path });
-        setIsBrowsingFolder(false);
-        return;
+        return String(res.path).replace(/\\+/g, "\\");
       }
-      if (res.supported && res.cancelled) {
-        setIsBrowsingFolder(false);
-        return;
-      }
+      if (res.supported && res.cancelled) return "cancelled";
+      return null;
     } catch {
-      // Backend folder picker unavailable (e.g. Linux server)
+      return null;
     }
+  };
 
-    // 3. Fallback: Open interactive Server Folder Explorer
-    setIsBrowsingFolder(false);
-    openServerFolderBrowser("createModal", localBackupPath);
+  const handleBrowseFolder = async () => {
+    setIsBrowsingFolder(true);
+    try {
+      const picked = await pickWindowsFolder(localBackupPath);
+      if (picked === "cancelled") return;
+      if (picked) {
+        setFolderHandle(null);
+        setLocalBackupPath(picked);
+        toast({ title: "Folder Selected", description: picked });
+        return;
+      }
+      openServerFolderBrowser("createModal", localBackupPath);
+    } finally {
+      setIsBrowsingFolder(false);
+    }
   };
 
 
@@ -603,37 +585,13 @@ export default function SettingsBackupsPage() {
 
 
   const pickLocalDownloadFolder = async () => {
-    // 1. Try client folder picker
-    try {
-      const picked = await ensureBackupFolder(true);
-      if (picked) {
-        setLocalDestDir(picked.name);
-        toast({
-          title: "Local Folder Selected",
-          description: `Linked "${picked.name}" for automatic downloads.`,
-        });
-        return;
-      }
-    } catch (err: any) {
-      if (err.name === "AbortError") return;
-      console.warn("Client directory picker error:", err);
+    const picked = await pickWindowsFolder(localDestDir || "C:\\BizOneBackups");
+    if (picked === "cancelled") return;
+    if (picked) {
+      setLocalDestDir(picked);
+      toast({ title: "Folder Selected", description: picked });
+      return;
     }
-
-    // 2. Try backend Windows PowerShell dialog
-    try {
-      const res = await api("/api/system-backups/browse-folder", {
-        method: "POST",
-        body: JSON.stringify({ initialPath: localDestDir || "C:\\BizOneBackups" }),
-      });
-      if (res.supported && res.success && res.path) {
-        setLocalDestDir(String(res.path).replace(/\\+/g, "\\"));
-        toast({ title: "Folder selected", description: res.path });
-        return;
-      }
-      if (res.supported && res.cancelled) return;
-    } catch {}
-
-    // 3. Fallback: Open Server Folder Browser
     openServerFolderBrowser("scheduleModal", localDestDir);
   };
 
@@ -1865,9 +1823,8 @@ export default function SettingsBackupsPage() {
       <Dialog
         open={createModalOpen}
         onOpenChange={(open) => {
-          if (!open && modalBackupState !== "in_progress") {
-            setCreateModalOpen(false);
-          }
+          if (!open && (serverFolderModalOpen || modalBackupState === "in_progress")) return;
+          if (!open) setCreateModalOpen(false);
         }}
       >
         <DialogContent className="max-w-lg">
@@ -2819,7 +2776,7 @@ export default function SettingsBackupsPage() {
 
       {/* Server-Side Directory Explorer Modal */}
       <Dialog open={serverFolderModalOpen} onOpenChange={setServerFolderModalOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="z-[80] max-w-xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Server className="h-5 w-5 text-emerald-600" />
@@ -2911,6 +2868,7 @@ export default function SettingsBackupsPage() {
                     key={dir.path}
                     className="flex items-center justify-between p-2 rounded hover:bg-white border border-transparent hover:border-slate-200 cursor-pointer group transition-colors"
                     onClick={() => fetchServerDirectories(dir.path)}
+                    onDoubleClick={() => handleSelectServerFolder(dir.path)}
                   >
                     <div className="flex items-center gap-2 truncate">
                       <Folder className="h-4 w-4 text-amber-500 fill-amber-100 flex-shrink-0" />
@@ -2918,9 +2876,9 @@ export default function SettingsBackupsPage() {
                     </div>
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
-                      className="h-6 px-2 text-[11px] opacity-0 group-hover:opacity-100 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                      className="h-6 px-2 text-[11px] text-blue-700 border-blue-200 bg-white hover:bg-blue-50"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleSelectServerFolder(dir.path);
