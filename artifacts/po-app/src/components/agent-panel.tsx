@@ -97,6 +97,7 @@ import { getActiveVedaForm } from "@/hooks/useVedaForm";
 import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useVedaActions";
 import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useVedaFormActions";
 import { clickUiControl, matchPickerCommand } from "@/lib/veda-ui-click";
+import { findScreenAction, splitOpenThenAct, waitForScreenAction, screenActionReply } from "@/lib/veda-screen-actions";
 import {
   clickControl,
   getPendingDestructiveControl,
@@ -2098,10 +2099,15 @@ function bargeInWords(transcript: string, spoken: string): string {
   // One word only counts when it is a real short reply. A single odd word is usually Veda's own
   // voice misheard ("Madhu" → "Matthew") and must never cut her off.
   if (fresh.length === 1) {
-    return /^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(fresh[0])
-      && words.length <= 2
-      ? words.join(" ")
-      : "";
+    if (/^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(fresh[0])
+      && words.length <= 2) return words.join(" ");
+    // A command that reuses her words: "add account" over "Opening Chart of Accounts". Echo of her own
+    // sentence does not start with a new action verb, so this cannot be her voice.
+    if (words[0] === fresh[0] && words.length >= 2 && words.length <= 5
+      && /^(?:add|create|open|pick|choose|select|click|press|tap|show|new|make|record|edit|change|update|rename|search|find|go|close|delete|remove|print|download|email|send|submit)$/.test(fresh[0])) {
+      return words.join(" ");
+    }
+    return "";
   }
   if (fresh.length >= 2 && fresh.length / Math.max(words.length, 1) >= 0.4) return words.join(" ");
   return "";
@@ -3729,7 +3735,20 @@ export function AgentPanel() {
         voiceTimelineMark("state", { convState: "listening", followOn: pendingFirst.slice(0, 60) });
       }
 
+      // Every reply in voice mode can be interrupted, like a person: what the user says over Veda
+      // becomes the next command; "stop / wait" just stops her talking; "goodbye" ends the conversation.
+      let endAfterSpeech = false;
+      const speakInterruptible = async (msg: string): Promise<void> => {
+        const r = await speakAndMaybeCapture(msg, { signal: ctrl.signal, captureAnswer: true });
+        if (r.stop) endAfterSpeech = true;
+        else if (r.answer) pendingFirst = r.answer;
+      };
+
       while (convActiveRef.current) {
+        if (endAfterSpeech) {
+          await speak("Okay, stopped.");
+          break;
+        }
         let command = "";
         let fromBargeIn = false;
         const guidedNow = isGuidedCreatePath(resolveAgentPath());
@@ -3958,7 +3977,7 @@ export function AgentPanel() {
             pendingOpenFormRef.current = null;
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
-            await speak("Okay, staying on this form.");
+            await speakInterruptible("Okay, staying on this form.");
             continue;
           }
           pendingOpenFormRef.current = null;
@@ -3977,14 +3996,14 @@ export function AgentPanel() {
             logNavTrace({ transcript: command, intent: "navigate", tool: "goBack", args: { discard: true }, fromPath, toPath: window.location.pathname });
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
-            await speak("Went back.");
+            await speakInterruptible("Went back.");
             continue;
           }
           if (/^(?:no|nope|cancel|stay|keep)\b/i.test(command.trim())) {
             pendingDiscardBackRef.current = false;
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
-            await speak("Okay, staying on this form.");
+            await speakInterruptible("Okay, staying on this form.");
             continue;
           }
           pendingDiscardBackRef.current = false;
@@ -3998,7 +4017,7 @@ export function AgentPanel() {
             logNavTrace({ transcript: command, intent: "navigate", tool: "goBack", args: { askDiscard: true }, fromPath, toPath: fromPath });
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
-            await speak("Discard changes and go back?");
+            await speakInterruptible("Discard changes and go back?");
             continue;
           }
           guidedEmployeeRef.current = null;
@@ -4009,7 +4028,7 @@ export function AgentPanel() {
           logNavTrace({ transcript: command, intent: "navigate", tool: "goBack", args: {}, fromPath, toPath: window.location.pathname });
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
-          await speak("Went back.");
+          await speakInterruptible("Went back.");
           continue;
         }
 
@@ -4019,7 +4038,7 @@ export function AgentPanel() {
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
           appendVoiceTurn(command, msg, []);
-          await speak(msg);
+          await speakInterruptible(msg);
           continue;
         }
 
@@ -4040,7 +4059,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, openedMsg, ["openRecord"]);
-            await speak(openedMsg);
+            await speakInterruptible(openedMsg);
             continue;
           }
           if (selectedEarly && /^(?:the\s+)?(?:first|1st|second|2nd|third|3rd)(?:\s+one)?/i.test(command.trim())) {
@@ -4052,7 +4071,22 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, openedMsg, ["openRecord"]);
-            await speak(openedMsg);
+            await speakInterruptible(openedMsg);
+            continue;
+          }
+        }
+
+        // Buttons / pop-ups on this screen ("pick from vendors", "add account", "open the form") win over
+        // navigation and over guided answers, so they are clicked, never typed into a field.
+        {
+          const screen = await runScreenAction(command, ctrl.signal);
+          if (screen.handled && screen.message) {
+            appendVoiceTurn(command, screen.message, ["clickControl"]);
+            setConvState("speaking");
+            setConvText("");
+            const spokenScreen = await speakAndMaybeCapture(screen.message, { signal: ctrl.signal, captureAnswer: true });
+            if (spokenScreen.stop) break;
+            if (spokenScreen.answer) pendingFirst = spokenScreen.answer;
             continue;
           }
         }
@@ -4084,7 +4118,7 @@ export function AgentPanel() {
             const askMsg = `Discard changes and open a ${label.toLowerCase()} form?`;
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
-            await speak(askMsg);
+            await speakInterruptible(askMsg);
             continue;
           }
           // Let the navigation block below initialize the session and ask field one.
@@ -4095,11 +4129,11 @@ export function AgentPanel() {
 
         // Unknown create/open form entity (e.g. "create a spaceship form") -> clarify instead of FillCurrentForm
         if (!earlyQuick && !isUiDesignRequest(command) && /^(?:can\s+you\s+|please\s+)?(?:create|add|new|open)\s+(?:a\s+|an\s+|the\s+|new\s+)?[a-z0-9\s]+\bform\b/i.test(command.trim())) {
-          const clarify = "Which form should I open? Available forms: customer, vendor, invoice, quotation, purchase order, sales order, delivery order, employee, asset, license, project, stock item, expense, income, or journal.";
+          const clarify = "Which form should I open? For example an invoice, a customer or an employee.";
           setMessages(p => [...p, { id: `u-${Date.now()}`, role: "user", content: command, fromVoice: true }, { id: `a-${Date.now() + 1}`, role: "assistant", content: clarify, complete: true }]);
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
-          await speak(clarify);
+          await speakInterruptible(clarify);
           continue;
         }
 
@@ -4308,7 +4342,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, deniedMsg, []);
-            await speak(deniedMsg);
+            await speakInterruptible(deniedMsg);
             continue;
           }
           pendingNavGroupRef.current = null;
@@ -4449,7 +4483,7 @@ export function AgentPanel() {
           setConvText(navMsg);
           appendVoiceTurn(command, navMsg, ["navigateTo"]);
           setConvState("speaking");
-          if (!conversationalCreate) await speak(navMsg);
+          if (!conversationalCreate) await speakInterruptible(navMsg);
           else await new Promise(r => setTimeout(r, 80));
           await new Promise(r => setTimeout(r, isGuidedCreatePath(quickPath) ? 120 : 250));
 
@@ -4551,7 +4585,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, replyText, []);
-            await speak(replyText);
+            await speakInterruptible(replyText);
             continue;
           }
           if (navRes.type === "route") {
@@ -4563,7 +4597,7 @@ export function AgentPanel() {
               setConvState("speaking");
               setConvText(""); // half-duplex: never put spoken text under the mic
               appendVoiceTurn(command, deniedMsg, []);
-              await speak(deniedMsg);
+              await speakInterruptible(deniedMsg);
               continue;
             }
             unlockVedaModules();
@@ -4582,7 +4616,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, openMsg, ["navigateTo"]);
-            await speak(openMsg);
+            await speakInterruptible(openMsg);
             continue;
           }
           if (navRes.type === "ambiguous") {
@@ -4591,7 +4625,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, ambMsg, []);
-            await speak(ambMsg);
+            await speakInterruptible(ambMsg);
             continue;
           }
           if (navRes.type === "none" && looksLikePageNavOnly(command)) {
@@ -4604,7 +4638,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, notFoundMsg, []);
-            await speak(notFoundMsg);
+            await speakInterruptible(notFoundMsg);
             continue;
           }
         }
@@ -4636,7 +4670,7 @@ export function AgentPanel() {
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
           appendVoiceTurn(command, openedMsg, ["openRecord"]);
-          await speak(openedMsg);
+          await speakInterruptible(openedMsg);
           continue;
         }
         if (selectedCand) {
@@ -4651,7 +4685,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, openedMsg, ["openRecord"]);
-            await speak(openedMsg);
+            await speakInterruptible(openedMsg);
             continue;
           }
           llmCommand = `[Selected ${ent} record: id=${selectedCand.id}, name="${selectedCand.name}". Call openRecord(entity="${ent}", id=${selectedCand.id}, mode="view", name="${selectedCand.name}") now — do not ask to confirm.]`;
@@ -4660,7 +4694,7 @@ export function AgentPanel() {
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
           appendVoiceTurn(command, askWho, []);
-          await speak(askWho);
+          await speakInterruptible(askWho);
           continue;
         } else if (focusRecordRef.current && /\b(?:her|him|that\s+one)\b/i.test(command)) {
           const rec = focusRecordRef.current;
@@ -4834,7 +4868,7 @@ export function AgentPanel() {
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             try {
-              await speak(fallback);
+              await speakInterruptible(fallback);
             } catch {
               setConvState("error");
             }
@@ -4854,7 +4888,7 @@ export function AgentPanel() {
             const slowMsg = "Sorry, that is taking too long. Please ask me again.";
             setConvState("speaking");
             setConvText("");
-            await speak(slowMsg);
+            await speakInterruptible(slowMsg);
             continue;
           }
           if (e.name === "AbortError") break;
@@ -4871,7 +4905,7 @@ export function AgentPanel() {
           }
           setConvText(""); // half-duplex: no spoken text under mic
           isSpeakingRef.current = true;
-          try { await speak(msg); } finally { isSpeakingRef.current = false; }
+          try { await speakInterruptible(msg); } finally { isSpeakingRef.current = false; }
           if (ctrl.signal.aborted || !convActiveRef.current) break;
           continue;
         } finally {
@@ -5429,6 +5463,55 @@ export function AgentPanel() {
     return false;
   }, [dictationMode, handsFree, resolveAgentPath]);
 
+  /**
+   * Buttons and pop-ups on the current screen, by voice or text: "pick from vendors", "add account",
+   * "create a new account", "open the form", "click opening balances", and
+   * "open chart of accounts and create a new account" (open the page, then click its button).
+   * Runs before navigation and before a guided answer, so a button command is never typed into a field.
+   */
+  const runScreenAction = useCallback(async (text: string, signal?: AbortSignal): Promise<{ handled: boolean; message?: string }> => {
+    const afterClick = async (act: NonNullable<ReturnType<typeof findScreenAction>>, res: ReturnType<typeof clickControl>) => {
+      if (res.ok && (act.reason === "create" || act.reason === "open-form")) {
+        // A pop-up form opened: the page's own guided questions must not fill it.
+        await new Promise(r => setTimeout(r, 350));
+        if (document.querySelector('[role="dialog"]:not([data-state="closed"])')) {
+          guidedEmployeeRef.current = null;
+          guidedSalesOrderRef.current = null;
+          guidedDocRef.current = null;
+          guidedFormPathRef.current = null;
+        }
+      }
+    };
+    const split = splitOpenThenAct(text);
+    if (split) {
+      const quick = matchQuickNavigate(split.navText);
+      if (!quick || /\/new(?:$|\?)|[?&]vedaNew=1/.test(quick.path)) return { handled: false };
+      const path = resolveAccessiblePath(quick.path, hasModuleAccess);
+      const access = checkPathAccess(path, hasModuleAccess);
+      if (!access.allowed) return { handled: true, message: `You don't have access to ${access.label || "that page"}.` };
+      unlockVedaModules();
+      clearVedaFormFillQueue();
+      guidedEmployeeRef.current = null;
+      guidedSalesOrderRef.current = null;
+      guidedDocRef.current = null;
+      guidedFormPathRef.current = null;
+      pendingNavGroupRef.current = null;
+      const label = labelForPath(path);
+      navigate(normalizeNavPath(path));
+      const act = await waitForScreenAction(split.actText, 6000, signal);
+      if (!act) return { handled: true, message: `Opened ${label}, but I couldn't find a button for "${split.actText}" there.` };
+      const res = clickControl(act.control);
+      await afterClick(act, res);
+      return { handled: true, message: res.ok ? `Opened ${label}. ${screenActionReply(act, res.message)}` : res.message };
+    }
+    const act = findScreenAction(text);
+    if (!act) return { handled: false };
+    const res = clickControl(act.control);
+    await afterClick(act, res);
+    logNavTrace({ transcript: text, resolver: "screen_action", label: act.control.name, reason: act.reason, ok: res.ok });
+    return { handled: true, message: res.ok ? screenActionReply(act, res.message) : res.message };
+  }, [hasModuleAccess, navigate]);
+
   const tryStructuredFormFill = useCallback(async (transcript: string): Promise<boolean> => {
     const fields = scanVisibleFormFields();
     if (fields.length === 0) return false;
@@ -5643,6 +5726,21 @@ export function AgentPanel() {
         setInput("");
         if (fromVoice) await reply(openedMsg);
         else if (handsFree) void speak(openedMsg);
+        return;
+      }
+    }
+
+    // Buttons / pop-ups on this screen win over navigation and guided answers.
+    if (!isGuidedKickoff) {
+      const screen = await runScreenAction(text.trim());
+      if (screen.handled && screen.message) {
+        setMessages(p => [...p,
+          { id: `u-${Date.now()}`, role: "user", content: text.trim(), fromVoice },
+          { id: `a-${Date.now() + 1}`, role: "assistant", content: screen.message!, complete: true, toolCalls: ["clickControl"] },
+        ]);
+        setInput("");
+        if (fromVoice) await reply(screen.message);
+        else if (handsFree) void speak(screen.message);
         return;
       }
     }
