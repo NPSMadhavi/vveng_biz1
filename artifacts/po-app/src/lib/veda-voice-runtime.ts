@@ -30,6 +30,11 @@ const BASE = typeof import.meta !== "undefined"
   : "";
 
 let _phase: MicPhase = "IDLE";
+/** When the user's voice was last heard (partial or final words, echo excluded). */
+let _lastHeardAt = 0;
+export function lastHeardSpeechAt(): number {
+  return _lastHeardAt;
+}
 let _sessionActive = false; // after wake until stop — commands without wake
 let _rec: any = null;
 let _recDesired = false;
@@ -917,6 +922,7 @@ function ensureRecognition() {
           continue;
         }
         voiceTimelineMark("sr_result", { text: text.slice(0, 80), isFinal: Boolean(res.isFinal), phase: _phase, wakeOnly });
+        _lastHeardAt = Date.now();
         if (res.isFinal || (wakeOnly && text.length <= 32)) {
           // Wake-only: accept strong interim so short "veda" is not lost waiting for final
           if (res.isFinal) {

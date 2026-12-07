@@ -36,6 +36,7 @@ import {
   warmVoiceServices,
   prepareWakeGreeting,
   getWakeGreetingPhrase,
+  lastHeardSpeechAt,
 } from "@/lib/veda-voice-runtime";
 import {
   beginPendingAssistantListen,
@@ -1042,6 +1043,9 @@ function leavesGuidedForm(text: string): boolean {
 
 /** A request with no reply text or event for this long is cancelled, so Veda never hangs. */
 const TURN_STALL_MS = 25_000;
+
+/** Voice conversation: silence this long → "What should I do?"; the same again → shut down. */
+const VEDA_IDLE_MS = 10_000;
 
 /**
  * "Yeah, create this project" while New Project is already open means "save it", not "open a fresh
@@ -3731,6 +3735,43 @@ export function AgentPanel() {
     });
   }, []);
 
+  /**
+   * Wait for the next spoken command, or null after `idleMs` of real silence. The clock only runs
+   * while Veda is listening: it restarts whenever the user's voice is heard (even half a sentence),
+   * while Veda speaks or works on a request, and when the user types or clicks.
+   */
+  const waitForCommandOrIdle = useCallback(async (signal: AbortSignal, idleMs: number): Promise<string | null> => {
+    const idleCtrl = new AbortController();
+    const onAbort = () => idleCtrl.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    let activeAt = Date.now();
+    const onUserActivity = () => { activeAt = Date.now(); };
+    document.addEventListener("keydown", onUserActivity, true);
+    document.addEventListener("pointerdown", onUserActivity, true);
+    let timedOut = false;
+    const tick = window.setInterval(() => {
+      const phase = getMicPhase();
+      if (phase === "SPEAKING" || phase === "THINKING" || _isSpeakingTts || isSpeakingRef.current || inFlightRef.current) {
+        activeAt = Date.now();
+        return;
+      }
+      if (Date.now() - Math.max(activeAt, lastHeardSpeechAt()) >= idleMs) {
+        timedOut = true;
+        idleCtrl.abort();
+      }
+    }, 250);
+    try {
+      const text = await waitForRuntimeUtterance(idleCtrl.signal);
+      // Words that arrive just as the clock runs out are queued and read by the next wait.
+      return timedOut && !text ? null : text;
+    } finally {
+      window.clearInterval(tick);
+      document.removeEventListener("keydown", onUserActivity, true);
+      document.removeEventListener("pointerdown", onUserActivity, true);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }, [waitForRuntimeUtterance]);
+
   // ── Ambient conversation loop (single mic owner via veda-voice-runtime) ──
   const runAmbientConversation = useCallback(async (greetingText: string, firstCommand?: string) => {
     if (convActiveRef.current) {
@@ -3798,6 +3839,10 @@ export function AgentPanel() {
         else if (r.answer) pendingFirst = r.answer;
       };
 
+      // No command for 10 s → Veda asks once; 10 s more of silence → she says so and shuts down
+      // (back to waiting for "Veda"). Any command resets this.
+      let idlePrompted = false;
+
       while (convActiveRef.current) {
         if (endAfterSpeech) {
           await speak("Okay, stopped.");
@@ -3823,7 +3868,28 @@ export function AgentPanel() {
           setConvText("Listening…");
           enterListening(true);
           // Single mic owner — wait for runtime utterance (no second SpeechRecognition)
-          command = await waitForRuntimeUtterance(ctrl.signal);
+          const heard = await waitForCommandOrIdle(ctrl.signal, VEDA_IDLE_MS);
+          if (heard === null) {
+            if (ctrl.signal.aborted || !convActiveRef.current) break;
+            if (!idlePrompted) {
+              idlePrompted = true;
+              voiceTimelineMark("idle_prompt");
+              const ask = "I'm here. What should I do?";
+              setMessages(p => [...p, { id: `idle-${Date.now()}`, role: "assistant", content: ask, complete: true }]);
+              setConvState("speaking");
+              await speakInterruptible(ask);
+              continue;
+            }
+            voiceTimelineMark("idle_shutdown");
+            // No wake word in this line: her own voice must not wake her straight back up.
+            const bye = "No command received. Shutting down myself.";
+            setMessages(p => [...p, { id: `idle-off-${Date.now()}`, role: "assistant", content: bye, complete: true }]);
+            setConvState("speaking");
+            setConvText("");
+            await speak(bye);
+            break;
+          }
+          command = heard;
         }
         if (ctrl.signal.aborted || !convActiveRef.current) break;
 
@@ -3868,6 +3934,7 @@ export function AgentPanel() {
           continue;
         }
         lastTranscriptRef.current = { text: command.trim(), at: nowMs };
+        idlePrompted = false;
         if (inFlightRef.current) {
           console.info("[VEDA-DEBUG][LLM-REQ] Skipped concurrent request (inFlightRef active):", command);
           continue;
@@ -4989,7 +5056,7 @@ export function AgentPanel() {
       setConvState("idle");
       setConvText("");
     }
-  }, [navigate, memory, resolveAgentPath, dispatchFill, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, waitForRuntimeUtterance]);
+  }, [navigate, memory, resolveAgentPath, dispatchFill, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, waitForRuntimeUtterance, waitForCommandOrIdle]);
 
   const activateVedaImmediately = useCallback((followOn?: string) => {
     voiceTimelineMark("activate_veda", {

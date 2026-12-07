@@ -89,6 +89,18 @@ Veda plays a short sound, greets you, and listens. Saying it once at normal volu
 
 > Veda, open purchase orders.
 
+### If you say nothing
+
+During a voice conversation, if Veda hears no command for **10 seconds**, she asks:
+
+> I'm here. What should I do?
+
+If there is still nothing for another **10 seconds**, she says:
+
+> No command received. Shutting down myself.
+
+and stops the conversation. Say **Veda** to wake her again. The clock pauses while she is speaking or working, and restarts whenever you speak, type or click.
+
 ### E. Interrupt her
 
 You do not have to wait for Veda to finish talking. Start speaking and she stops and listens to you.
