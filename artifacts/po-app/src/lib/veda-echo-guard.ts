@@ -6,6 +6,8 @@
 export const ECHO_TAIL_MS = 250;
 /** How long after speech that overlap with lastSpoken still counts as echo. */
 export const ECHO_OVERLAP_WINDOW_MS = 15_000;
+/** Echo can only arrive just after she stops talking. Past this the user is speaking. */
+export const ECHO_AFTER_END_MS = 4_000;
 
 export type EchoDropReason = "speaking" | "tail" | "overlap";
 
@@ -46,11 +48,31 @@ export function overlapsSpokenText(transcript: string, spoken: string): boolean 
     return false;
   }
 
-  // Longer transcripts: prefix / substring / ≥50% word overlap
+  // Longer transcripts: prefix / substring, or a long continuous run of her words.
+  // Shared words alone are not echo: "how many employees are active" after
+  // "There are 3 employees (1 inactive, 2 active)" is the user asking.
   if (t.length >= 6 && (r.startsWith(t) || t.startsWith(r) || r.includes(t) || t.includes(r))) {
     return true;
   }
-  return wordOverlapRatio(t, r) >= 0.5;
+  return longestSharedRun(t, r) >= Math.max(3, Math.ceil(tWords.length * 0.7));
+}
+
+/** Longest run of consecutive words both normalized texts share. */
+export function longestSharedRun(a: string, b: string): number {
+  const x = a.split(" ").filter(Boolean);
+  const y = b.split(" ").filter(Boolean);
+  let best = 0;
+  const prev = new Array(y.length + 1).fill(0);
+  for (let i = 1; i <= x.length; i++) {
+    let diag = 0;
+    for (let j = 1; j <= y.length; j++) {
+      const tmp = prev[j];
+      prev[j] = x[i - 1] === y[j - 1] ? diag + 1 : 0;
+      if (prev[j] > best) best = prev[j];
+      diag = tmp;
+    }
+  }
+  return best;
 }
 
 export type EchoClassifyInput = {
@@ -81,6 +103,7 @@ export function classifyEchoDrop(input: EchoClassifyInput): EchoDropReason | nul
     input.lastSpokenText
     && input.lastSpokenAt > 0
     && now - input.lastSpokenAt <= ECHO_OVERLAP_WINDOW_MS
+    && (input.ttsFinishedAt <= 0 || now - input.ttsFinishedAt <= ECHO_AFTER_END_MS)
     && overlapsSpokenText(t, input.lastSpokenText)
   ) {
     return "overlap";

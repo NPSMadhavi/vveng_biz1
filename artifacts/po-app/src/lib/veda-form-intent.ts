@@ -212,7 +212,7 @@ function tryParseFieldUpdate(
 ): FormIntentResult | null {
   // Embedded or leading: (can you|please|ok)? change|rename|… <field> to|as <value>
   const upd = t.match(
-    /(?:(?:can|could)\s+you\s+|please\s+|ok(?:ay)?[, ]+|alright[, ]+)?(?:change|update|set|rename|edit|fix|put|make)\s+(?:the\s+)?(.+?)\s+(?:to|as|=|:|→)\s+(.+?)$/i,
+    /(?:(?:can|could)\s+you\s+|please\s+|ok(?:ay)?[, ]+|alright[, ]+)?\b(?:change|update|set|rename|edit|fix|put|make)\s+(?:the\s+)?(.+?)\s+(?:to|as|=|:|→)\s+(.+?)$/i,
   );
   if (upd) {
     const valueText = stripTrailingPunct(upd[2].trim());
@@ -235,7 +235,7 @@ function tryParseFieldUpdate(
 
   // Retarget without value: "change the email" / "can you edit the phone"
   const retarget = t.match(
-    /(?:(?:can|could)\s+you\s+|please\s+)?(?:change|edit|update|fix|go\s+to|jump\s+to|rename)\s+(?:the\s+)?(.+)$/i,
+    /(?:(?:can|could)\s+you\s+|please\s+)?\b(?:change|edit|update|fix|go\s+to|jump\s+to|rename)\s+(?:the\s+)?(.+)$/i,
   );
   if (retarget && !/\b(?:to|as|=)\b/i.test(retarget[1])) {
     const fieldHit = resolveUpdateTarget(retarget[1], undefined, fields);
@@ -369,6 +369,24 @@ export function classifyFormUtterance(
           targetFieldKey: fieldHit.key,
           valueText: named[2].trim(),
         };
+      }
+    }
+  }
+
+  // "keep it as it is" / "leave it" / "skip" — keep the current value, move on. Never a field value.
+  if (/^(?:(?:no|ok(?:ay)?|just)[, ]+)?(?:keep|leave)\s+(?:it|that|this|the\s+\w+)(?:\s+(?:as\s+it\s+is|as\s+is|the\s+same|same|unchanged|like\s+that|blank|empty))?$/i.test(n)
+    || /^(?:no\s+change|don'?t\s+change\s+(?:it|that)|skip(?:\s+(?:it|this|that))?|next(?:\s+(?:one|field|question))?|leave\s+it\s+blank)$/i.test(n)) {
+    return { intent: "NAVIGATE_FORWARD", confidence: 0.86 };
+  }
+
+  // "<field label> is <value>" for any form ("asset name is Dell laptop", "purchase cost = 1200").
+  for (const f of fields) {
+    const names = [f.label, ...(f.aliases || [])].map((x) => norm(String(x || ""))).filter((x) => x.length >= 3);
+    for (const name of names) {
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+      const m = t.match(new RegExp(`^(?:the\\s+)?${esc}\\s+(?:is|as|to|=|:)\\s+(.+)$`, "i"));
+      if (m && m[1].trim()) {
+        return { intent: "UPDATE_SPECIFIC_FIELD", confidence: 0.9, targetFieldKey: f.key, valueText: stripTrailingPunct(m[1].trim()) };
       }
     }
   }

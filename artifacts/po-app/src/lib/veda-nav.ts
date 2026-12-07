@@ -1,3 +1,5 @@
+import { CATALOG_GROUPS, CATALOG_PAGES, CATALOG_ROUTES, labelFromPath, moduleForPath, routeExists, speakableLabel } from "./veda-page-catalog";
+
 export type AppModule = string;
 
 export interface NavRouteEntry {
@@ -9,6 +11,8 @@ export interface NavRouteEntry {
   module?: AppModule;
   group?: string;
   modalCreateType?: "customer" | "vendor" | "sales_person";
+  /** Found only in the router: matched by its exact name, never by a fuzzy guess. */
+  exactOnly?: boolean;
 }
 
 export interface NavGroupEntry {
@@ -195,6 +199,95 @@ export const NAV_GROUPS: NavGroupEntry[] = [
   },
 ];
 
+// ── Pages discovered from the sidebar and router (see veda-page-catalog.ts) ─────────────────
+// The hand-written entries above keep their keys, aliases and modules. Every other page in the
+// sidebar or router is added here, so a page added later is known without editing this file.
+{
+  const norm = (s: string) => normalizeNavSpeech(s).replace(/\b(a|an|the)\b/g, " ").replace(/\s+/g, " ").trim();
+  const byPath = new Map(NAV_ROUTES.map((r) => [r.path, r]));
+  const claimed = new Set<string>();
+  for (const r of NAV_ROUTES) { claimed.add(r.label.toLowerCase()); r.aliases.forEach((a) => claimed.add(a)); }
+  const pathWords = (p: string) => norm(p.replace(/[/_-]+/g, " "));
+  const addAlias = (entry: NavRouteEntry, alias: string) => {
+    const a = norm(alias);
+    if (!a || entry.aliases.includes(a)) return;
+    // A bare word another page already owns ("quotation") must not steal that page.
+    if (claimed.has(a) && entry.label.toLowerCase() !== a) return;
+    entry.aliases.push(a);
+    claimed.add(a);
+  };
+  const groupKeyFor = (sidebarId: string | null, branch: string | null): string | undefined => {
+    if (!sidebarId) return undefined;
+    if (sidebarId === "documents") return /man\s*power/i.test(branch || "") ? "manpower" : "transactions";
+    return NAV_GROUPS.find((g) => g.sidebarId === sidebarId)?.key || sidebarId;
+  };
+
+  const labelCount = new Map<string, number>();
+  for (const p of CATALOG_PAGES) labelCount.set(p.label.toLowerCase(), (labelCount.get(p.label.toLowerCase()) || 0) + 1);
+  const generic = /^(?:reports?|settings|overview|list|summary|dashboard|home)$/i;
+
+  for (const page of CATALOG_PAGES) {
+    let label = speakableLabel(page.label);
+    // "Reports" alone is not a name: say whose reports ("Income & Expenses Reports").
+    if (page.groupLabel && (generic.test(label) || (labelCount.get(page.label.toLowerCase()) || 0) > 1) && !page.branch) {
+      label = `${page.groupLabel} ${label}`;
+    }
+    const qualifier = /man\s*power/i.test(page.branch || "")
+      ? `manpower ${/\/suppliers\//.test(page.path) ? "supplier" : /\/customers\//.test(page.path) ? "customer" : ""}`.trim()
+      : "";
+    let entry = byPath.get(page.path);
+    if (!entry) {
+      if (page.hidden) continue; // hidden on purpose in the sidebar
+      entry = {
+        key: `page${page.path.replace(/[^a-z0-9]+/gi, "_")}`,
+        label: qualifier ? `${qualifier.replace(/\b\w/g, (c) => c.toUpperCase())} ${label}` : label,
+        path: page.path,
+        aliases: [],
+        module: moduleForPath(page.path) || undefined,
+        group: groupKeyFor(page.groupId, page.branch),
+      };
+      if (routeExists(`${page.path}/new`)) entry.newPath = `${page.path}/new`;
+      NAV_ROUTES.push(entry);
+      byPath.set(page.path, entry);
+    }
+    // The name the sidebar shows is always a way to reach the page.
+    if (qualifier) addAlias(entry, `${qualifier} ${label}`);
+    else addAlias(entry, label);
+    if (page.groupLabel) addAlias(entry, `${page.groupLabel} ${label}`);
+    addAlias(entry, pathWords(page.path));
+    // Put the page in its menu so "what's in <menu>" includes it.
+    if (page.hidden) continue;
+    const gk = groupKeyFor(page.groupId, page.branch);
+    let group = gk ? NAV_GROUPS.find((g) => g.key === gk) : undefined;
+    if (!group && gk && page.groupId) {
+      const g = CATALOG_GROUPS.find((x) => x.id === page.groupId);
+      group = { key: gk, sidebarId: page.groupId, label: g?.label || gk, aliases: [norm(g?.label || gk)], children: [] };
+      NAV_GROUPS.push(group);
+    }
+    if (group && !group.children.includes(entry.key)) group.children.push(entry.key);
+  }
+
+  // Pages that exist only in the router (no sidebar link): reachable by their exact name.
+  const skip = /^\/(?:$|login|register|select-company|superadmin|veda-preview)/;
+  for (const r of CATALOG_ROUTES) {
+    if (r.path.includes(":") || r.path.includes("*") || skip.test(r.path) || /\/(?:new|edit)$/.test(r.path)) continue;
+    if (byPath.has(r.path)) continue;
+    const entry: NavRouteEntry = {
+      key: `page${r.path.replace(/[^a-z0-9]+/gi, "_")}`,
+      label: labelFromPath(r.path),
+      path: r.path,
+      aliases: [],
+      module: r.module || undefined,
+      exactOnly: true,
+    };
+    if (routeExists(`${r.path}/new`)) entry.newPath = `${r.path}/new`;
+    addAlias(entry, pathWords(r.path));
+    addAlias(entry, entry.label);
+    NAV_ROUTES.push(entry);
+    byPath.set(r.path, entry);
+  }
+}
+
 export type ResolveNavResult =
   | { type: "route"; entry: NavRouteEntry; isNew: boolean; normalized: string }
   | { type: "group"; group: NavGroupEntry; children: NavRouteEntry[]; normalized: string }
@@ -205,6 +298,7 @@ export function normalizeNavSpeech(raw: string): string {
   return String(raw || "")
     .toLowerCase()
     .replace(/['’]s\b/g, "s")
+    .replace(/&/g, " and ")
     .replace(/[^\w\s]/g, " ")
     .replace(/\bdelivar(?:y|ies)\b/g, "delivery")
     .replace(/\bquat(?:at)?ions?\b/g, "quotations")
@@ -295,6 +389,7 @@ export function resolveNav(
 
   // 3. Fuzzy match against pool
   const scored = pool
+    .filter((entry) => !entry.exactOnly)
     .map((entry) => {
       const best = Math.max(
         similarityScore(normalized, entry.label.toLowerCase()),

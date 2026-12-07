@@ -6,7 +6,7 @@
  *   logouts and other devices.
  * "Clear chat" only clears the screen; the server log is never deleted.
  */
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const VIEW_FROM_KEY = "veda_history_view_from";
@@ -38,22 +38,37 @@ export function markHistoryCleared() {
   try { localStorage.setItem(VIEW_FROM_KEY, new Date().toISOString()); } catch { /* ignore */ }
 }
 
-export async function loadRecentHistory(companyId: number | string | undefined, limit = 60): Promise<HistoryMessage[]> {
-  if (companyId == null) return [];
-  const r = await fetch(`${BASE}/api/agent/history?limit=${limit}`, { credentials: "include" });
-  if (!r.ok) return [];
-  const data = (await r.json()) as { messages?: ServerMessage[] };
+function toHistory(m: ServerMessage): HistoryMessage {
+  return {
+    id: m.clientId,
+    role: m.role,
+    content: m.content,
+    toolCalls: m.tools?.length ? m.tools : undefined,
+    complete: true,
+  };
+}
+
+type HistoryPage = { shown: HistoryMessage[]; hidden: HistoryMessage[]; oldestId: number | null; hasMore: boolean };
+
+async function fetchHistoryPage(limit: number, beforeId: number | null): Promise<HistoryPage> {
+  const q = `limit=${limit}${beforeId ? `&beforeId=${beforeId}` : ""}`;
+  const r = await fetch(`${BASE}/api/agent/history?${q}`, { credentials: "include" });
+  if (!r.ok) return { shown: [], hidden: [], oldestId: null, hasMore: false };
+  const data = (await r.json()) as { messages?: ServerMessage[]; hasMore?: boolean };
   let viewFrom = 0;
   try { viewFrom = Date.parse(localStorage.getItem(VIEW_FROM_KEY) || "") || 0; } catch { /* ignore */ }
-  return (data.messages || [])
-    .filter((m) => m.content && Date.parse(m.createdAt) > viewFrom)
-    .map((m) => ({
-      id: m.clientId,
-      role: m.role,
-      content: m.content,
-      toolCalls: m.tools?.length ? m.tools : undefined,
-      complete: true,
-    }));
+  const rows = (data.messages || []).filter((m) => m.content);
+  return {
+    shown: rows.filter((m) => Date.parse(m.createdAt) > viewFrom).map(toHistory),
+    hidden: rows.filter((m) => Date.parse(m.createdAt) <= viewFrom).map(toHistory),
+    oldestId: rows.length ? Math.min(...rows.map((m) => m.id)) : beforeId,
+    hasMore: Boolean(data.hasMore),
+  };
+}
+
+export async function loadRecentHistory(companyId: number | string | undefined, limit = 60): Promise<HistoryMessage[]> {
+  if (companyId == null) return [];
+  return (await fetchHistoryPage(limit, null)).shown;
 }
 
 /**
@@ -72,25 +87,60 @@ export function useVedaHistorySync<M extends HistoryMessage>(opts: {
   const latestRef = useRef({ messages, busy, companyId });
   latestRef.current = { messages, busy, companyId };
 
+  // Earlier messages not on screen: hidden by "New chat", or older than the first page.
+  const hiddenRef = useRef<HistoryMessage[]>([]);
+  const oldestIdRef = useRef<number | null>(null);
+  const moreOnServerRef = useRef(false);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const refreshHasEarlier = () => setHasEarlier(hiddenRef.current.length > 0 || moreOnServerRef.current);
+
+  const prepend = useCallback((older: HistoryMessage[]) => {
+    if (!older.length) return;
+    for (const m of older) savedRef.current.set(m.id, `${m.content}|true`);
+    setMessages((prev) => {
+      const have = new Set(prev.map((m) => m.id));
+      return [...(older.filter((m) => !have.has(m.id)) as M[]), ...prev];
+    });
+  }, [setMessages]);
+
   // Restore recent conversation once per company.
   useEffect(() => {
     const key = companyId == null ? null : String(companyId);
     if (!key || loadedForRef.current === key) return;
     loadedForRef.current = key;
     let cancelled = false;
-    loadRecentHistory(companyId)
-      .then((restored) => {
-        if (cancelled || restored.length === 0) return;
-        for (const m of restored) savedRef.current.set(m.id, `${m.content}|true`);
-        setMessages((prev) => {
-          const have = new Set(prev.map((m) => m.id));
-          const older = restored.filter((m) => !have.has(m.id)) as M[];
-          return [...older, ...prev];
-        });
+    fetchHistoryPage(60, null)
+      .then((page) => {
+        if (cancelled) return;
+        hiddenRef.current = page.hidden;
+        oldestIdRef.current = page.oldestId;
+        moreOnServerRef.current = page.hasMore;
+        refreshHasEarlier();
+        prepend(page.shown);
       })
       .catch(() => { /* offline: keep the live chat only */ });
     return () => { cancelled = true; };
-  }, [companyId, setMessages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, prepend]);
+
+  /** "Show earlier messages": everything is kept, so nothing is ever really gone. */
+  const showEarlier = useCallback(async () => {
+    if (hiddenRef.current.length) {
+      const hidden = hiddenRef.current;
+      hiddenRef.current = [];
+      prepend(hidden);
+      refreshHasEarlier();
+      return;
+    }
+    if (!moreOnServerRef.current) return;
+    const page = await fetchHistoryPage(60, oldestIdRef.current).catch(() => null);
+    if (!page) return;
+    oldestIdRef.current = page.oldestId;
+    moreOnServerRef.current = page.hasMore;
+    prepend([...page.hidden, ...page.shown]);
+    refreshHasEarlier();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prepend]);
 
   const flush = (keepalive = false) => {
     const { messages: list, busy: isBusy, companyId: cid } = latestRef.current;
@@ -142,4 +192,16 @@ export function useVedaHistorySync<M extends HistoryMessage>(opts: {
     return () => window.removeEventListener("pagehide", onHide);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Call from "New chat": the current messages move to "earlier" instead of disappearing. */
+  const startNewChat = useCallback(() => {
+    flush(true);
+    const current = latestRef.current.messages.filter((m) => m.content && m.content.trim()) as HistoryMessage[];
+    hiddenRef.current = [...hiddenRef.current, ...current];
+    markHistoryCleared();
+    refreshHasEarlier();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { hasEarlier, showEarlier, startNewChat };
 }

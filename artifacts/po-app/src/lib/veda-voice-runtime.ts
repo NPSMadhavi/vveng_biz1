@@ -376,6 +376,26 @@ export function resetVoiceRuntimeForTests(): void {
   _gatewayCooldownUntil = 0;
 }
 
+/**
+ * Split a long reply into sentences for speaking: a short first piece so audio starts fast,
+ * then pieces up to ~220 characters. Short replies stay one piece.
+ */
+export function splitForSpeech(text: string): string[] {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (t.length <= 140) return t ? [t] : [];
+  const sentences = t.split(/(?<=[.!?;:])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
+  const out: string[] = [];
+  let cur = "";
+  for (const s of sentences) {
+    const limit = out.length === 0 ? 120 : 220;
+    if (!cur) cur = s;
+    else if ((cur + " " + s).length <= limit) cur = `${cur} ${s}`;
+    else { out.push(cur); cur = s; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 async function speakViaGateway(text: string, signal: AbortSignal, messageId?: string): Promise<boolean> {
   if (Date.now() < _gatewayCooldownUntil) {
     voiceTimelineMark("tts_gateway_skip", { cooldown: true });
@@ -438,6 +458,52 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
   try {
     if (cached) {
       await playSrc(cached);
+      _gatewayFails = 0;
+      markTtsDegraded(false);
+      _degradedNoticeShown = false;
+      return true;
+    }
+    // Long reply: start talking after the first sentence is ready, and prepare the next
+    // sentence while the current one plays (was: wait ~2 s for the whole reply's audio).
+    const parts = splitForSpeech(text);
+    if (parts.length > 1) {
+      const clipAbort = new AbortController();
+      const onAbortClips = () => clipAbort.abort();
+      signal.addEventListener("abort", onAbortClips, { once: true });
+      const clip = async (part: string): Promise<string> => {
+        const timer = setTimeout(() => clipAbort.abort(), 20_000);
+        try {
+          const res = await fetch(`${BASE}/api/agent/speak`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ text: part, language: prefs.ttsLanguage, voice: VEDA_VOICE }),
+            signal: clipAbort.signal,
+          });
+          const d = await res.json().catch(() => ({} as any));
+          if (res.ok && d?.audio) return `data:${d.mimeType || "audio/wav"};base64,${d.audio}`;
+          if ((res.ok && d?.silent) || res.status === 400 || res.status === 422) return "";
+          throw Object.assign(new Error(d?.reason || d?.code || `http ${res.status}`), { reason: d?.reason, status: res.status });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      try {
+        let next = clip(parts[0]);
+        for (let i = 0; i < parts.length; i++) {
+          const src = await next;
+          if (i + 1 < parts.length) {
+            next = clip(parts[i + 1]);
+            next.catch(() => { /* surfaced when awaited */ });
+          }
+          if (signal.aborted) return true;
+          voiceTimelineMark("tts_gateway_chunk", { index: i, of: parts.length, len: parts[i].length });
+          if (src) await playSrc(src);
+          if (signal.aborted) return true;
+        }
+      } finally {
+        signal.removeEventListener("abort", onAbortClips);
+      }
       _gatewayFails = 0;
       markTtsDegraded(false);
       _degradedNoticeShown = false;

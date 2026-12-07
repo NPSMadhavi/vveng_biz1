@@ -64,6 +64,7 @@ import {
   getVoiceMetrics,
   vadConfigForSensitivity,
   ResponseGenerationGuard,
+  MIC_CONSTRAINTS,
 } from "@/lib/veda-voice-engine";
 
 const _responseGen = new ResponseGenerationGuard();
@@ -83,6 +84,7 @@ import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import { NAV_ROUTES, resolveNav, findNavByKey, getParentListRoute } from "@/lib/veda-nav";
+import { CATALOG_GROUPS, CATALOG_PAGES, pageCatalogForServer, pagesInGroup, speakableLabel, labelFromPath } from "@/lib/veda-page-catalog";
 import {
   collectVisibleScreenContext,
   correctSttNameTokens,
@@ -897,6 +899,100 @@ function logNavTrace(payload: Record<string, unknown>) {
 }
 
 /** Instant client-side navigate for clear "go to / open / create …" phrases (no LLM wait). */
+/** Sidebar menus (groups). Saying one opens its dropdown; pages are listed only when asked. */
+type SidebarFolder = { groupId: string; subBranch?: "general" | "manpower"; label: string; pages: string[] };
+const SIDEBAR_FOLDERS: Array<SidebarFolder & { re: RegExp }> = [
+  { groupId: "payroll", label: "Payroll", re: /payroll/, pages: ["Employees", "Payroll Processing", "IR8A", "Employers (IR8A)"] },
+  { groupId: "fixed_assets", label: "Fixed Assets", re: /fixed\s*(?:assets?|assests?)/, pages: ["Add Asset", "Asset Register", "Depreciation Schedule", "Asset Disposal", "Asset Disposal Report", "Licenses"] },
+  { groupId: "business_entities", label: "Business Entities", re: /business\s+entit(?:y|ies)|directory|director/, pages: ["Vendors", "Customers", "Address Book"] },
+  { groupId: "documents", subBranch: "manpower", label: "Manpower Supply", re: /man\s*power(?:\s+supply)?/, pages: ["Manpower Quotations", "Manpower Purchase Orders", "Manpower Vendor Invoices", "Customer Quotations", "Sales Orders", "Time Sheets", "Tax Invoices", "Credit Notes"] },
+  { groupId: "documents", label: "Transactions", re: /transactions?/, pages: ["Quotations", "Sales Orders", "Delivery Orders", "Tax Invoices", "Proforma Invoices", "Credit Notes", "Debit Notes", "Purchase Quotations", "Purchase Orders", "Goods Receipt Notes", "Vendor Invoices", "Vendor Proforma Invoices"] },
+  { groupId: "core_accounting", label: "Core Accounting", re: /(?:core\s+)?accounting|main\s+folder/, pages: ["Chart of Accounts", "Journal Entries", "General Ledger", "Trial Balance", "AR Collections", "AR Aging", "Customer Statement", "AP Payments", "AP Aging", "Vendor Statement"] },
+  { groupId: "income_expenses", label: "Income & Expenses", re: /income\s+(?:and|&)\s+expenses?/, pages: ["Income", "Expenses", "Income & Expenses"] },
+  { groupId: "financial_statements", label: "Financial Statements", re: /financial\s+statements?/, pages: ["Balance Sheet", "Profit & Loss", "Cash Flow"] },
+  { groupId: "taxations", label: "Taxations", re: /taxations?|tax\s+menu/, pages: ["GST F5", "GST F7", "Form C-S", "IRAS Audit File"] },
+  { groupId: "point_of_sale", label: "Point of Sale", re: /point\s+of\s+sales?|pos/, pages: ["Retail", "Supermarket", "Restaurants", "Pharmacy", "Electronics", "POS Reports", "Bill of Materials"] },
+  { groupId: "system", label: "System", re: /system(?:\s+settings)?/, pages: ["Admin", "Audit Log", "Settings", "Backups", "Year End", "Report Templates"] },
+];
+
+/** Menus added to the sidebar later get a folder too, matched by their own label. */
+for (const g of CATALOG_GROUPS) {
+  if (g.hidden || SIDEBAR_FOLDERS.some((f) => f.groupId === g.id && !f.subBranch)) continue;
+  const words = g.label.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).map((w) => (w === "and" ? "(?:and|&)" : `${w}s?`));
+  SIDEBAR_FOLDERS.push({ groupId: g.id, label: g.label, re: new RegExp(words.join("\\s+")), pages: [] });
+}
+
+/** The pages a menu shows right now (live sidebar, so new pages and RBAC are reflected). */
+function folderPages(f: SidebarFolder): string[] {
+  const branch = f.subBranch === "manpower" ? "Man power supply" : f.subBranch === "general" ? "General" : null;
+  const live = pagesInGroup(f.groupId, branch).map((p) => speakableLabel(p.label));
+  return live.length ? [...new Set(live)] : f.pages;
+}
+
+/**
+ * "open payroll" / "payroll menu" / "expand fixed assets" → open that dropdown (listOnly false).
+ * "what's in payroll" / "what pages are in fixed assets" / "list the payroll pages" → say the pages (listOnly true).
+ */
+function matchSidebarFolder(raw: string): (SidebarFolder & { listPages: boolean }) | null {
+  const t = String(raw || "").toLowerCase().replace(/[?.!,]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^(?:hey\s+)?(?:veda\s+)?(?:can\s+you\s+|could\s+you\s+|please\s+)*/, "");
+  if (!t) return null;
+  for (const f of SIDEBAR_FOLDERS) {
+    if (CATALOG_GROUPS.some((g) => g.id === f.groupId && g.hidden)) continue; // menu hidden in the sidebar
+    const name = f.re.source;
+    const asks = new RegExp(
+      `^(?:what(?:'?s|\\s+is|\\s+are)?|which|list|tell\\s+me|show\\s+me)\\s+(?:all\\s+)?(?:the\\s+)?(?:pages?|options?|items?|things?|menus?|sub\\s*menus?)?\\s*(?:are\\s+)?(?:there\\s+)?(?:in|under|inside|of)\\s+(?:the\\s+)?(?:${name})(?:\\s+(?:menu|folder|section|group))?$`
+      + `|^(?:what(?:'?s|\\s+is)|what\\s+do\\s+we\\s+have)\\s+(?:in|under|inside)\\s+(?:the\\s+)?(?:${name})(?:\\s+(?:menu|folder|section|group))?$`
+      + `|^(?:list|tell\\s+me|show\\s+me)\\s+(?:the\\s+|all\\s+)?(?:${name})\\s+(?:pages|options|items|menu\\s+items)$`
+      + `|^(?:what\\s+are\\s+)?(?:the\\s+)?(?:${name})\\s+(?:pages|options|menu\\s+items)$`,
+    );
+    if (asks.test(t)) return { ...f, listPages: true };
+    const opens = new RegExp(
+      `^(?:(?:go\\s*to|goto|open|show|expand|navigate\\s*to|switch\\s*to|drop\\s*down|dropdown)\\s+)?(?:the\\s+)?(?:${name})(?:\\s+(?:menu|folder|section|group|drop\\s*down|dropdown|tab|menu\\s+bar))?$`,
+    );
+    if (opens.test(t)) return { ...f, listPages: false };
+  }
+  return null;
+}
+
+/** Open the dropdown in the sidebar and return what Veda says. */
+function openSidebarFolder(f: SidebarFolder & { listPages: boolean }): string {
+  try {
+    window.dispatchEvent(new CustomEvent("veda:expand-sidebar-group", { detail: { groupId: f.groupId, subBranch: f.subBranch } }));
+  } catch { /* ignore */ }
+  if (!f.listPages) return `Opened the ${f.label} menu. Which page would you like to open?`;
+  const list = folderPages(f);
+  if (!list.length) return `Opened the ${f.label} menu. Which page would you like to open?`;
+  const pages = list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}` : list[0];
+  return `${f.label} has ${pages}. Which one would you like to open?`;
+}
+
+/**
+ * Timesheets live in the browser, so only data questions about them ("how many timesheets") are
+ * impossible. Opening, creating or filling the timesheet pages is normal UI work (same rule as the server).
+ */
+function isTimesheetDataQuestion(text: string): boolean {
+  const q = String(text || "");
+  return /\b(?:time\s*sheets?|timeshh?e?e?ts?)\b/i.test(q)
+    && /\b(?:how\s+many|count|number\s+of|total|sum|list|which|what|who|search|find|look\s*up)\b/i.test(q)
+    && !/\b(?:open|create|new|add|go\s+to|navigate|take\s+me|show\s+(?:the\s+)?(?:page|form|screen)|fill|enter|edit|update|change|set|save|submit|approve|reject|print|download|preview|management)\b/i.test(q);
+}
+
+/**
+ * "open employee id 164" / "go to payroll" said while Veda is filling a form: a new command, not the
+ * answer to her question. (A customer or item name never starts with "open … page/record".)
+ */
+function leavesGuidedForm(text: string): boolean {
+  const t = normalizeVoiceTranscript(String(text || "")).toLowerCase().replace(/^(?:hey\s+)?(?:veda\s+)?(?:can\s+you\s+|could\s+you\s+|please\s+)*/, "").trim();
+  if (!/^(?:open|go\s*to|goto|navigate\s+to|take\s+me\s+to|switch\s+to)\b/.test(t)) return false;
+  if (looksLikeOneRecordOpen(t) || matchSidebarFolder(t)) return true;
+  const r = resolveNav(t);
+  return r.type === "route" || r.type === "group";
+}
+
+/** A request with no reply text or event for this long is cancelled, so Veda never hangs. */
+const TURN_STALL_MS = 25_000;
+
 function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: string }) | null {
   const t = normalizeVoiceTranscript(String(command || ""))
     .toLowerCase()
@@ -906,66 +1002,8 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
   if (!t) return null;
   if (isUiDesignRequest(t)) return null;
 
-  // Sidebar folder / group commands: expand folder & explain submenu items
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?fixed\s*(?:assets?|assests?)(?:\s+(?:folder|menu|section))?$/.test(t)) {
-    return {
-      path: "/assets",
-      folderReply:
-        "Opened Fixed Assets. Here are the available pages in Fixed Assets: " +
-        "1. Add Assets — register new fixed assets. " +
-        "2. Asset Register — view and manage all registered assets. " +
-        "3. Depreciation Schedule — track monthly and annual asset depreciation. " +
-        "4. Asset Disposal — record asset sales or write-offs. " +
-        "5. Disposal Report — view disposed asset summaries. " +
-        "6. Licenses — manage company licenses. " +
-        "Which page would you like to open?",
-    };
-  }
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?(?:directory|director)(?:\s+(?:folder|menu|section))?$/.test(t)) {
-    return {
-      path: "/customers",
-      folderReply:
-        "Opened Directory. Here are the available pages in Directory: " +
-        "Customers, Vendors, Employees, Sales Persons, Address Book, and Projects. " +
-        "Which page would you like to open?",
-    };
-  }
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?payroll(?:\s+(?:folder|menu|section))?$/.test(t)) {
-    return {
-      path: "/payroll",
-      folderReply:
-        "Opened Payroll. Here are the available pages in Payroll: " +
-        "Payroll Runs, Payroll Config, IR8A, and Employers (IR8A). " +
-        "Which page would you like to open?",
-    };
-  }
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?manpower(?:\s+supply)?(?:\s+(?:folder|menu|section))?$/.test(t)) {
-    return {
-      path: "/manpower/suppliers/timesheets",
-      folderReply:
-        "Opened Manpower Supply. Here are the available pages in Manpower Supply: " +
-        "Time Sheet Management, Manpower Quotations, Manpower Purchase Orders, and Manpower Vendor Invoices. " +
-        "Which page would you like to open?",
-    };
-  }
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?transactions?(?:\s+(?:folder|menu|section))?$/.test(t)) {
-    return {
-      path: "/quotations",
-      folderReply:
-        "Opened Transactions. Here are the available pages in Transactions: " +
-        "Quotations, Sales Orders, Delivery Orders, Tax Invoices, Proforma Invoices, Credit Notes, Debit Notes, Purchase Quotations, Purchase Orders, Goods Receipt Notes, Vendor Invoices, and Vendor Proforma Invoices. " +
-        "Which page would you like to open?",
-    };
-  }
-  if (/^(?:go\s*to|goto|open|show|expand|navigate\s*to|switch\s*to)?\s*(?:the\s+)?(?:accounting(?:\s+(?:folder|menu|section))?|main\s+folder)$/.test(t)) {
-    return {
-      path: "/accounting/chart-of-accounts",
-      folderReply:
-        "Opened Accounting. Here are the available pages in Accounting: " +
-        "Chart of Accounts, Journal Entries, General Ledger, Trial Balance, Balance Sheet, Profit & Loss, Cash Flow, Income, Expenses, GST F5, GST F7, Form C-S, IRAS Audit File, AR Collections, AR Aging, Customer Statement, AP Payments, AP Aging, and Vendor Statement. " +
-        "Which page would you like to open?",
-    };
-  }
+  // Sidebar menu names ("open payroll", "fixed assets menu") open the dropdown — handled before this.
+  if (matchSidebarFolder(t)) return null;
 
   // Search / analytics / specific-record phrases must reach the agent — never short-circuit.
   // Allow "trial balance" / "trail balance" / "balance sheet" page navigation through.
@@ -977,6 +1015,15 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
   if (/\b(inv-|qt-|po-|do-|pi-)\w*\d+/i.test(t)) return null;
   // "open employee id 164" / "open employee Madhavi" is one record, not the Employees page.
   if (looksLikeOneRecordOpen(t)) return null;
+
+  // The exact name of a page ("income and expenses reports", "time sheet management") wins over the
+  // keyword rules below. Names come from the sidebar, so pages added later open with no new rule.
+  if (!/\b(create|new|add|make|record)\b/.test(t)) {
+    const exact = resolveNav(t);
+    if (exact.type === "route" && (exact.entry.label.toLowerCase() === exact.normalized || exact.entry.aliases.includes(exact.normalized))) {
+      return { path: exact.entry.path };
+    }
+  }
 
   const wantsCreate =
     /\b(create|new|add|make|record)\b/.test(t)
@@ -1279,6 +1326,21 @@ const PATH_LABELS: Record<string, string> = {
   "/report-templates": "Report Templates",
 };
 
+/** The sidebar's name for a page (also pages added later), else the path's last word. */
+function catalogLabelForPath(path: string): string {
+  const clean = String(path || "").split("?")[0].replace(/\/+$/, "") || "/";
+  // NAV_ROUTES labels are already qualified ("Income & Expenses Reports", not "Reports").
+  const nav = NAV_ROUTES.find((r) => r.path === clean);
+  if (nav) return nav.label;
+  const page = CATALOG_PAGES.find((p) => p.path === clean);
+  return page ? speakableLabel(page.label) : "";
+}
+
+function labelForPath(path: string): string {
+  const clean = String(path || "").split("?")[0];
+  return PATH_LABELS[path] || PATH_LABELS[clean] || catalogLabelForPath(clean) || labelFromPath(clean) || path;
+}
+
 const SUGGESTIONS = [
   { label: "Create new invoice", icon: "📄" },
   { label: "This quarter's revenue", icon: "📊" },
@@ -1450,7 +1512,7 @@ function stripTtsEcho(transcript: string, lastSpoken: string): string {
     return transcript.trim();
   }
 
-  if (currencyEcho(transcript,lastSpoken) || isEchoOfAssistant(transcript,lastSpoken, _ttsFinishedTimestamp)) return "";
+  if (currencyEcho(transcript,lastSpoken) || isEchoRun(transcript, lastSpoken)) return "";
   const cleanT = transcript.trim();
   const cleanSpoken = lastSpoken.trim().toLowerCase().replace(/[^\w\s]/g, " ").replace(/\s+/g, " ");
   if (!cleanSpoken) return cleanT;
@@ -1510,11 +1572,9 @@ function readSpeechOverride(): string | null {
 }
 
 /** Fast wake acknowledgment — uses the same single Veda voice. */
-function wakeGreeting(fullName?: string | null): string {
-  const first = fullName?.trim().split(/\s+/)[0];
-  if (first && /^[\p{L}][\p{L}\p{M}'’-]{0,39}$/u.test(first)) {
-    return `Hi ${first}, I'm here.`;
-  }
+function wakeGreeting(_fullName?: string | null): string {
+  // No name: login names ("madhuinfotech") are read oddly, and the mic heard them back as
+  // a command ("Matthew"), so Veda answered herself.
   return "Hi, I'm here.";
 }
 
@@ -1529,7 +1589,9 @@ async function speakWakeGreeting(
   const phrase = text || getWakeGreetingPhrase();
   // Single speak() path; if audio locked, speak queues + shows "Tap to enable voice"
   try {
-    return await speakAndMaybeCapture(phrase, { signal, captureAnswer: true });
+    // The greeting is ~1 second: don't listen over it (that is where Veda heard herself).
+    // The mic opens the moment it ends.
+    return await speakAndMaybeCapture(phrase, { signal, captureAnswer: false });
   } catch (err) {
     if (err instanceof Error && err.message === "VOICE_LOCKED") {
       return { interrupted: false };
@@ -1602,7 +1664,7 @@ function isKnownVedaEcho(text: string): boolean {
     greet.toLowerCase().replace(/[^a-z0-9\s]/g, "").slice(0, 12),
   )) return true;
   if (/(?:that\s+)?(?:e\s*mail|email)\s+isn\s*t\s+valid/i.test(t)) return true;
-  return isEchoOfAssistant(t, _lastTtsSpokenText);
+  return isEchoRun(t, _lastTtsSpokenText);
 }
 
 /**
@@ -1925,6 +1987,41 @@ function looksLikeEchoOfQuestion(answer: string, question: string): boolean {
 
 const PAUSE_RE = /^(?:wait|hold\s+on|hang\s+on|one\s+(?:sec|second|moment)|excuse\s+me|sorry|hey\s+veda|veda)\b[.!?\s]*$/i;
 
+/**
+ * Is this transcript Veda hearing herself? Only right after (or while) she speaks, and only when it
+ * repeats a continuous piece of what she said. "how many employees are active" after
+ * "There are 3 employees (1 inactive, 2 active)" shares words but is the user — keep it.
+ */
+function isEchoRun(transcript: string, spoken: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/\bi['’]m\b/g, "i am").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const t = norm(transcript);
+  const r = norm(spoken);
+  if (!t || !r) return false;
+  const sinceTts = _ttsFinishedTimestamp > 0 ? Date.now() - _ttsFinishedTimestamp : 99_999;
+  if (!_isSpeakingTts && !isSpeakingNow() && sinceTts > 4000) return false;
+  if (t === r || (t.length >= 6 && r.includes(t))) return true;
+  const n = t.split(" ").length;
+  return longestSharedRun(t, r) >= Math.max(3, Math.ceil(n * 0.7));
+}
+
+/** Longest run of consecutive words that both texts share (already normalized, space-separated). */
+function longestSharedRun(a: string, b: string): number {
+  const x = a.split(" ").filter(Boolean);
+  const y = b.split(" ").filter(Boolean);
+  let best = 0;
+  const prev = new Array(y.length + 1).fill(0);
+  for (let i = 1; i <= x.length; i++) {
+    let diag = 0;
+    for (let j = 1; j <= y.length; j++) {
+      const tmp = prev[j];
+      prev[j] = x[i - 1] === y[j - 1] ? diag + 1 : 0;
+      if (prev[j] > best) best = prev[j];
+      diag = tmp;
+    }
+  }
+  return best;
+}
+
 /** The user's words in a transcript heard during playback, or "" when it is (mostly) Veda's own voice. */
 function bargeInWords(transcript: string, spoken: string): string {
   const norm = (s: string) =>
@@ -1943,15 +2040,24 @@ function bargeInWords(transcript: string, spoken: string): string {
   if (!t) return "";
   const shortCommand = isStopCommand(t) || PAUSE_RE.test(t);
   if (shortCommand) return (" " + r + " ").includes(" " + t + " ") ? "" : t;
-  if (isEchoOfAssistant(t, r, Date.now())) return "";
+  // Echo of her own voice comes back as a continuous piece of what she is saying.
+  // A question that merely reuses her words ("how many employees are active") is the user.
+  if (longestSharedRun(t, r) >= Math.max(2, Math.ceil(t.split(/\s+/).length * 0.6))) return "";
+  if (t === r || (t.length >= 6 && r.includes(t))) return "";
   const spokenWords = new Set(r.split(/\s+/).filter(Boolean));
   const words = t.split(/\s+/).filter(Boolean);
   while (words.length && spokenWords.has(words[0])) words.shift();
   const fresh = words.filter(w => !spokenWords.has(w) && ![...spokenWords].some(sw => sw.length >= 3 && sw.includes(w)));
   if (!fresh.length) return "";
-  // Require >= 3 chars (and not a pure 1-2 digit echo fragment) for a single-word barge-in.
-  if (fresh.length === 1 && fresh[0].length >= 3 && !/^\d{1,3}$/.test(fresh[0])) return fresh[0];
-  if (fresh.length / Math.max(words.length, 1) >= 0.4) return words.join(" ");
+  // One word only counts when it is a real short reply. A single odd word is usually Veda's own
+  // voice misheard ("Madhu" → "Matthew") and must never cut her off.
+  if (fresh.length === 1) {
+    return /^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(fresh[0])
+      && words.length <= 2
+      ? words.join(" ")
+      : "";
+  }
+  if (fresh.length >= 2 && fresh.length / Math.max(words.length, 1) >= 0.4) return words.join(" ");
   return "";
 }
 
@@ -2107,8 +2213,17 @@ async function speakAndMaybeCapture(
   }
 
   const heard = (await bargePromise).trim();
-  const isStop = /^(?:stop|cancel|quiet|shut up|never\s*mind|hold\s+on|wait|pause)[.!]?$/i.test(heard);
-  return { interrupted: true, stop: isStop, answer: isStop ? undefined : heard || undefined };
+  // Like Google: "stop / wait / no / quiet" while she talks = stop talking and keep listening.
+  // Only a clear goodbye ends the conversation.
+  const bare = heard.replace(/^(?:hey\s+)?veda[,.!\s]+/i, "").trim();
+  const isEnd = /^(?:stop\s+listening|go\s+to\s+sleep|good\s*bye|bye(?:\s+bye)?|that'?s\s+(?:all|it)|end\s+(?:the\s+)?(?:conversation|chat)|exit)[.!]?$/i.test(bare);
+  const isHush = /^(?:stop(?:\s+(?:it|talking|speaking|please|now))?|ok(?:ay)?\s+stop|wait|hold\s+on|hang\s+on|one\s+(?:sec|second|moment)|quiet|be\s+quiet|shut\s+up|enough|no(?:[,\s]+no)*|cancel|never\s*mind|pause|excuse\s+me|sorry)[.!]?$/i.test(bare);
+  if (isEnd) return { interrupted: true, stop: true };
+  if (isHush || !bare) {
+    voiceTimelineMark("user_interrupt", { via: "voice_hush", text: heard.slice(0, 40) });
+    return { interrupted: true };
+  }
+  return { interrupted: true, answer: heard };
 }
 
 /**
@@ -2262,7 +2377,7 @@ function looksLikeHardFailure(text: string): boolean {
 function planSoftRecovery(userText: string): { message: string; path?: string; label?: string } {
   const quick = matchQuickNavigate(String(userText || "").trim());
   if (quick?.path) {
-    const label = PATH_LABELS[quick.path] || quick.path;
+    const label = labelForPath(quick.path);
     return {
       path: quick.path,
       label,
@@ -2364,6 +2479,7 @@ async function streamChat(
     body: JSON.stringify({
       messages, memory, currentPath, selectedCompanyId, formContext, formSnapshot, screenContext, dashboardRange,
       agentSessionId, requestId,
+      pageCatalog: pageCatalogForServer(),
     }),
     signal,
   });
@@ -2487,7 +2603,7 @@ function useVoice() {
 
   const start = useCallback(async (): Promise<boolean> => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
       const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
       const mr = new MediaRecorder(stream, { mimeType: mime });
@@ -2775,7 +2891,7 @@ async function listenWithWhisperFallback(
       stream = await acquireSharedMic();
       usedSharedMic = true;
     } catch {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
     }
     if (signal?.aborted || micBlocked()) {
       if (usedSharedMic) releaseSharedMic();
@@ -3327,7 +3443,7 @@ export function AgentPanel() {
   const [memory] = useState(() => loadMemory());
   const { selectedCompany, user, hasModuleAccess } = useAuth();
   // Veda's long-term memory: every conversation is saved and restored on reload.
-  useVedaHistorySync({ messages, setMessages, companyId: selectedCompany?.id, busy: thinking });
+  const chatHistory = useVedaHistorySync({ messages, setMessages, companyId: selectedCompany?.id, busy: thinking });
   // The auth response includes fullName, but the generated User type omits it.
   const greeting = wakeGreeting(user && "fullName" in user && typeof user.fullName === "string" ? user.fullName : null);
   const queryClient = useQueryClient();
@@ -3593,7 +3709,8 @@ export function AgentPanel() {
         if (ctrl.signal.aborted || !convActiveRef.current) break;
 
         command = normalizeVoiceTranscript(command);
-        command = stripTtsEcho(command, _lastTtsSpokenText);
+        // Said over Veda: the barge-in listener already removed her echo — keep every word.
+        if (!fromBargeIn) command = stripTtsEcho(command, _lastTtsSpokenText);
         const sttNameFix = correctSttNameTokens(command, inferEntityFromPath(resolveAgentPath()));
         if (sttNameFix.suggestion && sttNameFix.confidence >= 0.8) {
           command = sttNameFix.text;
@@ -3607,11 +3724,11 @@ export function AgentPanel() {
           // Keep listening — ignore empty / room noise / wake-only (do NOT auto-stop)
           continue;
         }
-        if (
-          isEchoOfAssistant(command, lastAssistantReplyRef.current)
-          || isEchoOfAssistant(command, _lastTtsSpokenText)
+        if (!fromBargeIn && (
+          isEchoRun(command, lastAssistantReplyRef.current)
+          || isEchoRun(command, _lastTtsSpokenText)
           || isKnownVedaEcho(command)
-        ) {
+        )) {
           voiceTimelineMark("transcript_dropped", { reason: "echo_of_assistant", text: command.slice(0, 80) });
           console.info("[VEDA-DEBUG][STT] Discarded echo of assistant reply:", command);
           continue;
@@ -3851,7 +3968,7 @@ export function AgentPanel() {
         }
 
         // Timesheets are browser-local only — never look up / navigate
-        if (/\b(?:time\s*sheets?|timeshh?e?e?ts?)\b/i.test(command)) {
+        if (isTimesheetDataQuestion(command)) {
           const msg = "Timesheets aren't stored on the server yet, so I can't look them up";
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
@@ -3894,12 +4011,27 @@ export function AgentPanel() {
           }
         }
 
+        // Sidebar menu: "open payroll" opens the dropdown and asks which page (pages listed only on request).
+        {
+          const folder = matchSidebarFolder(command);
+          if (folder) {
+            const folderMsg = openSidebarFolder(folder);
+            appendVoiceTurn(command, folderMsg, []);
+            setConvState("speaking");
+            setConvText("");
+            const spokenFolder = await speakAndMaybeCapture(folderMsg, { signal: ctrl.signal, captureAnswer: true });
+            if (spokenFolder.stop) break;
+            if (spokenFolder.answer) pendingFirst = spokenFolder.answer;
+            continue;
+          }
+        }
+
         // Instant navigate for clear "go to / open / create …" even if a guided form was open
         const earlyQuick = matchQuickNavigate(command);
         if (earlyQuick) {
           const fromPath = resolveAgentPath();
           const quickPath = earlyQuick.path;
-          const label = PATH_LABELS[quickPath] || quickPath;
+          const label = labelForPath(quickPath);
           const isCreateCmd = isGuidedCreatePath(quickPath);
           if (!confirmedSwitch && isCreateCmd && hasUnsavedFormChanges() && normalizeNavPath(fromPath) !== normalizeNavPath(quickPath)) {
             pendingOpenFormRef.current = command;
@@ -4051,6 +4183,7 @@ export function AgentPanel() {
         }
 
         // ── Local guided sales order: continuous fields + live fill ──
+        if (guidedSalesOrderRef.current && /\/sales-orders\/new/.test(resolveAgentPath()) && leavesGuidedForm(command)) guidedSalesOrderRef.current = null;
         if (guidedSalesOrderRef.current && /\/sales-orders\/new/.test(resolveAgentPath())) {
           const session = guidedSalesOrderRef.current;
           const result = await applyGuidedSalesOrderAnswer(session, command);
@@ -4084,6 +4217,7 @@ export function AgentPanel() {
         }
 
         // ── Local guided document (PQ / PO / invoice / quotation / …) ──
+        if (guidedDocRef.current && leavesGuidedForm(command)) guidedDocRef.current = null;
         if (guidedDocRef.current && isGuidedDocumentCreatePath(resolveAgentPath())) {
           const session = guidedDocRef.current;
           const result = await applyGuidedDocumentAnswer(session, command);
@@ -4146,7 +4280,7 @@ export function AgentPanel() {
             guidedFormPathRef.current = null;
           }
           setConvState("speaking");
-          const label = PATH_LABELS[quickPath] || quickPath;
+          const label = labelForPath(quickPath);
           const rawParty = quick.spokenParty || quick.prefill?.customerName || quick.prefill?.vendorName || quick.prefill?.name;
           const partyHint = rawParty && !looksLikeCreateOrNavPhrase(rawParty) ? rawParty : undefined;
           const isEmployeeCreate = /\/employees\/new/.test(quickPath);
@@ -4497,6 +4631,28 @@ export function AgentPanel() {
         inFlightRef.current = true;
         enterThinking();
         lastSpokenWordsRef.current = command.trim();
+        // This request only: cancelled by a timeout or by the user talking again — the
+        // conversation itself keeps going.
+        const turnCtrl = new AbortController();
+        const onConvAbort = () => turnCtrl.abort();
+        ctrl.signal.addEventListener("abort", onConvAbort, { once: true });
+        let stalled = false;
+        let stallTimer = window.setTimeout(() => { stalled = true; turnCtrl.abort(); }, TURN_STALL_MS);
+        const progress = () => {
+          window.clearTimeout(stallTimer);
+          stallTimer = window.setTimeout(() => { stalled = true; turnCtrl.abort(); }, TURN_STALL_MS);
+        };
+        // Keep listening while Veda thinks: a new request replaces the pending one.
+        let saidWhileThinking = "";
+        const thinkListenCtrl = new AbortController();
+        const thinkListen = listenForBargeIn("", thinkListenCtrl.signal, () => {}).then((heard) => {
+          const h = String(heard || "").trim();
+          if (h && !turnCtrl.signal.aborted && inFlightRef.current) {
+            saidWhileThinking = h;
+            voiceTimelineMark("user_interrupt", { via: "voice_while_thinking", text: h.slice(0, 40) });
+            turnCtrl.abort();
+          }
+        });
         try {
           const userContent = `${llmCommand}${guidedAnswerHint(agentPath)}`;
           console.info("[VEDA-DEBUG][LLM-REQ]", { path: "ambient_voice", agentPath, userContent, historyLen: ambientHistoryRef.current.length });
@@ -4504,11 +4660,13 @@ export function AgentPanel() {
             [...ambientHistoryRef.current, { role: "user", content: userContent }],
             memory,
             chunk => {
+              progress();
               response += chunk;
               setConvText(response.slice(-150));
               setMessages(p => p.map(m => m.id === aid ? { ...m, content: response } : m));
             },
             tool => {
+              progress();
               setMessages(p => p.map(m => m.id === aid ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] } : m));
             },
             (path, prefill, _reason, key) => {
@@ -4523,7 +4681,7 @@ export function AgentPanel() {
               if (isGuidedCreatePath(target)) guidedFormPathRef.current = target;
               didNavigate = true;
             },
-            ctrl.signal,
+            turnCtrl.signal,
             dispatchFill,
             (action) => queueVedaFormAction(action),
             handleDocumentUpdated,
@@ -4536,6 +4694,10 @@ export function AgentPanel() {
             },
             (ev) => ev.type === "show" ? showOnScreen(ev, aid, true) : handleRecordEvent(ev, aid),
           );
+          window.clearTimeout(stallTimer);
+          thinkListenCtrl.abort();
+          await thinkListen;
+          if (saidWhileThinking) throw Object.assign(new Error("replaced"), { name: "AbortError" });
           if (ctrl.signal.aborted || !convActiveRef.current) break;
 
           // If the model only opened a create form, take over with local field-by-field fill
@@ -4631,7 +4793,22 @@ export function AgentPanel() {
           lastSpokenWordsRef.current = "";
         } catch (e: any) {
           lastSpokenWordsRef.current = "";
-          if (e.name === "AbortError" || ctrl.signal.aborted) break;
+          window.clearTimeout(stallTimer);
+          thinkListenCtrl.abort();
+          if (ctrl.signal.aborted) break;
+          // The user said something new while Veda was thinking: handle that instead.
+          if (saidWhileThinking) {
+            pendingFirst = saidWhileThinking;
+            continue;
+          }
+          if (stalled) {
+            const slowMsg = "Sorry, that is taking too long. Please ask me again.";
+            setConvState("speaking");
+            setConvText("");
+            await speak(slowMsg);
+            continue;
+          }
+          if (e.name === "AbortError") break;
           console.error("[VEDA-DEBUG][FALLBACK] ambient streamChat catch:", { command, err: e?.message || e });
           const recovery = planSoftRecovery(command);
           const msg = /company/i.test(String(e?.message || ""))
@@ -4649,6 +4826,9 @@ export function AgentPanel() {
           if (ctrl.signal.aborted || !convActiveRef.current) break;
           continue;
         } finally {
+          window.clearTimeout(stallTimer);
+          thinkListenCtrl.abort();
+          ctrl.signal.removeEventListener("abort", onConvAbort);
           inFlightRef.current = false;
           isSpeakingRef.current = false;
           // Always leave THINKING/Processing after an LLM turn so the UI can't stick
@@ -4990,7 +5170,7 @@ export function AgentPanel() {
       guidedDocRef.current = null;
       guidedFormPathRef.current = null;
     }
-    const label = entry?.label || PATH_LABELS[normalized] || reason || normalized.split("/").filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
+    const label = entry?.label || PATH_LABELS[normalized] || catalogLabelForPath(normalized) || reason || normalized.split("/").filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
     setMessages(p => p.map(m =>
       m.role === "assistant" && !m.complete
         ? { ...m, navigated: { path: normalized, label } }
@@ -5381,7 +5561,7 @@ export function AgentPanel() {
       return;
     }
 
-    if (/\b(?:time\s*sheets?|timeshh?e?e?ts?)\b/i.test(text)) {
+    if (isTimesheetDataQuestion(text)) {
       const msg = "Timesheets aren't stored on the server yet, so I can't look them up";
       setMessages(p => [...p,
         { id: `u-${Date.now()}`, role: "user", content: text.trim(), fromVoice },
@@ -5418,6 +5598,20 @@ export function AgentPanel() {
       }
     }
 
+    // Sidebar menu: open the dropdown and ask which page (list pages only when asked).
+    const folder = isGuidedKickoff ? null : matchSidebarFolder(text.trim());
+    if (folder) {
+      const folderMsg = openSidebarFolder(folder);
+      setMessages(p => [...p,
+        { id: `u-${Date.now()}`, role: "user", content: text.trim(), fromVoice },
+        { id: `a-${Date.now() + 1}`, role: "assistant", content: folderMsg, complete: true },
+      ]);
+      setInput("");
+      if (fromVoice) await reply(folderMsg);
+      else if (handsFree) void speak(folderMsg);
+      return;
+    }
+
     const quick = isGuidedKickoff ? null : matchQuickNavigate(text.trim());
     if (quick) {
       const access = checkPathAccess(quick.path, hasModuleAccess);
@@ -5432,7 +5626,7 @@ export function AgentPanel() {
       pendingNavGroupRef.current = null;
       unlockVedaModules();
       const quickPath = quick.path;
-      const label = PATH_LABELS[quickPath] || quickPath;
+      const label = labelForPath(quickPath);
       const rawParty = quick.spokenParty || quick.prefill?.customerName || quick.prefill?.vendorName || quick.prefill?.name;
       const partyHint = rawParty && !looksLikeCreateOrNavPhrase(rawParty) ? rawParty : undefined;
       const uid = Date.now().toString();
@@ -5774,6 +5968,7 @@ export function AgentPanel() {
     }
 
     // Local sales-order guided session — continuous ask + live fill, then preview
+    if (guidedSalesOrderRef.current && leavesGuidedForm(answerText)) guidedSalesOrderRef.current = null;
     if (guidedSalesOrderRef.current && /\/sales-orders/.test(agentPath)) {
       const session = guidedSalesOrderRef.current;
       setInput("");
@@ -5795,6 +5990,7 @@ export function AgentPanel() {
     }
 
     // Local document guided session (PQ / PO / invoice / quotation / …)
+    if (guidedDocRef.current && leavesGuidedForm(answerText)) guidedDocRef.current = null;
     if (guidedDocRef.current && isGuidedDocumentCreatePath(agentPath)) {
       const session = guidedDocRef.current;
       setInput("");
@@ -6149,7 +6345,19 @@ export function AgentPanel() {
     _browserTtsResolve?.();
   };
   // Clears the screen only; the conversation stays in Veda's memory on the server.
-  const clear = () => { stopAudio(); markHistoryCleared(); setMessages([]); };
+  // New chat: the old conversation moves under "Show earlier messages" — never lost.
+  const clear = () => { stopAudio(); chatHistory.startNewChat(); setMessages([]); };
+  const earlierButton = chatHistory.hasEarlier ? (
+    <div className="flex justify-center mb-3">
+      <button
+        type="button"
+        onClick={() => { void chatHistory.showEarlier(); }}
+        className="text-xs px-3 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+      >
+        Show earlier messages
+      </button>
+    </div>
+  ) : null;
   const close = () => { stopAudio(); setOpen(false); };
 
   const panelInner = (
@@ -6223,6 +6431,7 @@ export function AgentPanel() {
         {!hasMessages ? (
           /* ── Gemini Welcome ── */
           <div className="flex flex-col items-center justify-center min-h-[320px] py-4">
+            {earlierButton}
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400 text-white flex items-center justify-center shadow-lg shadow-primary/20 mb-3.5">
               <Sparkles className="h-6 w-6" />
             </div>
@@ -6257,6 +6466,7 @@ export function AgentPanel() {
         ) : (
           /* ── Chat thread ── */
           <div className="space-y-4">
+            {earlierButton}
             {messages.map(msg => (
               <div key={msg.id} className={cn(
                 "flex gap-2.5",

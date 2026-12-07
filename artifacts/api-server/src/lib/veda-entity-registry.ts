@@ -314,6 +314,26 @@ export const ENTITY_REGISTRY: Record<string, EntityRegistryEntry> = {
     sidebarGroup: "inventory",
     b1Read: true,
   },
+  assets: {
+    key: "assets",
+    label: "Assets",
+    aliases: ["asset", "assets", "fixed asset", "fixed assets", "asset register", "assest", "assests"],
+    module: "assets",
+    routes: {
+      default: { list: "/assets/register", new: "/assets/new", edit: "/assets/:id/edit", view: "/assets/:id/edit" },
+    },
+    viewAction: "route",
+    table: "assets",
+    // "type" is the Asset Name on the form; tag is the Asset Tag (FA1, FA2…).
+    searchFields: ["type", "tag", "serial", "category", "model"],
+    nameCol: "type",
+    numberCol: "tag",
+    statusCol: "status",
+    softDelete: true,
+    defaultSort: { field: "created_at", dir: "desc" },
+    sidebarGroup: "fixed_assets",
+    b1Read: true,
+  },
 };
 
 /** Shell visibility — same source as getProductTxnMode() / shell.tsx. */

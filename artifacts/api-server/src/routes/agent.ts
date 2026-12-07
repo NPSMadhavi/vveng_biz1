@@ -1,4 +1,5 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter } from "express";
+import { sanitizePageCatalog, extraPagePromptLines } from "../lib/veda-page-catalog";
 import express from "express";
 import {
   db, invoicesTable, quotationsTable, customersTable, stockItemsTable,
@@ -3406,10 +3407,38 @@ async function emitExecutedTool(
 
 const _recentChatUtterances = new Map<string, number>();
 
+/**
+ * Only what the user said. The app appends model instructions after a blank line
+ * ("\n\n[CONVERSATIONAL CREATE] …") or wraps the turn ("[The New Asset form is now open … User said: "…"]").
+ * Form-field logic must never read those instructions as the user's words.
+ */
+export function spokenUtterance(text: string): string {
+  const raw = String(text || "");
+  const quoted = raw.match(/User said: "([^"]{1,400})"/);
+  if (/^\s*\[/.test(raw) && quoted) return quoted[1].trim();
+  return raw.split(/\n\s*\n\s*\[/)[0].trim();
+}
+
+/**
+ * One utterance, several requests: return the last one when it is a data question
+ * ("how many / show me / list / what…"). Otherwise the whole utterance.
+ */
+export function lastQuestionClause(text: string): string {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const parts = t
+    .split(/(?:[?.!]\s+|\s+)(?=(?:(?:and\s+)?(?:can|could|would|will)\s+you\b|(?:and\s+)?(?:please\s+)?(?:show\s+me|tell\s+me|how\s+many|list)\b))/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (parts.length < 2) return t;
+  const last = parts[parts.length - 1].replace(/^and\s+/i, "");
+  return /\b(?:how\s+many|number\s+of|count|list|show\s+me|what|which|who)\b/i.test(last) ? last : t;
+}
+
 router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   if (!requireAuth(req, res)) return;
 
   const { messages, memory, currentPath, selectedCompanyId, formContext, screenContext, formSnapshot, agentSessionId, requestId: bodyRequestId } = req.body;
+  const pageCatalog = sanitizePageCatalog(req.body?.pageCatalog);
   const companyId = req.session.companyId;
   if (selectedCompanyId != null && Number(selectedCompanyId) !== companyId) {
     res.status(403).json({ error: "Company selection changed. Refresh the page." });
@@ -3510,7 +3539,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     show = metricPage(cardMetricKey(question) || "total_income");
     return sendAnswer(cardAnswer, ["queryMetric"]);
   }
-  const deterministic = await tryDeterministicReadTurn(question, viewer, messages);
+  // "Can you create an asset… can you show me how many assets we have": answer the newest request.
+  const readQuestion = lastQuestionClause(spokenUtterance(question));
+  const deterministic = await tryDeterministicReadTurn(readQuestion, viewer, messages);
   if (deterministic) {
     if (deterministic.openRecord) {
       // The panel opens the record's dialog (navigating to its page first if needed).
@@ -3529,7 +3560,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     }
     return sendAnswer(deterministic.text, deterministic.tools);
   }
-  const recordAnswer = await answerRecordQuestion(question,viewer);
+  const recordAnswer = await answerRecordQuestion(readQuestion,viewer);
   if (recordAnswer) {
     show = recordAnswer.show;
     return sendAnswer(recordAnswer.text, ["countRecords", "listRecords"]);
@@ -3591,7 +3622,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     snapshot: clientSnap,
     currentPath: String(currentPath || ""),
   });
-  const formUtterance = applyUtteranceToFormSession(activeFormSession, question);
+  const formUtterance = applyUtteranceToFormSession(activeFormSession, spokenUtterance(question));
   if (formUtterance.handled && formUtterance.updatedField && formUtterance.value != null) {
     activeFormSession = formUtterance.session;
     // Emit fill directive so the open BizOne form stays in sync with conversation state
@@ -3677,6 +3708,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath));
 
+  const extraPages = extraPagePromptLines(pageCatalog, Object.values(NAV_KEY_TO_PATH));
   const systemPrompt = `${vedaOperatingContractBlock()}
 
 Work within this company's available tools and permissions. Never delete records. Use the previous turn and current form to interpret short answers and corrections. Keep details already supplied. Ask one specific question for missing information or an ambiguous match. Never guess a record or amount. Confirm before saving or sending unless the user explicitly requested that action on the identified record. Report only verified results and explain any blocked step plainly.
@@ -3742,7 +3774,9 @@ Current page: ${currentPath || "unknown"}.
   - Customers: /customers
   - Vendors: /vendors
   - Settings: /settings
-  - Dashboard: /dashboard
+  - Dashboard: /dashboard${extraPages ? `
+  Other pages in this app (read from its sidebar, so newly added pages are included; pass these as navigateTo path):
+${extraPages}` : ""}
   Do this in the first tool call — do not only talk about navigating. Do NOT call fillCurrentForm when navigating to a new module.
 
 ### Listing / filtering by status (critical)

@@ -284,6 +284,17 @@ export function applyUtteranceToFormSession(
   if (intent.intent === "CONFIRM_ACTION" || intent.intent === "REJECT_ACTION" || intent.intent === "SAVE_FORM") {
     return { session, handled: false };
   }
+  // "keep it as it is" / "skip" — leave this field, ask the next missing one.
+  if (intent.intent === "NAVIGATE_FORWARD") {
+    const order = session.fields.map((f) => f.name);
+    const at = Math.max(0, order.indexOf(session.currentField || ""));
+    const nextName = [...order.slice(at + 1), ...order.slice(0, at)]
+      .find((nm) => session.missingRequired.includes(nm) && nm !== session.currentField) || null;
+    const next = { ...session, currentField: nextName, updatedAt: Date.now() };
+    store.set(keyOf(session.companyId, session.userId, session.sessionId), next);
+    const ask = nextName ? nextFormQuestion(next) : "That's everything required. Shall I save?";
+    return { session: next, handled: true, message: `Okay, leaving it as it is. ${ask || ""}`.trim() };
+  }
   if (intent.intent === "UNKNOWN_OR_AMBIGUOUS" && intent.clarifyAsk) {
     return { session, handled: true, message: intent.clarifyAsk };
   }

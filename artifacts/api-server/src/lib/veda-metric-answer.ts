@@ -88,6 +88,8 @@ export async function answerRecordQuestion(text:string, auth:AgentAuthContext) {
     .replace(/\b(?:in|at|for) (?:the|this|our|my) (?:company|system|organi[sz]ation|business)\b/gi, "");
   // Navigate / search / mutate leave this shortcut (show alone is navigate, not a count).
   if (/\b(create|add|new|edit|update|delete|remove|save|open|go to|navigate|fill|send|email|search|find|show)\b/i.test(q)) return null;
+  // A form answer ("asset name is Dell laptop", "customer name = Acme") is never a list question.
+  if (/\b(?:name|tag|number|code|id)\s+(?:is|as|to|=|:)\s+\S/i.test(q)) return null;
   // Qualified questions need filters this shortcut doesn't apply.
   // Allow "we have" / "do we have" inventory phrasing ("what assets do we have").
   if (/\b(with|from|by|where|whose|joined|salary|department|designation|than|above|below|between|last|this|before|after|since)\b/i.test(q)
@@ -100,7 +102,8 @@ export async function answerRecordQuestion(text:string, auth:AgentAuthContext) {
   const [, entity, singular, plural] = hit;
   const wantsCount = /\b(how many|number of|count|total number|headcount)\b/i.test(q);
   const wantsNames =
-    /\b(read|list|names?|who are|tell me (?:the|all)|all the)\b/i.test(q)
+    /\b(read|list|names|who are|tell me (?:the|all)|all the)\b/i.test(q)
+    || /\b(?:their|the|all)\s+name\b/i.test(q)
     || /\bwhat are\b/i.test(q)
     || /\b(?:which|what)\b.+\b(?:do we have|have we|are there|we have)\b/i.test(q)
     || /\bshow(?:\s+me)?\b/i.test(q)

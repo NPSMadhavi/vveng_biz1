@@ -395,7 +395,10 @@ export function currentEmployeeQuestion(session: GuidedEmployeeSession): string 
 }
 
 function isSkipAnswer(answer: string): boolean {
-  return /^(skip|next|pass|later|n\/a|na)[.!]?$/i.test(answer.trim());
+  const a = answer.trim().replace(/[.!]+$/, "");
+  return /^(skip|next|pass|later|n\/a|na)$/i.test(a)
+    || /^(?:(?:no|ok(?:ay)?|just)[, ]+)?(?:keep|leave)\s+(?:it|that|this)(?:\s+(?:as\s+it\s+is|as\s+is|the\s+same|same|unchanged|like\s+that|blank|empty))?$/i.test(a)
+    || /^(?:no\s+change|don'?t\s+change\s+(?:it|that)|skip\s+(?:it|this|that)|leave\s+it\s+blank)$/i.test(a);
 }
 
 function isKeepAsIsAnswer(answer: string): boolean {
