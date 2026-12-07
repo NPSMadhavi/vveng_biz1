@@ -3811,6 +3811,7 @@ ${extraPages}` : ""}
   Opening a whole menu (Payroll, Fixed Assets, Taxations, …): say only "Opened <menu>. Which page would you like to open?" — do NOT list its pages unless the user asks what is in it.
 - On an open create form (path ends in /new), "create it", "create this project", "yes create", "add it", "save it" mean SAVE THIS FORM → call submitCurrentForm. Never navigateTo the same /new page again.
 - When a form answer stops mid-sentence ("code is", "name is", "and"), do not fill it: ask the user to finish that answer.
+- "Open/show <name or ID>" that is not a page name means a RECORD on the page the user is on (currentPath): search that page's module for it (e.g. on /quotations search quotations, on /customers search customers) and navigateTo its details page. Never answer "which page do you mean?" for a record name or number.
 - Only fields marked required (*) must be filled before saving. Never block a save on optional fields and never list every empty optional field; at most offer "anything else to add?".
 
 ### Listing / filtering by status (critical)

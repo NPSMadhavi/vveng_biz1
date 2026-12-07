@@ -471,6 +471,13 @@ function findFieldBySpokenName(spoken: string, fields: GuidedEmployeeField[]): G
     "hourly rate": "perHourCharge",
     salary: "salary",
     "monthly salary": "salary",
+    "monthly pay": "salary",
+    "basic salary": "salary",
+    "basic pay": "salary",
+    basic: "salary",
+    "mobile number": "phone",
+    "contact number": "phone",
+    birthday: "dateOfBirth",
     nationality: "nationality",
     "pr status": "prStatus",
     address: "address",
@@ -682,14 +689,14 @@ function parseMultiFieldUtterance(
   fields: GuidedEmployeeField[],
 ): { field: GuidedEmployeeField; valueText: string }[] {
   const segments = raw
-    .split(/[,;]+|\band\s+(?=(?:employee\s*id|name|email|phone|gender|date\s+of\s+birth|dob|joining\s+date|department|designation|salary|nationality|address)\b)/i)
+    .split(/[,;]+|\band\s+(?=(?:employee\s*id|name|email|phone|gender|date\s+of\s+birth|dob|joining\s+date|department|designation|basic|salary|nationality|address)\b)/i)
     .map((s) => s.trim())
     .filter(Boolean);
 
   if (segments.length <= 1) {
     // Also support single named utterance like "email praveen at gmail dot com" or "gender male"
     const singleMatch = raw.trim().match(
-      /^(employee\s*id|emp\s*id|name|full\s*name|email(?:\s*address)?|phone(?:\s*number)?|mobile|gender|date\s+of\s+birth|dob|joining\s+date|join\s+date|department|designation|employment\s+type|salary\s+type|per\s+hour\s+charge|monthly\s+salary|salary|nationality|pr\s+status|address)\s+(?:is\s+|to\s+)?(.+)$/i,
+      /^(employee\s*id|emp\s*id|name|full\s*name|email(?:\s*address)?|phone(?:\s*number)?|mobile(?:\s+number)?|contact\s+number|gender|date\s+of\s+birth|dob|birthday|joining\s+date|join\s+date|department|designation|employment\s+type|salary\s+type|per\s+hour\s+charge|basic\s+(?:salary|pay)|monthly\s+(?:salary|pay)|basic|salary|nationality|pr\s+status|address)\s+(?:is\s+|to\s+)?(.+)$/i,
     );
     if (singleMatch) {
       const f = findFieldBySpokenName(singleMatch[1], fields);
@@ -701,7 +708,7 @@ function parseMultiFieldUtterance(
   const hits: { field: GuidedEmployeeField; valueText: string }[] = [];
   for (const seg of segments) {
     const m = seg.match(
-      /^(employee\s*id|emp\s*id|name|full\s*name|email(?:\s*address)?|phone(?:\s*number)?|mobile|gender|date\s+of\s+birth|dob|joining\s+date|join\s+date|department|designation|employment\s+type|salary\s+type|per\s+hour\s+charge|monthly\s+salary|salary|nationality|pr\s+status|address)\s+(?:is\s+|to\s+)?(.+)$/i,
+      /^(employee\s*id|emp\s*id|name|full\s*name|email(?:\s*address)?|phone(?:\s*number)?|mobile(?:\s+number)?|contact\s+number|gender|date\s+of\s+birth|dob|birthday|joining\s+date|join\s+date|department|designation|employment\s+type|salary\s+type|per\s+hour\s+charge|basic\s+(?:salary|pay)|monthly\s+(?:salary|pay)|basic|salary|nationality|pr\s+status|address)\s+(?:is\s+|to\s+)?(.+)$/i,
     );
     if (!m) continue;
     const f = findFieldBySpokenName(m[1], fields);

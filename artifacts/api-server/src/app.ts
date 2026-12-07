@@ -372,6 +372,15 @@ if (!frontendPath) {
       return next();
     }
 
+    // A missing build file (old /assets/*.js hash after a redeploy) must be a 404, not index.html:
+    // HTML served as a JS module breaks the page ("Failed to fetch dynamically imported module").
+    if (req.path.startsWith("/assets/") || /\.(?:js|mjs|css|map|woff2?|ttf|png|jpe?g|svg|webp|ico)$/i.test(req.path)) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(404).type("text/plain").send("Not found");
+    }
+
+    // index.html must never be cached, so a browser always gets the current build's file names.
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     return res.sendFile(
       path.join(
         frontendPath,

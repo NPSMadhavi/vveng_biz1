@@ -9,7 +9,7 @@
 import { scanControls, type ScannedControl } from "@/lib/veda-ui";
 
 export type ScreenAction =
-  | { kind: "click"; control: ScannedControl; reason: "picker" | "create" | "open-form" | "label" };
+  | { kind: "click"; control: ScannedControl; reason: "picker" | "create" | "open-form" | "label" | "row" };
 
 const POLITE = /^(?:(?:hey\s+)?veda|please|kindly|ok(?:ay)?|yes|yeah|so|and|now|just|can\s+you|could\s+you|would\s+you|will\s+you|i\s+want\s+to|i\s+need\s+to|i\s+wanna|let'?s|let\s+me)[,\s]+/i;
 const TRAILING = /[\s,]+(?:please|now|for\s+me|right\s+now|here|on\s+this\s+page)$/i;
@@ -83,12 +83,75 @@ export function splitOpenThenAct(raw: string): { navText: string; actText: strin
   return { navText: m[1].trim(), actText: m[2].trim() };
 }
 
+const compact = (s: string) => norm(s).replace(/\s+/g, "");
+
+/**
+ * "open INV-0001", "show Acme", "edit John Tan", "INV 0001 details" while that row is in the table on
+ * screen → its link / View (or Edit) button. Only when exactly one row matches.
+ */
+function findRowAction(t: string): ScreenAction | null {
+  const m = t.match(/^(?:open|show|view|display|pull\s+up|bring\s+up|edit|go\s+to|see)\s+(?:me\s+)?(?:the\s+)?(?:details?\s+(?:of|for)\s+)?(.+?)(?:['’]s)?(?:\s+(?:details?|record|profile|row|entry))?$/i)
+    || t.match(/^(?:details?\s+(?:of|for)\s+)(.+)$/i)
+    || t.match(/^(.+?)\s+(?:details?|record|profile)$/i);
+  const wantEdit = /^edit\b/i.test(t);
+  const target = (m ? m[1] : t).replace(/^(?:number|no|id|code)\s+/i, "").trim();
+  if (!target || target.length > 60) return null;
+  const isIdLike = /\d/.test(target) && compact(target).length >= 2;
+  if (!m && !isIdLike) return null; // a bare name alone could be an answer to a question
+  let rows = Array.from(document.querySelectorAll<HTMLElement>("main table tbody tr, main [role='row']"))
+    .filter((r) => !r.closest("[data-veda-panel], [role='dialog']") && r.getBoundingClientRect().height > 0);
+  if (!rows.length) {
+    // Card / list layouts (Projects, Assets…): clickable cards and links whose text holds the name.
+    rows = Array.from(document.querySelectorAll<HTMLElement>("main a[href], main [role='link'], main [class*='cursor-pointer'], main [data-veda-record]"))
+      .filter((r) => !r.closest("[data-veda-panel], [role='dialog'], nav, aside, header") && r.getBoundingClientRect().height > 0)
+      .filter((r, _i, all) => !all.some((o) => o !== r && r.contains(o))); // innermost clickable only
+  }
+  if (!rows.length) return null;
+  const want = compact(target);
+  const wantWords = norm(target).split(" ").filter(Boolean);
+  const digits = /^\d+$/.test(want) ? want : "";
+  const matches: HTMLElement[] = [];
+  for (const row of rows) {
+    const cellEls = Array.from(row.querySelectorAll<HTMLElement>("td, [role='cell'], [role='gridcell']"));
+    // Cards have no cells: each line of the card is a "cell" (title, status, owner…).
+    const cells = (cellEls.length ? cellEls.map((c) => c.innerText || "") : (row.innerText || "").split(/\r?\n/))
+      .map((c) => c.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const hit = cells.some((cell) => {
+      const cc = compact(cell);
+      if (!cc) return false;
+      if (cc === want) return true;
+      if (digits && /^[a-z]*0*\d+$/.test(cc) && cc.replace(/^[a-z]*0*/, "") === digits.replace(/^0+/, "")) return true;
+      if (!isIdLike && wantWords.length) {
+        const cw = norm(cell).split(" ");
+        return wantWords.every((w) => cw.some((x) => x === w || (w.length >= 3 && x.startsWith(w))));
+      }
+      return false;
+    });
+    if (hit) matches.push(row);
+  }
+  if (matches.length !== 1) return null;
+  const row = matches[0];
+  const buttons = Array.from(row.querySelectorAll<HTMLElement>("a[href], button, [role='button']"))
+    .filter((b) => b.getBoundingClientRect().width > 0 && !(b as HTMLButtonElement).disabled);
+  const label = (b: HTMLElement) => `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.innerText || ""}`.trim();
+  const pick = wantEdit
+    ? buttons.find((b) => /\bedit\b/i.test(label(b)))
+    : buttons.find((b) => /\b(?:view|open|details?)\b/i.test(label(b)))
+      || buttons.find((b) => b.tagName === "A" && !/^#?$/.test(b.getAttribute("href") || "") && !/\b(?:delete|remove|deactivate|edit|email|download|print)\b/i.test(label(b)));
+  const element = pick || (row.querySelector<HTMLElement>("td a[href]") ?? row);
+  if (wantEdit && !pick) return null;
+  const name = (target.length <= 40 ? target : target.slice(0, 40));
+  return { kind: "click", control: { id: "veda-row", name, element, kind: "row", section: "" }, reason: "row" };
+}
+
 /** What the spoken text asks to click on this screen, or null. */
 export function findScreenAction(raw: string): ScreenAction | null {
   if (typeof document === "undefined") return null;
   const t = clean(raw);
   if (!t || t.length > 90 || /\?$/.test(String(raw || "").trim())) return null;
   if (/^(?:how|what|which|who|when|where|why|is|are|do|does|did|tell)\b/i.test(t)) return null;
+  const rowAct = findRowAction(t);
+  if (rowAct) return rowAct;
   const controls = visibleControls();
   if (!controls.length) return null;
 
@@ -184,6 +247,7 @@ export async function waitForScreenAction(raw: string, timeoutMs = 5000, signal?
 export function screenActionReply(act: ScreenAction, clickedMessage: string): string {
   const name = act.control.name.replace(/^\+\s*/, "").replace(/\s+/g, " ").trim();
   if (act.reason === "picker") return `${clickedMessage} Say a name to select it.`;
+  if (act.reason === "row") return `Opening ${name}.`;
   if (act.reason === "create" || act.reason === "open-form") return `Opened ${name}. What should I fill in?`;
   return clickedMessage;
 }

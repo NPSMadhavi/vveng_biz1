@@ -339,8 +339,17 @@ const ORDINALS: Array<[RegExp, number]> = [
   [/\b(fifth|5th|five)\b/i, 4],
 ];
 
+/** An open directory picker (Select Customer / Vendor / stock), even if it opened slowly after the click. */
+function detectOpenPicker(): { type: "picker"; container: HTMLElement; triggerName: string } | null {
+  if (typeof document === "undefined") return null;
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-state="closed"])'))
+    .filter((d) => isVisible(d) && !d.closest("[data-veda-panel]"));
+  const dlg = dialogs.reverse().find((d) => d.querySelector("[data-picker-item]") || /^\s*select\s+(?:customer|vendor|supplier|item|stock|product)/i.test(d.innerText || ""));
+  return dlg ? { type: "picker", container: dlg, triggerName: "picker" } : null;
+}
+
 export function handlePickerUtterance(spokenText: string): { handled: boolean; message?: string } {
-  const ctx = getPendingContext();
+  const ctx = getPendingContext() || detectOpenPicker();
   if (!ctx) return { handled: false };
 
   const items = Array.from(
@@ -381,9 +390,20 @@ export function handlePickerUtterance(spokenText: string): { handled: boolean; m
   const searchInput = ctx.container.querySelector<HTMLInputElement>('input[type="search"], input[placeholder*="search" i], input');
   if (searchInput && isVisible(searchInput)) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(searchInput, trimmed);
+    const query = trimmed.replace(/^(?:select|pick|choose|use|take)\s+(?:the\s+)?/i, "").replace(/[.!?]+$/, "");
+    setter?.call(searchInput, query);
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-    return { handled: true, message: `Searching for ${trimmed}.` };
+    // Like a person: search, and when exactly one entry is left, pick it.
+    const container = ctx.container;
+    window.setTimeout(() => {
+      const left = Array.from(container.querySelectorAll<HTMLElement>('[data-picker-item], [role="option"], tbody tr'))
+        .filter((el) => isVisible(el) && !isDisabled(el));
+      if (left.length === 1) {
+        dispatchRealClick(left[0]);
+        clearPendingContext();
+      }
+    }, 700);
+    return { handled: true, message: `Searching for ${query}.` };
   }
 
   return { handled: false };

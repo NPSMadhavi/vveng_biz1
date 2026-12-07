@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { UseFormReturn } from "react-hook-form";
+import { checkFieldValue } from "@/lib/veda-field-value";
 
 export type VedaFieldType =
   | "text"
@@ -81,7 +82,17 @@ export function useVedaForm(
         return fieldsRef.current;
       },
       getValues: () => form.getValues() as Record<string, unknown>,
-      setValue: async (name: string, value: unknown) => {
+      setValue: async (name: string, rawValue: unknown) => {
+        const meta = fieldsRef.current.find((f) => f.name === name);
+        const inputType = meta?.type === "phone" ? "tel" : meta?.type === "select" || meta?.type === "radio" || meta?.type === "checkbox" || meta?.type === "textarea" ? "" : meta?.type || "";
+        let value = rawValue;
+        if (!meta || !["select", "radio", "checkbox"].includes(meta.type)) {
+          const check = checkFieldValue(name, rawValue, meta?.label || "", inputType);
+          if (!check.ok) return { ok: false, error: check.reason };
+          // Date fields are stored as Date objects (z.date()): a spoken date becomes a real Date.
+          const isoDate = typeof check.value === "string" ? check.value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+          value = meta?.type === "date" && isoDate ? new Date(+isoDate[1], +isoDate[2] - 1, +isoDate[3]) : check.value;
+        }
         form.setValue(name, value, {
           shouldDirty: true,
           shouldTouch: true,

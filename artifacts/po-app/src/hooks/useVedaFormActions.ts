@@ -45,6 +45,15 @@ function clickVisibleFormButton(action: VedaFormAction) {
 }
 
 export function queueVedaFormAction(action: VedaFormAction) {
+  // A pop-up form is open: save/close means the pop-up's own button, not the page form behind it.
+  if ((action === "save" || action === "close") && typeof document !== "undefined") {
+    const dlg = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-state="closed"]), [aria-modal="true"]'))
+      .filter((el) => !el.closest("[data-veda-panel], [data-veda-ignore]")).pop();
+    if (dlg && dlg.querySelector("input:not([type=hidden]), textarea, select, button[role='combobox']")) {
+      clickVisibleFormButton(action);
+      return;
+    }
+  }
   (window as any)[PENDING_KEY] = action;
   const before = _formActionHandledAt;
   window.dispatchEvent(new CustomEvent("veda:form-action", { detail: { action } }));

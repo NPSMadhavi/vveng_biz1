@@ -3,7 +3,7 @@
  * Prefers registered RHF schemas (useVedaForm) and falls back to DOM scan.
  */
 import { getActiveVedaForm } from "@/hooks/useVedaForm";
-import { scanVisibleFormFields, type VisibleFormFieldInfo } from "@/hooks/useVedaFormFill";
+import { openDialogFormRoot, scanVisibleFormFields, type VisibleFormFieldInfo } from "@/hooks/useVedaFormFill";
 
 export type ClientFormSnapshot = {
   path: string;
@@ -53,7 +53,11 @@ export function collectFormSnapshot(currentPath?: string): ClientFormSnapshot | 
   const path =
     currentPath
     || (typeof window !== "undefined" ? window.location.pathname + window.location.search : "");
-  const reg = getActiveVedaForm();
+  // A pop-up open over the page is the form being worked on: ignore the page's registered form
+  // unless it lives inside that pop-up.
+  const dialog = openDialogFormRoot();
+  const registered = getActiveVedaForm();
+  const reg = registered && (!dialog || dialog.querySelector(`#${CSS.escape(registered.formId)}`)) ? registered : null;
   const domFields = scanVisibleFormFields();
   if (!reg && domFields.length === 0) return null;
 

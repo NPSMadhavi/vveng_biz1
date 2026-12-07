@@ -382,12 +382,24 @@ export function resetVoiceRuntimeForTests(): void {
  */
 export function splitForSpeech(text: string): string[] {
   const t = String(text || "").replace(/\s+/g, " ").trim();
-  if (t.length <= 140) return t ? [t] : [];
+  // Voice is made per clip, and a clip can't play until it is fully made: keep the FIRST clip
+  // short (one short sentence or clause) so Veda starts talking quickly; the rest is prepared
+  // while she speaks.
+  if (t.length <= 60) return t ? [t] : [];
   const sentences = t.split(/(?<=[.!?;:])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
+  const first = sentences[0] || t;
+  if (first.length > 80) {
+    const cut = first.slice(25, 80).search(/[,—–]\s|\s(?:and|but|so|which|because)\s/);
+    if (cut >= 0) {
+      const at = 25 + cut + 1;
+      sentences.splice(0, 1, first.slice(0, at).trim(), first.slice(at).trim());
+    }
+  }
+  if (sentences.length < 2) return [t];
   const out: string[] = [];
   let cur = "";
   for (const s of sentences) {
-    const limit = out.length === 0 ? 120 : 220;
+    const limit = out.length === 0 ? 60 : 220;
     if (!cur) cur = s;
     else if ((cur + " " + s).length <= limit) cur = `${cur} ${s}`;
     else { out.push(cur); cur = s; }
@@ -901,10 +913,12 @@ function ensureRecognition() {
           lastFinalAt = Date.now();
           if (_silenceTimer) clearTimeout(_silenceTimer);
           // Faster flush for bare wake so "veda" alone feels as snappy as "hey veda"
-          const delay = wakeOnly ? 180 : 500;
+          // The browser only marks a result final after its own end-of-speech pause, so a short
+          // extra wait (to join a split sentence) is enough; 500 ms made every turn feel slow.
+          const delay = wakeOnly ? 180 : 250;
           _silenceTimer = setTimeout(() => {
             _silenceTimer = null;
-            if (Date.now() - lastFinalAt >= (wakeOnly ? 120 : 450)) flushUtterance();
+            if (Date.now() - lastFinalAt >= (wakeOnly ? 120 : 220)) flushUtterance();
           }, delay);
         }
       }

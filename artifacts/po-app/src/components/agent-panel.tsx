@@ -967,6 +967,19 @@ function folderPages(f: SidebarFolder): string[] {
  * "what's in payroll" / "what pages are in fixed assets" / "list the payroll pages" → say the pages (listOnly true).
  */
 function matchSidebarFolder(raw: string): (SidebarFolder & { listPages: boolean }) | null {
+  // "what are the pages it has", "what's in it", "list them", "what pages are there" → the menu just opened.
+  {
+    const q = String(raw || "").toLowerCase().replace(/[?.!,]+/g, " ").replace(/\s+/g, " ").trim()
+      .replace(/^(?:hey\s+)?(?:veda\s+)?(?:can\s+you\s+|could\s+you\s+|please\s+)*/, "");
+    const asksThis = /^(?:what|which)(?:\s+all)?(?:\s+are|'re|\s+is|'s)?\s+(?:the\s+)?(?:pages?|options?|items?|things?|sub\s*menus?)\s+(?:(?:does\s+)?it\s+(?:has|have)|(?:are\s+)?(?:there|in\s+(?:it|this|that|here|there))|(?:it|this|that)\s+(?:has|have|contains?)|(?:here|available))$/.test(q)
+      || /^(?:what(?:'s|\s+is)?|what\s+do\s+(?:we|you|i)\s+have)\s+in\s+(?:it|this|that|there|here)(?:\s+menu)?$/.test(q)
+      || /^(?:list|tell|read|show)\s+(?:me\s+)?(?:them|all|the\s+pages|those|the\s+options)(?:\s+(?:out|please))?$/.test(q)
+      || /^(?:what\s+are\s+(?:they|those|the\s+pages)|which\s+pages)$/.test(q)
+      || /^what\s+pages\s+(?:does\s+it|do\s+(?:they|you))\s+have$/.test(q);
+    if (asksThis && _lastOpenedFolder && Date.now() - _lastOpenedFolder.at < 5 * 60_000) {
+      return { ..._lastOpenedFolder.folder, listPages: true };
+    }
+  }
   const t = String(raw || "").toLowerCase().replace(/[?.!,]+/g, " ").replace(/\s+/g, " ").trim()
     .replace(/^(?:hey\s+)?(?:veda\s+)?(?:can\s+you\s+|could\s+you\s+|please\s+)*/, "");
   if (!t) return null;
@@ -989,7 +1002,11 @@ function matchSidebarFolder(raw: string): (SidebarFolder & { listPages: boolean 
 }
 
 /** Open the dropdown in the sidebar and return what Veda says. */
+/** The menu Veda opened last, so "what pages does it have?" / "list them" refers to it. */
+let _lastOpenedFolder: { folder: SidebarFolder; at: number } | null = null;
+
 function openSidebarFolder(f: SidebarFolder & { listPages: boolean }): string {
+  _lastOpenedFolder = { folder: f, at: Date.now() };
   try {
     window.dispatchEvent(new CustomEvent("veda:expand-sidebar-group", { detail: { groupId: f.groupId, subBranch: f.subBranch } }));
   } catch { /* ignore */ }
@@ -3542,7 +3559,21 @@ export function AgentPanel() {
       void speak(`Cannot save: ${msg}`);
     };
     window.addEventListener("veda:form-action-error", onFormError);
-    return () => window.removeEventListener("veda:form-action-error", onFormError);
+    // A value of the wrong kind was refused (a name for a date, words for an amount): say what is needed.
+    let lastRejected = { reason: "", at: 0 };
+    const onFillRejected = (e: Event) => {
+      const reason = String((e as CustomEvent<{ reason?: string }>).detail?.reason || "").trim();
+      if (!reason) return;
+      if (reason === lastRejected.reason && Date.now() - lastRejected.at < 3000) return;
+      lastRejected = { reason, at: Date.now() };
+      appendVoiceTurn(undefined, reason);
+      void speak(reason);
+    };
+    window.addEventListener("veda:fill-rejected", onFillRejected);
+    return () => {
+      window.removeEventListener("veda:form-action-error", onFormError);
+      window.removeEventListener("veda:fill-rejected", onFillRejected);
+    };
   }, [appendVoiceTurn]);
 
   useEffect(() => {
@@ -4628,7 +4659,7 @@ export function AgentPanel() {
             await speakInterruptible(ambMsg);
             continue;
           }
-          if (navRes.type === "none" && looksLikePageNavOnly(command)) {
+          if (navRes.type === "none" && looksLikePageNavOnly(command) && (focusRecordRef.current || navRes.suggestions.length > 0)) {
             const notFoundMsg = focusRecordRef.current
               ? `Do you want the details of ${focusRecordRef.current.name}?`
               : navRes.suggestions.length > 0
@@ -5504,7 +5535,9 @@ export function AgentPanel() {
       await afterClick(act, res);
       return { handled: true, message: res.ok ? `Opened ${label}. ${screenActionReply(act, res.message)}` : res.message };
     }
-    const act = findScreenAction(text);
+    let act = findScreenAction(text);
+    // A row matched by name must not hijack a page/menu name ("open payroll" vs a "Payroll Expenses" row).
+    if (act?.reason === "row" && !/\d/.test(act.control.name) && (matchSidebarFolder(text) || matchQuickNavigate(text))) act = null;
     if (!act) return { handled: false };
     const res = clickControl(act.control);
     await afterClick(act, res);
@@ -5975,7 +6008,7 @@ export function AgentPanel() {
         else if (handsFree) void speak(ambMsg);
         return;
       }
-      if (navRes.type === "none" && looksLikePageNavOnly(text.trim())) {
+      if (navRes.type === "none" && looksLikePageNavOnly(text.trim()) && (focusRecordRef.current || navRes.suggestions.length > 0)) {
         const notFoundMsg = focusRecordRef.current
           ? `Do you want the details of ${focusRecordRef.current.name}?`
           : navRes.suggestions.length > 0

@@ -254,6 +254,16 @@ function tryParseFieldUpdate(
  * Classify a form-context utterance.
  * Prefer USER COMMANDS (update / undo / nav) over answering the active field.
  */
+/** "basic salary is 5000" answering Monthly Salary → "5000"; "the name is Acme" → "Acme". */
+function stripFieldLeadIn(text: string, key: string, label: string): string {
+  const m = text.match(/^(?:the\s+|my\s+|his\s+|her\s+)?((?:[a-z]+\s+){0,3}[a-z]+)\s+(?:is|are|was|=|:|should\s+be|will\s+be|as)\s+(.+)$/i);
+  if (!m) return text;
+  const fieldWords = new Set(`${key} ${label}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  const lead = m[1].toLowerCase().split(/\s+/);
+  const nouns = /^(?:name|id|code|number|salary|amount|price|cost|date|email|phone|mobile|address|basic|monthly|annual|value|rate|budget|total|designation|department|nationality)$/;
+  return lead.some((w) => fieldWords.has(w) || nouns.test(w)) ? m[2].trim() : text;
+}
+
 export function classifyFormUtterance(
   raw: string,
   ctx: FormIntentContext,
@@ -446,7 +456,7 @@ export function classifyFormUtterance(
       intent: "ANSWER_CURRENT_FIELD",
       confidence: 0.7,
       targetFieldKey: ctx.currentExpectedField.key,
-      valueText: t,
+      valueText: stripFieldLeadIn(t, ctx.currentExpectedField.key, ctx.currentExpectedField.label),
     };
   }
 
