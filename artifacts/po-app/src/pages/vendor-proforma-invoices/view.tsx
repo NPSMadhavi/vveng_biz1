@@ -10,7 +10,7 @@ import { fmtDate, cn } from "@/lib/utils";
 import { generateVendorProformaInvoice_PDF } from "@/lib/pdf";
 import { PdfPreviewModal, isSentToExternal } from "@/components/pdf-preview-modal";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { useState } from "react";
 import {
@@ -47,7 +47,7 @@ export default function VendorProformaInvoiceView() {
 
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       if (!id) return;
       setLocation(`/vendor-proforma-invoices/${id}/edit`);

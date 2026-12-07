@@ -4,8 +4,8 @@
 
 | File | Change |
 |------|--------|
-| `artifacts/po-app/src/lib/veda-voice-runtime.ts` | **New** — single mic state machine (`IDLE→LISTENING→THINKING→SPEAKING`), shared AudioContext unlock, chime, singleton `speakText`, warm-up, visibility handlers |
-| `artifacts/po-app/src/lib/veda-voice-timeline.ts` | Timeline logger (unchanged API; still flagged) |
+| `artifacts/po-app/src/lib/ai-agent-voice-runtime.ts` | **New** — single mic state machine (`IDLE→LISTENING→THINKING→SPEAKING`), shared AudioContext unlock, chime, singleton `speakText`, warm-up, visibility handlers |
+| `artifacts/po-app/src/lib/ai-agent-voice-timeline.ts` | Timeline logger (unchanged API; still flagged) |
 | `artifacts/po-app/src/components/agent-panel.tsx` | Wake ack = chime + “Listening…” (no spoken greeting); ambient uses runtime utterance queue (no second SR); `speak()` → `runtimeSpeakText`; unlock / getting-ready / mic-error UI |
 | `docs/veda-wake-diagnosis.md` | Prior root-cause notes |
 

@@ -29,8 +29,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { Trash2, Save, Eye, Lock, Users, Plus, Layers, AlignCenter, AlignLeft, Package, ArrowLeft, Upload } from "lucide-react";
 import { cn, plainText } from "@/lib/utils";
 import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
@@ -154,7 +154,7 @@ export default function PurchaseOrderNew() {
       items: [{ partNumber: "", description: "", qty: 1, unitPrice: 0, isStockItem: false, itemImage: "" }],
     },
   });
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   // Restore draft when returning from Item Master
   useEffect(() => {
@@ -508,7 +508,7 @@ export default function PurchaseOrderNew() {
     }
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit(onSaveDraft, onFormInvalid)(); },
     onPreview: () => { void form.handleSubmit(onSaveAndPreview, onFormInvalid)(); },
     onDownload: () => { void form.handleSubmit(onSaveAndPreview, onFormInvalid)(); },
@@ -541,7 +541,7 @@ export default function PurchaseOrderNew() {
     });
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit((v) => onSaveDraft(v))(); },
     onPreview: () => { void form.handleSubmit((v) => onSaveAndPreview(v))(); },
     onDownload: () => { void form.handleSubmit((v) => onSaveAndPreview(v))(); },

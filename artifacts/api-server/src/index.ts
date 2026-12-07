@@ -15,7 +15,7 @@ import {
   withStartupBootstrapLock,
 } from "./lib/startup-backfill.js";
 import { startBackupScheduler } from "./lib/accounting-backup.js";
-import { logGatewayStatus } from "./lib/veda-gateway.js";
+import { logGatewayStatus } from "./lib/ai-agent-gateway.js";
 import { ensureUploadDirectories } from "./lib/ensure-uploads.js";
 import { pool } from "@workspace/db";
 

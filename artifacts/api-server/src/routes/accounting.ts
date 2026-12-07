@@ -17,7 +17,7 @@ import { sanitizeErrorMessage, logServerError } from "../lib/safe-error.js";
 import { logger } from "../lib/logger.js";
 import { softDeleteById } from "../lib/soft-delete.js";
 import { hideJournalsForDeletedSources } from "../lib/journal-entry-remove.js";
-import { computeCustomerReceivables } from "../lib/veda-customer-ar.js";
+import { computeCustomerReceivables } from "../lib/ai-agent-customer-ar.js";
 import {
   contributeToF5,
   emptyF5Contribution,

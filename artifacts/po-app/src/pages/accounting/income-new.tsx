@@ -12,8 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { ArrowLeft, Info, RefreshCw, Paperclip, X, FileText, FileImage, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BankAccountField } from "@/components/bank-account-field";
@@ -128,8 +128,8 @@ export default function IncomeNew() {
     },
   });
   // Veda: let the assistant fill this form and press Save like a user would.
-  useVedaFormFill(form);
-  useVedaFormActions({ onSave: () => { void form.handleSubmit((d) => onSubmit(d, "draft"))(); } });
+  useAiAgentFormFill(form);
+  useAiAgentFormActions({ onSave: () => { void form.handleSubmit((d) => onSubmit(d, "draft"))(); } });
 
   const { watch, setValue, register, handleSubmit, formState: { errors } } = form;
   const accountId          = watch("accountId");

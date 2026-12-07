@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { fuzzyRankRecords } from "../src/lib/veda-name-search.ts";
+import { fuzzyRankRecords } from "../src/lib/ai-agent-name-search.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function loadEnv() {

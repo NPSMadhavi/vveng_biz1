@@ -28,7 +28,7 @@ Headers: `Content-Type: application/json`, `X-API-Key` + `Authorization: Bearer`
 
 ### Code path that sends `"."`
 
-`artifacts/po-app/src/lib/veda-voice-runtime.ts` → `warmVoiceServices()`:
+`artifacts/po-app/src/lib/ai-agent-voice-runtime.ts` → `warmVoiceServices()`:
 
 ```ts
 body: JSON.stringify({ text: ".", voice: "en-US-female", language: "en" })

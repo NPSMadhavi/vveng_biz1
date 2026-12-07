@@ -56,7 +56,7 @@ import {
   saveLocalItemBatches,
   type ItemBatch,
 } from "@/lib/stock-item-batches";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 
 function todayYmd() {
   const d = new Date();
@@ -656,7 +656,7 @@ export default function StockItemFormPage() {
     return () => { cancelled = true; };
   }, [isEdit]);
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => handleSave(),
     onClose: () => setLocation("/stock"),
   });

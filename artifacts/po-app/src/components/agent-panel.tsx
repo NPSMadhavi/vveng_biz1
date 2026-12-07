@@ -1,17 +1,17 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { currencyEcho, speakCurrency } from "@/lib/veda-money";
+import { currencyEcho, speakCurrency } from "@/lib/ai-agent-money";
 import {
   getSpeechVoicePrefs,
   shouldAcceptTranscript,
   voiceStateLabel,
   type VoiceConvState,
-} from "@/lib/veda-voice";
-import { humanizeForSpeech } from "@/lib/veda-speak-style";
+} from "@/lib/ai-agent-voice";
+import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
 import {
   installVoiceTimelineGlobals,
   voiceTimelineMark,
   voiceTimelinePrint,
-} from "@/lib/veda-voice-timeline";
+} from "@/lib/ai-agent-voice-timeline";
 import {
   attachVoiceVisibilityHandlers,
   cancelSpeak as runtimeCancelSpeak,
@@ -37,7 +37,7 @@ import {
   prepareWakeGreeting,
   getWakeGreetingPhrase,
   lastHeardSpeechAt,
-} from "@/lib/veda-voice-runtime";
+} from "@/lib/ai-agent-voice-runtime";
 import {
   beginPendingAssistantListen,
   cancelPendingAssistantListen,
@@ -47,12 +47,13 @@ import {
   speakAssistant,
   speakOnce,
   type AssistantEmitKind,
-} from "@/lib/veda-assistant-emit";
+} from "@/lib/ai-agent-assistant-emit";
 import {
   classifyEchoDrop,
   ECHO_TAIL_MS as ECHO_TAIL_MS_SHARED,
+  isWakeOnlyUtterance,
   overlapsSpokenText,
-} from "@/lib/veda-echo-guard";
+} from "@/lib/ai-agent-echo-guard";
 
 installVoiceTimelineGlobals();
 import {
@@ -66,7 +67,7 @@ import {
   vadConfigForSensitivity,
   ResponseGenerationGuard,
   MIC_CONSTRAINTS,
-} from "@/lib/veda-voice-engine";
+} from "@/lib/ai-agent-voice-engine";
 
 const _responseGen = new ResponseGenerationGuard();
 
@@ -84,28 +85,28 @@ import {
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
-import { NAV_ROUTES, resolveNav, findNavByKey, getParentListRoute } from "@/lib/veda-nav";
-import { CATALOG_GROUPS, CATALOG_PAGES, pageCatalogForServer, pagesInGroup, speakableLabel, labelFromPath, moduleForPath, visibleSidebarPaths } from "@/lib/veda-page-catalog";
+import { NAV_ROUTES, resolveNav, findNavByKey, getParentListRoute } from "@/lib/ai-agent-nav";
+import { CATALOG_GROUPS, CATALOG_PAGES, pageCatalogForServer, pagesInGroup, speakableLabel, labelFromPath, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
 import {
   collectVisibleScreenContext,
   correctSttNameTokens,
   inferEntityFromPath,
   preloadEntityNames,
-} from "@/lib/veda-stt-names";
-import { markHistoryCleared, useVedaHistorySync } from "@/lib/veda-history-sync";
-import { queueVedaFormFill, dispatchVedaFormFill, clearVedaFormFillQueue, scanVisibleFormFields, applyStructuredFormFill, blurGlobalSearchInput, isElementInsideActiveForm, scrollToAskedField } from "@/hooks/useVedaFormFill";
-import { getActiveVedaForm } from "@/hooks/useVedaForm";
-import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useVedaActions";
-import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useVedaFormActions";
-import { clickUiControl, matchPickerCommand } from "@/lib/veda-ui-click";
-import { findScreenAction, splitOpenThenAct, waitForScreenAction, screenActionReply } from "@/lib/veda-screen-actions";
+} from "@/lib/ai-agent-stt-names";
+import { markHistoryCleared, useVedaHistorySync } from "@/lib/ai-agent-history-sync";
+import { queueVedaFormFill, dispatchVedaFormFill, clearVedaFormFillQueue, scanVisibleFormFields, applyStructuredFormFill, blurGlobalSearchInput, isElementInsideActiveForm, scrollToAskedField } from "@/hooks/useAiAgentFormFill";
+import { getActiveVedaForm } from "@/hooks/useAiAgentForm";
+import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useAiAgentActions";
+import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useAiAgentFormActions";
+import { clickUiControl, matchPickerCommand } from "@/lib/ai-agent-ui-click";
+import { findScreenAction, splitOpenThenAct, waitForScreenAction, screenActionReply } from "@/lib/ai-agent-screen-actions";
 import {
   clickControl,
   getPendingDestructiveControl,
   handlePickerUtterance,
   setPendingDestructiveControl,
-} from "@/lib/veda-ui";
-import { matchAssistantWake, getAssistantIdentity, getAssistantName } from "@/lib/assistant-identity";
+} from "@/lib/ai-agent-ui";
+import { matchAssistantWake, getAssistantIdentity, getAssistantName, canonicalAssistantText } from "@/lib/assistant-identity";
 import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { assertSpeakerForVoice } from "@/lib/speaker-gate";
 import {
@@ -116,7 +117,7 @@ import {
   WAKE_WORD,
   WAKE_TOKEN_RE,
   isWakeWordDetected,
-} from "@/lib/veda-optimistic-fill";
+} from "@/lib/ai-agent-optimistic-fill";
 import {
   applyGuidedEmployeeAnswer,
   createGuidedEmployeeSession,
@@ -129,15 +130,15 @@ import {
   type GuidedEmployeeSession,
   type GuidedQuickReply,
   type GuidedUndoChip,
-} from "@/lib/veda-guided-employee";
-import { applySpeechChoiceBias, SILENCE_MS_FREE_TEXT } from "@/lib/veda-choice-resolve";
+} from "@/lib/ai-agent-guided-employee";
+import { applySpeechChoiceBias, SILENCE_MS_FREE_TEXT } from "@/lib/ai-agent-choice-resolve";
 import {
   applyGuidedSalesOrderAnswer,
   applyPickedPartyToGuidedSalesOrder,
   createGuidedSalesOrderSession,
   currentSoQuestion,
   type GuidedSalesOrderSession,
-} from "@/lib/veda-guided-sales-order";
+} from "@/lib/ai-agent-guided-sales-order";
 import {
   applyGuidedDocumentAnswer,
   applyPickedPartyToGuidedDocument,
@@ -147,7 +148,7 @@ import {
   isConversationalFormCreatePath,
   isGuidedDocumentCreatePath,
   type GuidedDocumentSession,
-} from "@/lib/veda-guided-document";
+} from "@/lib/ai-agent-guided-document";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getGetPurchaseOrderQueryKey,
@@ -159,9 +160,9 @@ import {
   getGetDeliveryOrderQueryKey,
   getListDeliveryOrdersQueryKey,
 } from "@workspace/api-client-react";
-import { vedaAutoSendDocumentEmail, type VedaEmailDocType } from "@/lib/veda-send-email";
-import { isUiDesignRequest } from "@/lib/veda-ui-intent";
-import { collectFormSnapshot } from "@/lib/veda-form-snapshot";
+import { vedaAutoSendDocumentEmail, type VedaEmailDocType } from "@/lib/ai-agent-send-email";
+import { isUiDesignRequest } from "@/lib/ai-agent-ui-intent";
+import { collectFormSnapshot } from "@/lib/ai-agent-form-snapshot";
 import { useToast } from "@/hooks/use-toast";
 
 /** Page or record an answer is about (sent by the server as a "show" event). */
@@ -364,10 +365,11 @@ function checkPathAccess(path: string, hasModuleAccess: (m: any) => boolean): { 
  * Mirrors openRecordRequest() on the server; "open employees", "open employee list/form/payroll" stay page navigation.
  */
 function looksLikeOneRecordOpen(t: string): boolean {
+  t = canonicalAssistantText(t); // company assistant name → built-in wake word
   const m = t.match(/^(?:can\s+you\s+|could\s+you\s+|please\s+|veda\s+)*(?:open|show|view|display|pull\s+up|bring\s+up|edit)\s+(?:me\s+)?(?:the\s+)?(?:employee|employees|empolyee|staff|worker|customer|customers|client|clients|vendor|vendors|supplier|suppliers)(?:['’]s)?\s+(.+)$/i);
   if (!m) return false;
   const ident = m[1]
-    .replace(/^(?:with\s+(?:the\s+)?)?(?:(?:employee\s+)?(?:id|code|number|no\.?|#)\s*(?:is\s+|of\s+|=\s*)?|named\s+|called\s+)/i, "")
+    .replace(/^(?:with\s+(?:the\s+)?)?(?:(?:employee\s+)?(?:(?:id|code|number|no)\b\.?|#)\s*(?:is\s+|of\s+|=\s*)?|named\s+|called\s+)/i, "")
     .replace(/(?:\s+(?:profile|details?|record|page|in\s+(?:view|edit)\s+mode|for\s+editing|please|now))+$/i, "")
     .replace(/[.!?]+$/, "")
     .trim();
@@ -379,6 +381,7 @@ function looksLikeOneRecordOpen(t: string): boolean {
 }
 
 function looksLikePageNavOnly(command: string): boolean {
+  command = canonicalAssistantText(command); // company assistant name → built-in wake word
   const t = command.toLowerCase().trim();
   const hasNavVerb = /^(?:can\s+you\s+|could\s+you\s+|please\s+|veda\s+)*(?:go\s*to|goto|open|show|navigate\s*to|take\s+me\s+to|switch\s+to)\b/i.test(t);
   if (!hasNavVerb) {
@@ -711,6 +714,7 @@ function guidedCreateKickoffHint(path: string, partyHint?: string, userSaid?: st
 }
 
 function matchClosePanelCommand(text: string): boolean {
+  text = canonicalAssistantText(text); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(text || ""))
     .toLowerCase()
     .replace(/^(?:veda|please|kindly|can\s+you|could\s+you)\s+/i, "")
@@ -721,6 +725,7 @@ function matchClosePanelCommand(text: string): boolean {
 }
 
 function matchExplicitFormAction(text: string): "save" | "preview" | "download" | "close" | "browseFolder" | null {
+  text = canonicalAssistantText(text); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(text || "")).toLowerCase().replace(/\s+/g, " ").trim();
   if (!t) return null;
   if (matchClosePanelCommand(t)) return null;
@@ -883,6 +888,7 @@ function cancelForm(
 }
 
 function matchDocViewEditAction(command: string, currentPath: string): { path: string; label: string } | null {
+  command = canonicalAssistantText(command); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(command || "")).toLowerCase().replace(/\s+/g, " ").trim();
   const clean = t.replace(/^(?:veda|please|kindly|can\s+you|could\s+you)\s+/i, "").replace(/[.!?]+$/g, "").trim();
 
@@ -923,6 +929,7 @@ function hasUnsavedFormChanges(): boolean {
 }
 
 function isGoBackCommand(text: string): boolean {
+  text = canonicalAssistantText(text); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(text || "")).toLowerCase().replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
   return /^(?:can\s+you\s+|could\s+you\s+|please\s+|veda\s+)*(?:go\s*back|back|previous\s+page|navigate\s+back|return\s+back)$/.test(t);
 }
@@ -971,6 +978,7 @@ function folderPages(f: SidebarFolder): string[] {
  * "what's in payroll" / "what pages are in fixed assets" / "list the payroll pages" → say the pages (listOnly true).
  */
 function matchSidebarFolder(raw: string): (SidebarFolder & { listPages: boolean }) | null {
+  raw = canonicalAssistantText(raw); // company assistant name → built-in wake word
   // "what are the pages it has", "what's in it", "list them", "what pages are there" → the menu just opened.
   {
     const q = String(raw || "").toLowerCase().replace(/[?.!,]+/g, " ").replace(/\s+/g, " ").trim()
@@ -1037,6 +1045,7 @@ function isTimesheetDataQuestion(text: string): boolean {
  * answer to her question. (A customer or item name never starts with "open … page/record".)
  */
 function leavesGuidedForm(text: string): boolean {
+  text = canonicalAssistantText(text); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(text || "")).toLowerCase().replace(/^(?:hey\s+)?(?:veda\s+)?(?:can\s+you\s+|could\s+you\s+|please\s+)*/, "").trim();
   if (!/^(?:open|go\s*to|goto|navigate\s+to|take\s+me\s+to|switch\s+to)\b/.test(t)) return false;
   if (looksLikeOneRecordOpen(t) || matchSidebarFolder(t)) return true;
@@ -1065,6 +1074,7 @@ function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: 
 }
 
 function matchQuickNavigateInner(command: string): (QuickNavResult & { folderReply?: string }) | null {
+  command = canonicalAssistantText(command); // company assistant name → built-in wake word
   const t = normalizeVoiceTranscript(String(command || ""))
     .toLowerCase()
     .replace(/^(?:can\s+you\s+|could\s+you\s+|please\s+|veda\s+)+/i, "")
@@ -1301,7 +1311,7 @@ function matchQuickNavigateInner(command: string): (QuickNavResult & { folderRep
 }
 
 const PATH_LABELS: Record<string, string> = {
-  "/veda-preview": "Preview",
+  "/ai-agent-preview": "Preview",
   "/dashboard": "Dashboard",
   "/inventory/warehouses": "Warehouses",
   "/warehouses": "Warehouses",
@@ -1607,9 +1617,11 @@ function stripTtsEcho(transcript: string, lastSpoken: string): string {
   // 1. Exact or near-exact match -> completely echo
   if (lowerT === cleanSpoken) return "";
 
-  // 2. All words in transcript are a subset of the spoken words -> completely echo
+  // 2. All words in transcript are a subset of the spoken words -> completely echo.
+  // Only for 3+ different words: short answers reuse the question's words ("…shall I save?" →
+  // "save save", "male or female?" → "female") and erasing them made Veda ignore the user.
   const tWords = lowerT.split(" ").filter(Boolean);
-  if (tWords.length > 0 && tWords.every(w => spokenWords.includes(w))) {
+  if (new Set(tWords).size >= 3 && tWords.every(w => spokenWords.includes(w))) {
     return "";
   }
 
@@ -1645,7 +1657,7 @@ function stripTtsEcho(transcript: string, lastSpoken: string): string {
 
 let _activeUtterance: SpeechSynthesisUtterance | null = null;
 
-// Removed dead legacy speakBrowser() and speakGateway() — all TTS goes through emitAssistantMessage -> speakOnce -> veda-voice-runtime.ts
+// Removed dead legacy speakBrowser() and speakGateway() — all TTS goes through emitAssistantMessage -> speakOnce -> ai-agent-voice-runtime.ts
 let _gatewayAudioEl: HTMLAudioElement | null = null;
 let _ttsFetchAbort: AbortController | null = null;
 
@@ -1673,7 +1685,8 @@ async function speakWakeGreeting(
   try {
     // The greeting is ~1 second: don't listen over it (that is where Veda heard herself).
     // The mic opens the moment it ends.
-    return await speakAndMaybeCapture(phrase, { signal, captureAnswer: false });
+    // force: calling "Veda" again a few seconds later must still get an answer, not silence.
+    return await speakAndMaybeCapture(phrase, { signal, captureAnswer: false, force: true });
   } catch (err) {
     if (err instanceof Error && err.message === "VOICE_LOCKED") {
       return { interrupted: false };
@@ -2024,7 +2037,7 @@ const HARD_STOP_ONLY_RE =
   /^\s*(stop(\s+it)?|bye|goodbye|exit)\s*[.!]?\s*$/i;
 
 function isStopCommand(text: string) {
-  const t = String(text || "").trim();
+  const t = canonicalAssistantText(String(text || "")).trim();
   if (!t) return false;
   return HARD_STOP_ONLY_RE.test(t) || HARD_STOP_RE.test(t);
 }
@@ -2040,7 +2053,7 @@ function isLikelyNoise(text: string): boolean {
   if (/^(yes|yeah|yep|yup|ok|okay|sure|no|nope|nah|skip|later|none|sgd|usd|eur|inr|myr|gbp|active|singapore|foreigner|pr)$/i.test(t)) return false;
   const words = t.split(/\s+/).filter(Boolean);
   // Wake word alone (or repeated) is never a field answer
-  if (words.every(w => /^(veda|veeda|vida|vita|veta|veja|beda|vetta|weda|weeder|veeder|vader|feder|vedha|veyda|veida|beeda|bheda|hey)$/i.test(w))) {
+  if (isWakeOnlyUtterance(t) || words.every(w => /^(veda|veeda|vida|vita|veta|veja|beda|vetta|weda|weeder|veeder|vader|feder|vedha|veyda|veida|beeda|bheda|hey)$/i.test(w))) {
     return true;
   }
   // Pure filler tokens only
@@ -2081,7 +2094,8 @@ function isEchoRun(transcript: string, spoken: string): boolean {
   if (!t || !r) return false;
   const sinceTts = _ttsFinishedTimestamp > 0 ? Date.now() - _ttsFinishedTimestamp : 99_999;
   if (!_isSpeakingTts && !isSpeakingNow() && sinceTts > 4000) return false;
-  if (t === r || (t.length >= 6 && r.includes(t))) return true;
+  // A single word the question also contains ("female", "save") is an answer, not an echo.
+  if (t === r || (t.length >= 6 && t.includes(" ") && r.includes(t))) return true;
   const n = t.split(" ").length;
   return longestSharedRun(t, r) >= Math.max(3, Math.ceil(n * 0.7));
 }
@@ -2120,7 +2134,7 @@ function bargeInWords(transcript: string, spoken: string): string {
   const t = norm(transcript);
   const r = norm(spoken);
   if (!t) return "";
-  const shortCommand = isStopCommand(t) || PAUSE_RE.test(t);
+  const shortCommand = isStopCommand(t) || PAUSE_RE.test(canonicalAssistantText(t));
   if (shortCommand) return (" " + r + " ").includes(" " + t + " ") ? "" : t;
   // Echo of her own voice comes back as a continuous piece of what she is saying.
   // A question that merely reuses her words ("how many employees are active") is the user.
@@ -2134,7 +2148,7 @@ function bargeInWords(transcript: string, spoken: string): string {
   // One word only counts when it is a real short reply. A single odd word is usually Veda's own
   // voice misheard ("Madhu" → "Matthew") and must never cut her off.
   if (fresh.length === 1) {
-    if (/^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(fresh[0])
+    if (/^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(canonicalAssistantText(fresh[0]))
       && words.length <= 2) return words.join(" ");
     // A command that reuses her words: "add account" over "Opening Chart of Accounts". Echo of her own
     // sentence does not start with a new action verb, so this cannot be her voice.
@@ -2257,14 +2271,16 @@ function listenForBargeIn(spoken: string, signal: AbortSignal, onCut: () => void
  */
 async function speakAndMaybeCapture(
   text: string,
-  opts?: { signal?: AbortSignal; captureAnswer?: boolean; fast?: boolean },
+  opts?: { signal?: AbortSignal; captureAnswer?: boolean; fast?: boolean; force?: boolean },
 ): Promise<{ interrupted: boolean; stop?: boolean; answer?: string }> {
   const bargeDisabled = typeof window !== "undefined" && window.localStorage?.getItem("vedaBargeIn") === "0";
+  // Company setting "Allow interruptions" off: she finishes every sentence.
   const canBarge = Boolean(opts?.captureAnswer) && !bargeDisabled && !opts?.signal?.aborted
+    && getAssistantIdentity().allowInterruptions
     && typeof window !== "undefined" && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
   if (!canBarge) {
-    await speak(text, opts?.signal);
+    await speak(text, opts?.signal, "other", { force: opts?.force });
     return { interrupted: false };
   }
 
@@ -2288,7 +2304,7 @@ async function speakAndMaybeCapture(
   }, 400);
 
   try {
-    await speak(text, ttsCtrl.signal);
+    await speak(text, ttsCtrl.signal, "other", { force: opts?.force });
   } finally {
     clearTimeout(graceTimer);
     opts?.signal?.removeEventListener("abort", onParentAbort);
@@ -2302,12 +2318,20 @@ async function speakAndMaybeCapture(
   const heard = (await bargePromise).trim();
   // Like Google: "stop / wait / no / quiet" while she talks = stop talking and keep listening.
   // Only a clear goodbye ends the conversation.
-  const bare = heard.replace(/^(?:hey\s+)?veda[,.!\s]+/i, "").trim();
+  // Leading assistant name (whatever the company calls her) is not part of the command.
+  const lead = matchAssistantWake(heard);
+  const bare = (lead.hit ? (lead.followOn || "") : heard).trim();
   const isEnd = /^(?:stop\s+listening|go\s+to\s+sleep|good\s*bye|bye(?:\s+bye)?|that'?s\s+(?:all|it)|end\s+(?:the\s+)?(?:conversation|chat)|exit)[.!]?$/i.test(bare);
   const isHush = /^(?:stop(?:\s+(?:it|talking|speaking|please|now))?|ok(?:ay)?\s+stop|wait|hold\s+on|hang\s+on|one\s+(?:sec|second|moment)|quiet|be\s+quiet|shut\s+up|enough|no(?:[,\s]+no)*|cancel|never\s*mind|pause|excuse\s+me|sorry)[.!]?$/i.test(bare);
   if (isEnd) return { interrupted: true, stop: true };
   if (isHush || !bare) {
     voiceTimelineMark("user_interrupt", { via: "voice_hush", text: heard.slice(0, 40) });
+    return { interrupted: true };
+  }
+  // Personal / restricted voice access: a command said over her goes through the same speaker
+  // check as the wake listener; an unknown voice only gets her to stop talking.
+  if (getAssistantIdentity().voiceAccessMode !== "standard" && !(await assertSpeakerForVoice())) {
+    voiceTimelineMark("transcript_dropped", { reason: "speaker_not_verified", via: "barge_in" });
     return { interrupted: true };
   }
   return { interrupted: true, answer: heard };
@@ -3195,7 +3219,7 @@ function listenForCommand(
                 done(finalText);
                 return;
               }
-              const isWakeOnly = /^(veda|agent|hey\s*veda|hi\s*veda)$/i.test(finalText.trim());
+              const isWakeOnly = isWakeOnlyUtterance(finalText.trim());
               scheduleSilenceSubmit(latestText, isWakeOnly ? 150 : Math.min(350, silenceMs));
             } else {
               if (isKnownVedaEcho(t)) continue;
@@ -3206,7 +3230,7 @@ function listenForCommand(
                 done(normalizeVoiceTranscript(t));
                 return;
               }
-              const isWakeOnly = /^(veda|agent|hey\s*veda|hi\s*veda)$/i.test(latestText.trim());
+              const isWakeOnly = isWakeOnlyUtterance(latestText.trim());
               scheduleSilenceSubmit(latestText, isWakeOnly ? 200 : silenceMs);
             }
           }
@@ -3761,7 +3785,7 @@ export function AgentPanel() {
     }
   }, [waitForRuntimeUtterance]);
 
-  // ── Ambient conversation loop (single mic owner via veda-voice-runtime) ──
+  // ── Ambient conversation loop (single mic owner via ai-agent-voice-runtime) ──
   const runAmbientConversation = useCallback(async (greetingText: string, firstCommand?: string) => {
     if (convActiveRef.current) {
       voiceTimelineMark("ambient_skip_already_active", { firstCommand: firstCommand || null });
@@ -3875,7 +3899,28 @@ export function AgentPanel() {
             setMessages(p => [...p, { id: `idle-off-${Date.now()}`, role: "assistant", content: bye, complete: true }]);
             setConvState("speaking");
             setConvText("");
-            await speak(bye);
+            // Talking over the goodbye ("Veda", "wait", a command) keeps her awake: the mic is
+            // closed while she speaks, so a plain speak() here swallowed the user's call.
+            // Only where talking over her is allowed and any voice may command her: the capture
+            // below does not run the speaker check (personal / restricted access modes).
+            const identityNow = getAssistantIdentity();
+            const mayCatchCall = identityNow.allowInterruptions && identityNow.voiceAccessMode === "standard";
+            const byeResult = await speakAndMaybeCapture(bye, { signal: ctrl.signal, captureAnswer: mayCatchCall });
+            if (!ctrl.signal.aborted && convActiveRef.current && !byeResult.stop && byeResult.interrupted) {
+              voiceTimelineMark("idle_shutdown_cancelled", { answer: (byeResult.answer || "").slice(0, 40) });
+              idlePrompted = false;
+              const said = String(byeResult.answer || "").trim();
+              const onlyHerName = !said || (matchWakeUtterance(said).hit && !matchWakeUtterance(said).followOn) || isWakeOnlyUtterance(said);
+              if (onlyHerName) {
+                // She was called by name: answer out loud so the user knows she heard.
+                const ack = "I'm listening.";
+                setMessages(p => [...p, { id: `idle-back-${Date.now()}`, role: "assistant", content: ack, complete: true }]);
+                await speakInterruptible(ack);
+              } else {
+                pendingFirst = said;
+              }
+              continue;
+            }
             break;
           }
           command = heard;
@@ -3892,10 +3937,12 @@ export function AgentPanel() {
 
         // Never drop a barge-in follow-up — that is how ChatGPT/Google continue mid-speech.
         if (!fromBargeIn && (isSpeakingRef.current || _isSpeakingTts)) {
+          voiceTimelineMark("transcript_dropped", { reason: "while_speaking_flag", text: command.slice(0, 80) });
           continue;
         }
         if (!command.trim() || isLikelyNoise(command)) {
           // Keep listening — ignore empty / room noise / wake-only (do NOT auto-stop)
+          voiceTimelineMark("transcript_dropped", { reason: "noise", text: command.slice(0, 80) });
           continue;
         }
         if (!fromBargeIn && (
@@ -3925,6 +3972,7 @@ export function AgentPanel() {
         lastTranscriptRef.current = { text: command.trim(), at: nowMs };
         idlePrompted = false;
         if (inFlightRef.current) {
+          voiceTimelineMark("transcript_dropped", { reason: "in_flight", text: command.slice(0, 80) });
           console.info("[VEDA-DEBUG][LLM-REQ] Skipped concurrent request (inFlightRef active):", command);
           continue;
         }
@@ -3944,7 +3992,10 @@ export function AgentPanel() {
         // Strip wake/filler before any form fill ("veda EMP01" → "EMP01")
         const cleanedAnswer = sanitizeGuidedAnswer(command);
         if (guidedEmployeeRef.current || guidedSalesOrderRef.current || guidedDocRef.current || guidedNow) {
-          if (!cleanedAnswer) continue;
+          if (!cleanedAnswer) {
+            voiceTimelineMark("transcript_dropped", { reason: "guided_empty", text: command.slice(0, 80) });
+            continue;
+          }
           command = cleanedAnswer;
         }
 
@@ -5248,6 +5299,17 @@ export function AgentPanel() {
     }
   }, [handsFree, wakeSupported, panelListening, convState, assistantName]);
 
+  // Settings is recording voice samples / testing the wake word: end any conversation so nothing
+  // said there becomes a command (the runtime itself stays quiet until the hold is released).
+  useEffect(() => {
+    const onHold = (e: Event) => {
+      if (!(e as CustomEvent).detail?.hold) return;
+      if (convActiveRef.current || panelListening) stopConversation();
+    };
+    window.addEventListener("ai-agent-mic-hold", onHold);
+    return () => window.removeEventListener("ai-agent-mic-hold", onHold);
+  }, [panelListening, stopConversation]);
+
   const toggleHandsFree = useCallback(() => {
     const next = !handsFree;
     setHandsFree(next);
@@ -5260,6 +5322,12 @@ export function AgentPanel() {
       startVoiceRuntime({ session: false });
     }
   }, [handsFree, stopConversation]);
+
+  // The greeting follows the company's assistant name, which loads after sign-in: cache the
+  // voice for the current one (panel open or not) so waking answers at once.
+  useEffect(() => {
+    void prepareWakeGreeting(greeting);
+  }, [greeting]);
 
   // Focus + warm-up + unlock attempt when panel opened
   useEffect(() => {
@@ -6427,7 +6495,7 @@ export function AgentPanel() {
         cancelSpeech({ bargeIn: true });
         _responseGen.invalidate();
         try { abortRef.current?.abort(); } catch { /* ignore */ }
-        if (command && command !== "stop" && !/^(?:hey\s+)?veda$/i.test(command.trim())) {
+        if (command && command !== "stop" && !isWakeOnlyUtterance(command.trim())) {
           window.setTimeout(() => activateVedaRef.current(command), 60);
         } else if (command !== "stop") {
           // "Veda" / "wait" — stop talking and listen.
@@ -6630,11 +6698,18 @@ export function AgentPanel() {
     if (panelListening || convState === "listening") {
       panelListenAbortRef.current?.abort();
       cancelSpeech();
+      // A "Veda" voice conversation shows the same Listening state: the tap ends it too.
+      if (convActiveRef.current) stopConversation();
       setPanelListening(false);
       setConvState("idle");
       setConvText("");
       return;
     }
+    // One microphone owner. The wake-word listener (and any "Veda" conversation) must let go,
+    // or the two recognizers abort each other and the mic sits on "Listening…" hearing nothing.
+    // Wake listening resumes when this mic loop ends (see the runtime effect on panelListening).
+    if (convActiveRef.current) stopConversation();
+    stopVoiceRuntime();
     setVoiceError(null);
     setMicError(false);
     setPanelListening(true);
@@ -7318,7 +7393,7 @@ export function AgentPanel() {
           </div>
         </div>
         <p className="text-[10px] text-muted-foreground/60 text-center mt-1.5">
-          Veda can make mistakes. Verify important financial info.
+          {assistantName} can make mistakes. Verify important financial info.
         </p>
       </div>
     </div>

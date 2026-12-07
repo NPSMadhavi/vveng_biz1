@@ -3,8 +3,8 @@
 import fs from "node:fs";
 import ts from "typescript";
 import assert from "node:assert/strict";
-import { directVedaRequest, vedaResultMessage } from "../artifacts/api-server/src/lib/veda-routing.ts";
-import { vedaChat } from "../artifacts/api-server/src/lib/veda-gateway.ts";
+import { directVedaRequest, vedaResultMessage } from "../artifacts/api-server/src/lib/ai-agent-routing.ts";
+import { vedaChat } from "../artifacts/api-server/src/lib/ai-agent-gateway.ts";
 
 const read = file => fs.readFileSync(new URL("../artifacts/" + file, import.meta.url), "utf8");
 const source = read("api-server/src/routes/agent.ts");

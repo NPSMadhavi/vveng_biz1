@@ -391,7 +391,7 @@ Veda can place values into the visible form, but the user should:
 - income or expense details;
 - journal-entry description and reference.
 
-The exact fields depend on the page supporting Veda form filling (`useVedaFormFill`). Pages that do not register their form are filled by finding the visible boxes by their labels.
+The exact fields depend on the page supporting Veda form filling (`useAiAgentFormFill`). Pages that do not register their form are filled by finding the visible boxes by their labels.
 
 ### Step-by-step questions
 
@@ -1217,7 +1217,7 @@ Filters which tools a user may call based on module permissions.
 ### 25.6 Form-fill hook
 
 ```text
-artifacts/po-app/src/hooks/useVedaFormFill.ts
+artifacts/po-app/src/hooks/useAiAgentFormFill.ts
 ```
 
 Listens for `veda:fill-form` and calls React Hook Form `setValue()`.
@@ -1237,26 +1237,26 @@ Consumers clear the value after reading it.
 lib/db/src/schema/
 ```
 
-The `conversations` / `messages` table files here are **not** used by Veda. Veda's saved chat history lives in the `veda_conversation_log` table, created and managed by `api-server/src/lib/veda-conversation-log.ts`.
+The `conversations` / `messages` table files here are **not** used by Veda. Veda's saved chat history lives in the `veda_conversation_log` table, created and managed by `api-server/src/lib/ai-agent-conversation-log.ts`.
 
 ### 25.9 Newer Veda files (voice, forms, screen)
 
 | File | What it does |
 |---|---|
-| `po-app/src/lib/veda-voice-runtime.ts` | Microphone owner: wake word, listening, end-of-speech, speaking with the server voice in sentence clips, interruption |
-| `po-app/src/lib/veda-echo-guard.ts` | Ignores Veda's own echo; `isWakeOnlyUtterance` decides what counts as just "Veda" |
-| `po-app/src/lib/veda-field-value.ts` | One check for every value written into a field: strips "basic salary is", converts dates, numbers, emails, refuses wrong kinds (`checkFieldValue`) |
-| `po-app/src/hooks/useVedaForm.ts` | Pages register their form with Veda (field list, `setValue`, errors) |
-| `po-app/src/hooks/useVedaFormFill.ts` | Fills the open form or pop-up; DOM fallback by label; `scrollToAskedField` scrolls to the asked field |
-| `po-app/src/hooks/useVedaFormActions.ts` | Save / close / preview / download; presses the pop-up's own button when a pop-up is open |
-| `po-app/src/lib/veda-form-snapshot.ts` | Snapshot of the open form or pop-up sent to the server |
-| `po-app/src/lib/veda-form-intent.ts` and `api-server/src/lib/veda-form-intent.ts` | Decides what a sentence means on an open form (answer, change another field, save, cancel). **Keep both copies the same.** |
-| `api-server/src/lib/veda-form-session.ts` | Server form session: which field is being asked, what is filled |
-| `po-app/src/lib/veda-guided-employee.ts` | Step-by-step New Employee questions and spoken field names |
-| `po-app/src/lib/veda-screen-actions.ts` | Opens a list row by name/ID; presses visible buttons |
-| `po-app/src/lib/veda-ui.ts` | Pickers ("Pick from customers / vendors / stock") |
-| `po-app/src/lib/veda-nav.ts` | Page list used for navigation |
-| `api-server/src/lib/veda-conversation-log.ts` | Saved chat history |
+| `po-app/src/lib/ai-agent-voice-runtime.ts` | Microphone owner: wake word, listening, end-of-speech, speaking with the server voice in sentence clips, interruption |
+| `po-app/src/lib/ai-agent-echo-guard.ts` | Ignores Veda's own echo; `isWakeOnlyUtterance` decides what counts as just "Veda" |
+| `po-app/src/lib/ai-agent-field-value.ts` | One check for every value written into a field: strips "basic salary is", converts dates, numbers, emails, refuses wrong kinds (`checkFieldValue`) |
+| `po-app/src/hooks/useAiAgentForm.ts` | Pages register their form with Veda (field list, `setValue`, errors) |
+| `po-app/src/hooks/useAiAgentFormFill.ts` | Fills the open form or pop-up; DOM fallback by label; `scrollToAskedField` scrolls to the asked field |
+| `po-app/src/hooks/useAiAgentFormActions.ts` | Save / close / preview / download; presses the pop-up's own button when a pop-up is open |
+| `po-app/src/lib/ai-agent-form-snapshot.ts` | Snapshot of the open form or pop-up sent to the server |
+| `po-app/src/lib/ai-agent-form-intent.ts` and `api-server/src/lib/ai-agent-form-intent.ts` | Decides what a sentence means on an open form (answer, change another field, save, cancel). **Keep both copies the same.** |
+| `api-server/src/lib/ai-agent-form-session.ts` | Server form session: which field is being asked, what is filled |
+| `po-app/src/lib/ai-agent-guided-employee.ts` | Step-by-step New Employee questions and spoken field names |
+| `po-app/src/lib/ai-agent-screen-actions.ts` | Opens a list row by name/ID; presses visible buttons |
+| `po-app/src/lib/ai-agent-ui.ts` | Pickers ("Pick from customers / vendors / stock") |
+| `po-app/src/lib/ai-agent-nav.ts` | Page list used for navigation |
+| `api-server/src/lib/ai-agent-conversation-log.ts` | Saved chat history |
 | `po-app/src/main.tsx` | Reloads the page once when an old app file is missing after a deploy |
 
 In `agent-panel.tsx`, `matchQuickNavigateInner` holds the "create …" → page rules and `matchSidebarFolder` handles sidebar menus.
@@ -1318,15 +1318,15 @@ Names must match exactly. Always scope DB queries with `eq(table.companyId, comp
 | Suggested prompts | `agent-panel.tsx` → `SUGGESTIONS` |
 | Panel UI | `agent-panel.tsx` |
 | Where Veda mounts | `shell.tsx` |
-| Form filling | Target page + `useVedaFormFill.ts` |
+| Form filling | Target page + `useAiAgentFormFill.ts` |
 | Transcription | `agent.ts` → `/agent/transcribe` |
-| Spoken replies, wake word, interruption | `veda-voice-runtime.ts` (`speakText`, `splitForSpeech`) + `veda-echo-guard.ts` |
-| Chat history | `veda-conversation-log.ts` + `/agent/history` in `agent.ts` |
-| Value checks (dates, amounts, emails) | `veda-field-value.ts` |
+| Spoken replies, wake word, interruption | `ai-agent-voice-runtime.ts` (`speakText`, `splitForSpeech`) + `ai-agent-echo-guard.ts` |
+| Chat history | `ai-agent-conversation-log.ts` + `/agent/history` in `agent.ts` |
+| Value checks (dates, amounts, emails) | `ai-agent-field-value.ts` |
 | "Create …" opens which page | `agent-panel.tsx` → `matchQuickNavigateInner` |
-| Pop-up save / close | `useVedaFormActions.ts` |
-| Pickers | `veda-ui.ts` |
-| Open a row / press a button | `veda-screen-actions.ts` |
+| Pop-up save / close | `useAiAgentFormActions.ts` |
+| Pickers | `ai-agent-ui.ts` |
+| Open a row / press a button | `ai-agent-screen-actions.ts` |
 | Database column changes | `api-server/src/migrate-drizzle-columns.ts` + `lib/db/src/schema/` |
 | Tool RBAC | `agent-rbac.ts` |
 

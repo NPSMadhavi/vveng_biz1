@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { sanitizePageCatalog, extraPagePromptLines } from "../lib/veda-page-catalog";
+import { sanitizePageCatalog, extraPagePromptLines } from "../lib/ai-agent-page-catalog";
 import express from "express";
 import {
   db, invoicesTable, quotationsTable, customersTable, stockItemsTable,
@@ -7,20 +7,20 @@ import {
   vendorInvoicesTable, grnTable, pool,
 } from "@workspace/db";
 import { eq, and, ilike, or, desc, SQL, ne } from "drizzle-orm";
-import { answerCardQuestion, answerRecordQuestion, cardMetricKey, guardModelText, metricAnswer, unavailable } from "../lib/veda-metric-answer.js";
+import { answerCardQuestion, answerRecordQuestion, cardMetricKey, guardModelText, metricAnswer, unavailable } from "../lib/ai-agent-metric-answer.js";
 import { metricFunctions } from "../services/metrics.js";
-import { metricPage, showForTool, type ShowTarget } from "../lib/veda-show.js";
-import { directVedaRequest, vedaResultMessage } from "../lib/veda-routing.js";
+import { metricPage, showForTool, type ShowTarget } from "../lib/ai-agent-show.js";
+import { directVedaRequest, vedaResultMessage } from "../lib/ai-agent-routing.js";
 import {
   executeCountRecords,
   executeQueryMetric,
   executeListRecords,
   executeGetRecord,
   executeSearchRecords,
-} from "../lib/veda-data-tools.js";
-import { buildVedaSystemPrompt, vedaOperatingContractBlock } from "../lib/veda-system-prompt.js";
-import { getCompanyAssistant } from "../lib/ai-assistant.js";
-import { fuzzyRankRecords, stripNameQueryFiller } from "../lib/veda-name-search.js";
+} from "../lib/ai-agent-data-tools.js";
+import { buildVedaSystemPrompt, vedaOperatingContractBlock } from "../lib/ai-agent-system-prompt.js";
+import { canonicalAssistantText, getCompanyAssistant, type AssistantConfig } from "../lib/ai-assistant.js";
+import { fuzzyRankRecords, stripNameQueryFiller } from "../lib/ai-agent-name-search.js";
 import { openai, getAssistantChat } from "@workspace/integrations-openai-ai-server";
 import {
   getTtsBreakerState,
@@ -34,18 +34,18 @@ import {
   vedaSpeak,
   vedaTranscribe,
   type TtsFailReason,
-} from "../lib/veda-gateway.js";
-import { prepareSpeechChunks } from "../lib/veda-speech-normalize.js";
+} from "../lib/ai-agent-gateway.js";
+import { prepareSpeechChunks } from "../lib/ai-agent-speech-normalize.js";
 import {
   getEntity,
   listPathForKey,
   openRecordPath,
   rewritePathForMode,
-} from "../lib/veda-entity-registry.js";
-import { canAccessEntity, loadCompanyTxnMode } from "../lib/veda-access.js";
-import { customerReceivablesForName } from "../lib/veda-customer-ar.js";
-import { tryDeterministicReadTurn, TIMESHEETS_UNAVAILABLE as TIMESHEETS_MSG } from "../lib/veda-deterministic-turn.js";
-import { focusPromptLine, parseFocusHint, resolveFocus, tryRecordFocusTurn } from "../lib/veda-record-focus.js";
+} from "../lib/ai-agent-entity-registry.js";
+import { canAccessEntity, loadCompanyTxnMode } from "../lib/ai-agent-access.js";
+import { customerReceivablesForName } from "../lib/ai-agent-customer-ar.js";
+import { tryDeterministicReadTurn, TIMESHEETS_UNAVAILABLE as TIMESHEETS_MSG } from "../lib/ai-agent-deterministic-turn.js";
+import { focusPromptLine, parseFocusHint, resolveFocus, tryRecordFocusTurn } from "../lib/ai-agent-record-focus.js";
 import { isAgentEngineConfigured, runAgentEngine } from "../lib/agent-engine-client.js";
 import {
   agentEngineSystemAddon,
@@ -55,7 +55,7 @@ import {
   publicAgentEngineFailure,
   shouldRouteToAgentEngine,
   type VedaIntent,
-} from "../lib/veda-agent-route.js";
+} from "../lib/ai-agent-agent-route.js";
 import { speechToText, ensureCompatibleFormat } from "@workspace/integrations-openai-ai-server/audio";
 import { nextDocNumber } from "../lib/running-numbers.js";
 import { adjustItemStockInWarehouse, resolveWarehouseId } from "../lib/inventory-service.js";
@@ -69,21 +69,21 @@ import {
   permissionContextBlock,
   type AgentAuthContext,
 } from "../lib/agent-rbac.js";
-import { handleUiDesignTurn } from "../lib/veda-ui-sandbox.js";
-import { isUiDesignRequest } from "../lib/veda-ui-intent.js";
-import { rememberTurnAsync } from "../lib/veda-memory-vectors.js";
-import { listConversation, saveConversationMessages } from "../lib/veda-conversation-log.js";
-import { VedaOrchestrator } from "../lib/veda-orchestrator.js";
-import { recordUiAck, awaitUiAck } from "../lib/veda-ui-ack.js";
-import { capturePageScreenshot, assertSelectorOnUrl } from "../lib/veda-browser-verify.js";
+import { handleUiDesignTurn } from "../lib/ai-agent-ui-sandbox.js";
+import { isUiDesignRequest } from "../lib/ai-agent-ui-intent.js";
+import { rememberTurnAsync } from "../lib/ai-agent-memory-vectors.js";
+import { listConversation, saveConversationMessages } from "../lib/ai-agent-conversation-log.js";
+import { VedaOrchestrator } from "../lib/ai-agent-orchestrator.js";
+import { recordUiAck, awaitUiAck } from "../lib/ai-agent-ui-ack.js";
+import { capturePageScreenshot, assertSelectorOnUrl } from "../lib/ai-agent-browser-verify.js";
 import {
   syncFormSessionFromClient,
   applyUtteranceToFormSession,
   formatFormSessionForPrompt,
   markFormPendingConfirmation,
   type ClientFormSnapshot,
-} from "../lib/veda-form-session.js";
-import { classifyFormUtterance } from "../lib/veda-form-intent.js";
+} from "../lib/ai-agent-form-session.js";
+import { classifyFormUtterance } from "../lib/ai-agent-form-intent.js";
 
 const router: IRouter = Router();
 router.use(express.json({ limit: "50mb" }));
@@ -725,7 +725,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "closeDialog",
-      description: "Close ONLY the top-most open dialog, popup, picker, or drawer (e.g. customer picker). Do NOT leave the form page and do NOT close the Veda panel.",
+      description: "Close ONLY the top-most open dialog, popup, picker, or drawer (e.g. customer picker). Do NOT leave the form page and do NOT close the assistant panel.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -733,7 +733,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "cancelForm",
-      description: "Leave/cancel the current form page and return to its parent list page (e.g. /invoices/new -> /invoices). Pass confirmedDiscard=true only after the user confirms discarding unsaved changes. NEVER use for 'go back' and NEVER close the Veda panel.",
+      description: "Leave/cancel the current form page and return to its parent list page (e.g. /invoices/new -> /invoices). Pass confirmedDiscard=true only after the user confirms discarding unsaved changes. NEVER use for 'go back' and NEVER close the assistant panel.",
       parameters: {
         type: "object",
         properties: {
@@ -746,7 +746,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "closePanel",
-      description: "Close ONLY the Veda assistant side panel. Use ONLY when the user explicitly names Veda, the panel, the chat, or the assistant (e.g. 'close Veda', 'close the panel', 'close chat', 'hide assistant'). NEVER use for 'close the form' or 'cancel'.",
+      description: "Close ONLY the assistant side panel. Use ONLY when the user explicitly names the assistant (by its configured name), the panel, or the chat (e.g. 'close <assistant name>', 'close the panel', 'close chat', 'hide assistant'). NEVER use for 'close the form' or 'cancel'.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -1345,6 +1345,11 @@ function looksLikeTimesheetsRequest(name: string, args: any, _currentPath?: stri
   return /\btimesheets?\b|\btimeshh/.test(blob);
 }
 
+/** The company's assistant name for audit notes written on its behalf (e.g. stock adjustments). */
+async function assistantNameFor(companyId: number): Promise<string> {
+  try { return (await getCompanyAssistant(companyId)).agentName || "Veda"; } catch { return "Veda"; }
+}
+
 async function executeTool(
   name: string,
   args: any,
@@ -1653,7 +1658,7 @@ async function executeTool(
               warehouseId: targetWarehouseId,
               newTotalQty: openingQty,
               userId,
-              reference: "Opening stock (created by Veda)",
+              reference: `Opening stock (created by ${await assistantNameFor(companyId)})`,
             });
           } catch {
             // non-fatal
@@ -1671,7 +1676,7 @@ async function executeTool(
             purchasePrice,
             effectiveDate: ymd,
             sourceType: "item_master",
-            notes: "Opening purchase cost (created by Veda)",
+            notes: `Opening purchase cost (created by ${await assistantNameFor(companyId)})`,
             userId,
             updateMasterPrice: false,
           });
@@ -1758,7 +1763,7 @@ async function executeTool(
               warehouseId: targetWarehouseId,
               newTotalQty: Number(fields.stockQty) || 0,
               userId,
-              reference: "Stock quantity updated by Veda",
+              reference: `Stock quantity updated by ${await assistantNameFor(companyId)}`,
             });
           } catch {
             await db.update(stockItemsTable)
@@ -1782,7 +1787,7 @@ async function executeTool(
             purchasePrice: Number(fields.purchasePrice),
             effectiveDate: ymd,
             sourceType: "item_master",
-            notes: "Cost update by Veda",
+            notes: `Cost update by ${await assistantNameFor(companyId)}`,
             userId,
             updateMasterPrice: false,
           });
@@ -3471,7 +3476,17 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const writeShow = () => {
     if (show && !screenMoved) res.write(`data: ${JSON.stringify({type:"show", ...show})}\n\n`);
   };
-  const question = String([...messages].reverse().find(m=>m?.role==="user")?.content || "");
+  // The company's own assistant name (Settings → AI Assistant). Loaded once, before any fast path.
+  let assistantConfig: Pick<AssistantConfig, "agentName" | "aliases"> = { agentName: "Veda", aliases: [] };
+  try {
+    const cfg = await getCompanyAssistant(companyId);
+    assistantConfig = { agentName: cfg.agentName || "Veda", aliases: cfg.aliases || [] };
+  } catch { /* keep the default name */ }
+  const assistantName = assistantConfig.agentName;
+  // What the user typed/said, kept as-is for memory and the model.
+  const rawQuestion = String([...messages].reverse().find(m=>m?.role==="user")?.content || "");
+  // For the built-in command matchers: "Nova, show customers" / "close Nova" read like the built-in wake word.
+  const question = canonicalAssistantText(rawQuestion, assistantConfig);
   const turnId = String(bodyRequestId || req.headers["x-request-id"] || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   let _doneSent = false;
   const emitDoneOnce = () => {
@@ -3497,7 +3512,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       userId,
       sessionId: String(agentSessionId || ""),
       kind: "turn",
-      user: question.slice(0, 4000),
+      user: rawQuestion.slice(0, 4000),
       assistant: String(assistantText || "").slice(0, 8000),
       tools,
       path: String(currentPath || ""),
@@ -3544,7 +3559,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const focusTurn = await tryRecordFocusTurn(
     lastQuestionClause(spokenUtterance(question)), viewer, messages, verifiedFocusRaw,
   ).catch((err) => {
-    req.log?.warn?.({ err: err?.message }, "[veda-record-focus] failed");
+    req.log?.warn?.({ err: err?.message }, "[ai-agent-record-focus] failed");
     return null;
   });
   if (focusTurn) {
@@ -3751,7 +3766,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       userId,
       sessionId: String(agentSessionId || ""),
       kind: "turn",
-      user: question.slice(0, 4000),
+      user: rawQuestion.slice(0, 4000),
       assistant: String(assistantText || "").slice(0, 8000),
       tools,
       path: String(currentPath || ""),
@@ -3760,12 +3775,6 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath));
 
-  let assistantName = "Veda";
-  try {
-    assistantName = (await getCompanyAssistant(companyId)).agentName || "Veda";
-  } catch {
-    assistantName = "Veda";
-  }
   const extraPages = extraPagePromptLines(pageCatalog, Object.values(NAV_KEY_TO_PATH));
   const systemPrompt = `${vedaOperatingContractBlock(assistantName)}
 
@@ -3863,7 +3872,7 @@ ${extraPages}` : ""}
 
 ### Opening profiles / records (no confirmation loop)
 - "open/view/show/display the profile/details/payroll" for a person/record already found, or "yes" after you offered to open → call openRecord(entity, id, mode="view") immediately. For payroll records/details, use entity="payroll". Do NOT ask again, and do NOT list department mates instead.
-- Never claim "I cannot open a payroll record directly" or that a module lacks an open form — Veda has full access to open payroll, employee, customer, vendor, and document records/dialogs via openRecord and openForm.
+- Never claim "I cannot open a payroll record directly" or that a module lacks an open form — ${assistantName} has full access to open payroll, employee, customer, vendor, and document records/dialogs via openRecord and openForm.
 - First request like "view Madhavi's profile": searchEmployees → if 1 clear match, openRecord right away; if 2+, list them once and wait for which one — then open on the next turn.
 - Never answer a profile-open request by asking another clarifying question when you already named one person.
 

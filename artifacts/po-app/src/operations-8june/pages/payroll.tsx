@@ -3,7 +3,7 @@ import { employeeActiveInWorkingYear, isoInBounds } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
-import { useVedaActions } from "@/hooks/useVedaActions";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ManagementTableCard, ManagementTableContainer, ManagementEmptyState, ManagementPageHeader, ManagementToolbarRow } from "@/operations-8june/components/layout/ManagementPageUI";
 import { usePagination } from "@/hooks/use-pagination";
@@ -664,7 +664,7 @@ export default function PayrollPage() {
     return true;
   };
 
-  useVedaActions({
+  useAiAgentActions({
     viewPayroll: (id, name) => openPayrollForVeda(id, name, "view"),
     editPayroll: (id, name) => openPayrollForVeda(id, name, "edit"),
   });

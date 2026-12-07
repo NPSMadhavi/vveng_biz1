@@ -25,7 +25,7 @@ import { generateVendorInvoice_PDF } from "@/lib/pdf";
 import { fmtDate } from "@/lib/utils";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { BankAccountField } from "@/components/bank-account-field";
 import { calcViLineAmount, stripHtml } from "@/lib/vendor-invoice-items";
@@ -84,7 +84,7 @@ export default function VendorInvoiceView() {
     setLocation(withReturnTo(base));
   };
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: openEdit,
     onPreview: () => setPreviewOpen(true),
     onDownload: () => setPreviewOpen(true),

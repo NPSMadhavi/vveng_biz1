@@ -7,18 +7,18 @@ import {
   isInfraMonitorIntent,
   publicAgentEngineFailure,
   shouldRouteToAgentEngine,
-} from "../artifacts/api-server/src/lib/veda-agent-route.ts";
+} from "../artifacts/api-server/src/lib/ai-agent-agent-route.ts";
 import {
   detectSpeechLang,
   getSpeechVoicePrefs,
   shouldAcceptTranscript,
   voiceStateLabel,
-} from "../artifacts/po-app/src/lib/veda-voice.ts";
+} from "../artifacts/po-app/src/lib/ai-agent-voice.ts";
 import { AgentEngineError } from "../artifacts/api-server/src/lib/agent-engine-client.ts";
-import { parseGoalHeuristic, planFromGoal } from "../artifacts/api-server/src/lib/veda-goal.ts";
-import { buildToolRegistry, validateToolArgs } from "../artifacts/api-server/src/lib/veda-tool-registry.ts";
-import { verifyTaskOutcome } from "../artifacts/api-server/src/lib/veda-verify.ts";
-import { observeToolResult } from "../artifacts/api-server/src/lib/veda-observe.ts";
+import { parseGoalHeuristic, planFromGoal } from "../artifacts/api-server/src/lib/ai-agent-goal.ts";
+import { buildToolRegistry, validateToolArgs } from "../artifacts/api-server/src/lib/ai-agent-tool-registry.ts";
+import { verifyTaskOutcome } from "../artifacts/api-server/src/lib/ai-agent-verify.ts";
+import { observeToolResult } from "../artifacts/api-server/src/lib/ai-agent-observe.ts";
 
 assert.equal(classifyIntent("Check GPU usage"), "infra_monitor");
 assert.equal(classifyIntent("What about temperature?"), "infra_monitor");

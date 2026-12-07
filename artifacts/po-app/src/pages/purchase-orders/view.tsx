@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { ManpowerCustomerBillingRatesViewCard } from "@/components/manpower-quotation-fields";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -94,7 +94,7 @@ export default function PurchaseOrderView() {
     query: { queryKey: getGetPurchaseOrderQueryKey(id), enabled: !!id }
   });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       if (!id) return;
       setLocation(`/purchase-orders/${id}/edit`);

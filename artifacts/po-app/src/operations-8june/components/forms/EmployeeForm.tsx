@@ -52,9 +52,9 @@ import {
 } from "@/operations-8june/components/forms/FormModalShell";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/contexts/auth-context";
-import { useVedaFormFill, clearVedaFormFillQueue } from "@/hooks/useVedaFormFill";
-import { useVedaForm, type VedaFormFieldMeta } from "@/hooks/useVedaForm";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill, clearVedaFormFillQueue } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentForm, type VedaFormFieldMeta } from "@/hooks/useAiAgentForm";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 
 const EMPLOYEE_VEDA_FIELDS: VedaFormFieldMeta[] = [
   { name: "employeeId", label: "Employee ID", type: "text", required: true, ask: "What's the employee ID?" },
@@ -350,8 +350,8 @@ export default function EmployeeForm({
   });
 
   // Let Veda fill fields live on the open employee form
-  useVedaFormFill(form);
-  useVedaForm("employee-form", form, EMPLOYEE_VEDA_FIELDS);
+  useAiAgentFormFill(form);
+  useAiAgentForm("employee-form", form, EMPLOYEE_VEDA_FIELDS);
 
   const autoFilledEmpIdRef = useRef<string>("");
   const { data: companySettings } = useQuery<any>({
@@ -641,7 +641,7 @@ export default function EmployeeForm({
     [toast]
   );
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       void form.handleSubmit(onSubmit, onInvalid)();
     },

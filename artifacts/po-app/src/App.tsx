@@ -21,7 +21,7 @@ import SelectCompany from "@/pages/select-company/index";
 // ── Route-level lazy bundles ───────────────────────────────────────────────
 const SuperAdminPage = lazy(() => import("@/pages/superadmin"));
 const Dashboard = lazy(() => import("@/pages/dashboard"));
-const VedaPreviewPage = lazy(() => import("@/pages/veda-preview"));
+const VedaPreviewPage = lazy(() => import("@/pages/ai-agent-preview"));
 
 const PurchaseOrderList = lazy(() => import("@/pages/purchase-orders/list"));
 const PurchaseOrderNew  = lazy(() => import("@/pages/purchase-orders/new"));
@@ -417,7 +417,7 @@ function Router() {
           <Route path="/">{() => <SmartHomeRedirect />}</Route>
 
           <Route path="/dashboard">{() => <ProtectedRoute component={Dashboard} module="dashboard" />}</Route>
-          <Route path="/veda-preview">{() => <ProtectedRoute component={VedaPreviewPage} />}</Route>
+          <Route path="/ai-agent-preview">{() => <ProtectedRoute component={VedaPreviewPage} />}</Route>
 
           {/* Operations */}
           <Route path="/assets/new">{() => <ProtectedRoute component={AssetNewPage} module="assets" />}</Route>

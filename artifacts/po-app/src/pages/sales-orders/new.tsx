@@ -21,8 +21,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { Trash2, Save, Eye, Lock, Plus, Layers, AlignLeft, AlignCenter, Upload, Copy, Package, ArrowLeft, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generateSalesOrder_PDF } from "@/lib/pdf";
@@ -136,7 +136,7 @@ export default function SalesOrderNew() {
       items: [{ type: "item" as const, sectionLabel: "", sectionAlign: "left" as const, partNumber: "", description: "", qty: 1, hours: "", uom: isManpower ? "Hourly" : "", unitPrice: 0, discount: 0, isFoc: false, itemImage: "" }],
     },
   });
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   const appliedDefaultGst = useRef(false);
   useEffect(() => {
@@ -520,7 +520,7 @@ export default function SalesOrderNew() {
     window.dispatchEvent(new CustomEvent("veda:form-action-error", { detail: { message: msg } }));
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit((v) => doSubmit(v, false), onFormInvalid)(); },
     onPreview: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },
     onDownload: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },

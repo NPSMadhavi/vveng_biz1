@@ -18,8 +18,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { Trash2, Save, Eye, Lock, Package, Plus, Layers, AlignLeft, AlignCenter, FileInput, ArrowLeft, Upload, X } from "lucide-react";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
 import { cn } from "@/lib/utils";
@@ -113,7 +113,7 @@ export default function ProformaInvoiceNew() {
     },
   });
   // Veda: let the assistant fill this form like a user would.
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   const appliedDefaultGst = useRef(false);
   useEffect(() => {
@@ -318,7 +318,7 @@ export default function ProformaInvoiceNew() {
     });
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit((v) => doSubmit(v, false), onFormInvalid)(); },
     onPreview: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },
     onDownload: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },

@@ -20,8 +20,8 @@ import { DirectoryPickerButton } from "@/components/directory-picker-button";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { Trash2, Save, Eye, Lock, Plus, FileInput, Package, ArrowLeft, X, Upload } from "lucide-react";
 import { StockItemPickerDialog, type StockItemSelection } from "@/components/stock-item-picker-dialog";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
@@ -80,7 +80,7 @@ export default function DeliveryOrderNew() {
       items: [{ partNumber: "", description: "", qty: 1, uom: "", itemImage: "", serialNumbers: "" }],
     },
   });
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   const { fields, append, remove } = useFieldArray({ control: form.control, name: "items" });
   const createMutation = useCreateDeliveryOrder();
@@ -174,7 +174,7 @@ export default function DeliveryOrderNew() {
     });
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit((v) => onSubmit(v, false), onFormInvalid)(); },
     onPreview: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },
     onDownload: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },

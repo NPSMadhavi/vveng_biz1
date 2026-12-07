@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useGetSettings, getGetSettingsQueryKey } from "@workspace/api-client-react";
 import { previewRunningNumber } from "@/lib/running-number";
 import { apiRequest, parseApiResponse } from "@/operations-8june/lib/queryClient";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -665,7 +665,7 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
     values: editFormValues,
   });
 
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   useEffect(() => {
     if (!isEditMode && nextAssetTag) {

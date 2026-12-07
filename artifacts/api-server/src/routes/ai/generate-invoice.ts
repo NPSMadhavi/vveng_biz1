@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { isVedaGatewayConfigured, publicAiError, vedaChat } from "../../lib/veda-gateway.js";
+import { isVedaGatewayConfigured, publicAiError, vedaChat } from "../../lib/ai-agent-gateway.js";
 
 const router = Router();
 

@@ -23,8 +23,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { Trash2, Save, Eye, Lock, Package, Plus, Layers, AlignLeft, AlignCenter, Upload, Sparkles, FileInput, ArrowLeft, X, AlertTriangle, RefreshCw } from "lucide-react";
 import { ImportFromPODialog } from "@/components/import-from-po-dialog";
 import type { InvoiceImportItem } from "@/components/import-from-po-dialog";
@@ -219,7 +219,7 @@ export default function InvoiceNew() {
     },
   });
 
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   const appliedDefaultGst = useRef(false);
   useEffect(() => {
@@ -1065,7 +1065,7 @@ export default function InvoiceNew() {
     });
   }
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => { void form.handleSubmit((v) => onSubmit(v, false))(); },
     onPreview: () => { void form.handleSubmit((v) => onSubmit(v, true))(); },
     onDownload: () => { void form.handleSubmit((v) => onSubmit(v, true))(); },

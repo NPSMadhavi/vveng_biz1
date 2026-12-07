@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 import { devApiProxy } from "../../scripts/dev-api-proxy.mjs";
-import { vedaPageCatalog } from "./scripts/veda-page-catalog.mjs";
+import { vedaPageCatalog } from "./scripts/ai-agent-page-catalog.mjs";
 
 const rawPort = process.env.PORT;
 const isBuild = process.env.NODE_ENV === "production" || process.argv.includes("build");

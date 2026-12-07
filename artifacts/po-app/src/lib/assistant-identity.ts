@@ -12,7 +12,12 @@ export type AssistantIdentity = {
 const VEDA_ALIASES = [
   "veda", "veeda", "vida", "vita", "veta", "veja", "beda", "vetta", "weda", "weeder",
   "veeder", "vader", "vedaah", "vedaa", "vedas", "vedha", "veyda", "veida", "vada", "wada",
+  // A soft, once-said "Veda" often comes back as these.
+  "beeda", "bheda", "wayda",
 ];
+
+/** Ordinary words a quiet "Veda" is heard as: a wake only when said on their own. */
+const VEDA_BARE_ONLY_RE = /^(?:(?:hey|hi|hello|ok|okay)\s+)?(?:weather|whether|wait\s+a)(?:\s+(?:weather|whether))*$/i;
 
 export const DEFAULT_ASSISTANT: AssistantIdentity = {
   agentName: "Veda",
@@ -106,6 +111,7 @@ function wakePattern(identity: AssistantIdentity = current): RegExp {
 export function matchAssistantWake(raw: string, identity: AssistantIdentity = current): { hit: boolean; followOn?: string } {
   const t = String(raw || "").toLowerCase().replace(/[-_]/g, " ").replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return { hit: false };
+  if (identity.agentName.toLowerCase() === "veda" && VEDA_BARE_ONLY_RE.test(t)) return { hit: true };
   const re = wakePattern(identity);
   if (!re.test(t)) return { hit: false };
   re.lastIndex = 0;
@@ -114,6 +120,36 @@ export function matchAssistantWake(raw: string, identity: AssistantIdentity = cu
   const names = wakeTerms(identity).join("|");
   follow = follow.replace(new RegExp(`^(?:${names})\\s+`, "i"), "").trim();
   return { hit: true, followOn: follow.length > 1 ? follow : undefined };
+}
+
+/**
+ * For command matching only: the company's assistant name and its aliases become "veda", the
+ * word every built-in voice/command pattern listens for ("close Nova", "Nova stop",
+ * "Nova, open invoices"). What the user sees and hears keeps the real name.
+ */
+export function canonicalAssistantText(raw: string, identity: AssistantIdentity = current): string {
+  const text = String(raw || "");
+  if (!text || identity.agentName.trim().toLowerCase() === "veda") return text;
+  const terms = [identity.agentName, ...identity.aliases]
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .sort((a, b) => b.length - a.length)
+    .map((t) => escapeRe(t).replace(/[-_\s]+/g, "[-_\\s]*"));
+  if (!terms.length) return text;
+  const name = `(?:${terms.join("|")})(?![\\p{L}\\p{N}])`;
+  // Only where the user is addressing her: at the start ("Nova, open invoices", "hey Nova",
+  // "Nova Nova") and right after stop/close ("close Nova", "stop Nova"). Inside a sentence the
+  // name is data — "open customer Nova Tech" must keep "Nova".
+  const lead = new RegExp(`^(\\s*(?:(?:hey|hi|hello|ok|okay|yo|oye|please)[,\\s]+)*)${name}`, "iu");
+  let out = text;
+  for (let i = 0; i < 3 && lead.test(out); i++) {
+    out = out.replace(lead, "$1veda");
+    // "Nova Nova …": also swap a repeat right after the first
+    const again = new RegExp(`^(\\s*(?:(?:hey|hi|hello|ok|okay|yo|oye|please)[,\\s]+)*(?:veda[,.!?\\s]+)+)${name}`, "iu");
+    if (!again.test(out)) break;
+    out = out.replace(again, "$1veda");
+  }
+  return out.replace(new RegExp(`(\\b(?:stop|close|hide|minimi[sz]e)\\s+)${name}`, "giu"), "$1veda");
 }
 
 export function isAssistantWake(raw: string, identity: AssistantIdentity = current): boolean {

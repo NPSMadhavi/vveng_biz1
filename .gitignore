@@ -32,8 +32,8 @@ pnpm-lock.yaml
 !.vscode/extensions.json
 
 # Veda private holdout questions (not committed)
-artifacts/api-server/src/lib/__tests__/veda-b1-eval/holdout/
-!artifacts/api-server/src/lib/__tests__/veda-b1-eval/holdout/README.txt
+artifacts/api-server/src/lib/__tests__/ai-agent-b1-eval/holdout/
+!artifacts/api-server/src/lib/__tests__/ai-agent-b1-eval/holdout/README.txt
 artifacts/api-server/.veda-test-tenants.json
 artifacts/shared/
 

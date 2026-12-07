@@ -45,7 +45,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { CURRENCIES } from "@/lib/currencies";
 import { isInternationalParty } from "@/lib/countries";
 import { usePagination } from "@/hooks/use-pagination";
-import { useVedaActions } from "@/hooks/useVedaActions";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import {
   CustomerSupervisorsField,
   SupervisorCredentialsCreatedDialog,
@@ -244,7 +244,7 @@ export default function CustomersPage() {
 
   // Veda "open that customer": open its dialog by verified ID.
   // Returning false while the list is still loading makes Veda retry.
-  useVedaActions({
+  useAiAgentActions({
     viewCustomer: (id) => {
       const c = customersRef.current.find((x) => x.id === id);
       if (!c) return false;

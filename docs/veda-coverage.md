@@ -1,7 +1,7 @@
 # Veda coverage audit (Part B · step 1 → B1 in progress)
 
 **Scope:** audit + **B1 started** (entity registry, mode-aware routes, read tools, eval).  
-**Sources:** `artifacts/po-app/src/App.tsx`, `artifacts/po-app/src/components/layout/shell.tsx`, `artifacts/po-app/src/lib/veda-nav.ts`, `artifacts/api-server/src/lib/veda-data-tools.ts`, `artifacts/api-server/src/lib/veda-entity-registry.ts`, `artifacts/api-server/src/routes/agent.ts`, guided form libs, `veda-metric-answer.ts`.
+**Sources:** `artifacts/po-app/src/App.tsx`, `artifacts/po-app/src/components/layout/shell.tsx`, `artifacts/po-app/src/lib/ai-agent-nav.ts`, `artifacts/api-server/src/lib/ai-agent-data-tools.ts`, `artifacts/api-server/src/lib/ai-agent-entity-registry.ts`, `artifacts/api-server/src/routes/agent.ts`, guided form libs, `ai-agent-metric-answer.ts`.
 
 ### B1 measured eval (do not estimate)
 
@@ -161,7 +161,7 @@
 
 ## 2. Draft entity registry (proposed config shape)
 
-> **Implemented (B1):** `artifacts/api-server/src/lib/veda-entity-registry.ts` — mode-aware routes, aliases, `canNavigateEntity`, `openRecordPath`, `rewritePathForMode`.
+> **Implemented (B1):** `artifacts/api-server/src/lib/ai-agent-entity-registry.ts` — mode-aware routes, aliases, `canNavigateEntity`, `openRecordPath`, `rewritePathForMode`.
 
 ### 2.1 Schema (per entity)
 
@@ -288,7 +288,7 @@ type EntityRegistryEntry = {
 | table | `sales_orders` |
 | searchFields | so_number, customer_name, status |
 | defaultSort | `{ field: "so_number", dir: "desc" }` |
-| formFields | from `veda-guided-sales-order` (customer, dates, lines, …) |
+| formFields | from `ai-agent-guided-sales-order` (customer, dates, lines, …) |
 | metrics | — |
 
 #### purchase_orders

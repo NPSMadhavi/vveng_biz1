@@ -58,4 +58,4 @@ Per your spec:
 
 ## Part B
 
-Deferred until Part A fix lands. Will generate `docs/veda-coverage.md` from `App.tsx` + `veda-nav.ts` / sidebar.
+Deferred until Part A fix lands. Will generate `docs/veda-coverage.md` from `App.tsx` + `ai-agent-nav.ts` / sidebar.

@@ -14,8 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { Trash2, Save, Eye, Lock, Plus, Layers, ArrowLeft, FileInput, Package, Pencil } from "lucide-react";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
@@ -162,8 +162,8 @@ export default function CreditNoteEdit() {
     },
   });
   // Veda: let the assistant fill this form and press Save like a user would.
-  useVedaFormFill(form);
-  useVedaFormActions({ onSave: () => { void doSubmit(doc?.status === "confirmed" ? "confirmed" : "draft"); } });
+  useAiAgentFormFill(form);
+  useAiAgentFormActions({ onSave: () => { void doSubmit(doc?.status === "confirmed" ? "confirmed" : "draft"); } });
 
   const { fields, append, remove, replace } = useFieldArray({ control: form.control, name: "items" });
 

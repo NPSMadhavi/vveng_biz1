@@ -2,7 +2,7 @@ import { Router } from "express";
 import { createRequire } from "node:module";
 import multer from "multer";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { isVedaGatewayConfigured, vedaChat } from "../lib/veda-gateway.js";
+import { isVedaGatewayConfigured, vedaChat } from "../lib/ai-agent-gateway.js";
 
 const require = createRequire(import.meta.url);
 const { PDFParse } = require("pdf-parse") as {
@@ -135,7 +135,7 @@ function friendlyAiError(err: any): { status: number; error: string } | null {
     return {
       status: 503,
       error: isVedaGatewayConfigured()
-        ? "OpenAI credits are exhausted. PDF text extraction will use the Veda gateway — upload a text PDF, or use Excel (.xlsx). For scanned image/JPG imports, add OpenAI credits or convert the scan to a text PDF."
+        ? "OpenAI credits are exhausted. PDF text extraction will use the AI gateway — upload a text PDF, or use Excel (.xlsx). For scanned image/JPG imports, add OpenAI credits or convert the scan to a text PDF."
         : "AI credits are exhausted. Add credits at https://platform.openai.com/settings/organization/billing, or import line items from Excel (.xlsx) instead.",
     };
   }
@@ -287,7 +287,7 @@ router.post("/invoices/extract-po", upload.single("file"), async (req, res) => {
           req.log?.warn({ err: vedaErr }, "Veda extract-po failed; trying OpenAI fallback");
           if (!openaiReady) {
             return res.status(503).json({
-              error: vedaErr?.message || "Veda gateway extraction failed. Try Excel (.xlsx) import.",
+              error: vedaErr?.message || "AI gateway extraction failed. Try Excel (.xlsx) import.",
             });
           }
           try {

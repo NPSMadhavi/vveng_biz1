@@ -10,7 +10,7 @@ import { fmtDate } from "@/lib/utils";
 import { generateSalesOrder_PDF } from "@/lib/pdf";
 import { PdfPreviewModal, isSentToExternal } from "@/components/pdf-preview-modal";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { ManpowerCustomerBillingRatesViewCard } from "@/components/manpower-quotation-fields";
 import { useAuth } from "@/contexts/auth-context";
 import { useState } from "react";
@@ -142,7 +142,7 @@ export default function SalesOrderView() {
     query: { queryKey: getGetSettingsQueryKey() },
   });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       if (!id) return;
       setLocation(`/sales-orders/${id}/edit`);

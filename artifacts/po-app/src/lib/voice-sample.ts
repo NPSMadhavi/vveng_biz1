@@ -46,39 +46,91 @@ export async function recordVoiceSample(
   duration: number;
   rms: number;
 }> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const ctx = new AudioContext({ sampleRate: 16000 });
-  const source = ctx.createMediaStreamSource(stream);
-  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser cannot record audio.");
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (err: any) {
+    throw new Error(err?.name === "NotAllowedError"
+      ? "Microphone permission is blocked. Allow the microphone for this site and try again."
+      : "No microphone found. Connect a microphone and try again.");
+  }
+  // The device's own rate (forcing 16 kHz fails in some browsers); converted to 16 kHz below.
+  const ctx = new AudioContext();
   const chunks: Float32Array[] = [];
-  const started = performance.now();
-  const mute = ctx.createGain();
-  mute.gain.value = 0;
-  source.connect(processor);
-  processor.connect(mute);
-  mute.connect(ctx.destination);
-  processor.onaudioprocess = (event) => {
-    const data = event.inputBuffer.getChannelData(0);
-    chunks.push(new Float32Array(data));
-    onTick?.((performance.now() - started) / 1000, sampleRms(data));
-  };
-  await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-  processor.disconnect();
-  source.disconnect();
-  stream.getTracks().forEach((track) => track.stop());
-  await ctx.close();
+  try {
+    // Samples 2 and 3 start without a click: a new AudioContext then begins "suspended" and
+    // records nothing unless resumed.
+    if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    source.connect(processor);
+    processor.connect(mute);
+    mute.connect(ctx.destination);
+    const started = performance.now();
+    processor.onaudioprocess = (event) => {
+      const data = event.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(data));
+      onTick?.((performance.now() - started) / 1000, sampleRms(data));
+    };
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    processor.onaudioprocess = null;
+    processor.disconnect();
+    source.disconnect();
+  } finally {
+    stream.getTracks().forEach((track) => track.stop());
+  }
+  const rate = ctx.sampleRate;
+  await ctx.close().catch(() => undefined);
   const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const samples = new Float32Array(length);
+  const raw = new Float32Array(length);
   let offset = 0;
   for (const chunk of chunks) {
-    samples.set(chunk, offset);
+    raw.set(chunk, offset);
     offset += chunk.length;
   }
+  const samples = toRate16k(raw, rate);
   const duration = samples.length / 16000;
   const rms = sampleRms(samples);
-  if (duration < minSeconds) throw new Error("Recording is too short.");
-  if (rms < 0.008) throw new Error("Recording is silent. Speak closer to the microphone.");
+  if (duration < minSeconds) {
+    throw new Error(length === 0
+      ? "The microphone sent no audio. Check that no other app is using it, then try again."
+      : "Recording is too short.");
+  }
+  // Judge loudness on the speaking parts only: pauses in a 12 s sample pull the average down.
+  if (speechLevel(samples) < 0.01) throw new Error("Recording is silent. Speak closer to the microphone.");
   return { samples, wavBase64: encodeWavBase64(samples, 16000), duration, rms };
+}
+
+/** Average-free resample to 16 kHz (box filter + linear pick: fine for speech). */
+function toRate16k(x: Float32Array, rate: number): Float32Array {
+  if (!rate || rate === 16000) return x;
+  const ratio = rate / 16000;
+  const n = Math.floor(x.length / ratio);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(x.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += x[j];
+    out[i] = sum / (end - start);
+  }
+  return out;
+}
+
+/** RMS of the loudest 20% of 50 ms blocks — how loud the person spoke, ignoring pauses. */
+function speechLevel(x: Float32Array): number {
+  const block = 800;
+  const levels: number[] = [];
+  for (let i = 0; i + block <= x.length; i += block) levels.push(sampleRms(x.subarray(i, i + block)));
+  if (!levels.length) return sampleRms(x);
+  levels.sort((a, b) => b - a);
+  const top = levels.slice(0, Math.max(1, Math.floor(levels.length * 0.2)));
+  return top.reduce((a, b) => a + b, 0) / top.length;
 }
 
 let ringChunks: Float32Array[] = [];
@@ -87,7 +139,8 @@ let ringProcessor: ScriptProcessorNode | null = null;
 let ringSource: MediaStreamAudioSourceNode | null = null;
 let ringCtx: AudioContext | null = null;
 let ringStream: MediaStream | null = null;
-const RING_MAX = 16000 * 4;
+let ringRate = 16000;
+const RING_SECONDS = 4;
 
 /** Keep the last few seconds of microphone audio while voice listening is on. */
 export function startVoiceRing(): void {
@@ -98,14 +151,16 @@ export function startVoiceRing(): void {
       return;
     }
     ringStream = stream;
-    ringCtx = new AudioContext({ sampleRate: 16000 });
+    ringCtx = new AudioContext();
+    ringRate = ringCtx.sampleRate || 16000;
+    if (ringCtx.state === "suspended") void ringCtx.resume().catch(() => undefined);
     ringSource = ringCtx.createMediaStreamSource(stream);
     ringProcessor = ringCtx.createScriptProcessor(4096, 1, 1);
     ringProcessor.onaudioprocess = (event) => {
       const data = new Float32Array(event.inputBuffer.getChannelData(0));
       ringChunks.push(data);
       ringSamples += data.length;
-      while (ringSamples > RING_MAX && ringChunks.length > 1) {
+      while (ringSamples > ringRate * RING_SECONDS && ringChunks.length > 1) {
         ringSamples -= ringChunks[0].length;
         ringChunks.shift();
       }
@@ -132,8 +187,8 @@ export function stopVoiceRing(): void {
 }
 
 export function recentWavBase64(seconds = 2.4): string | null {
-  if (ringSamples < 16000 * 0.8) return null;
-  const need = Math.min(ringSamples, Math.floor(16000 * seconds));
+  if (ringSamples < ringRate * 0.8) return null;
+  const need = Math.min(ringSamples, Math.floor(ringRate * seconds));
   const samples = new Float32Array(need);
   let filled = 0;
   for (let i = ringChunks.length - 1; i >= 0 && filled < need; i--) {
@@ -142,8 +197,9 @@ export function recentWavBase64(seconds = 2.4): string | null {
     samples.set(chunk.subarray(chunk.length - take), need - filled - take);
     filled += take;
   }
-  if (sampleRms(samples) < 0.008) return null;
-  return encodeWavBase64(samples, 16000);
+  const clip = toRate16k(samples, ringRate);
+  if (speechLevel(clip) < 0.01) return null;
+  return encodeWavBase64(clip, 16000);
 }
 
 export async function captureVerifyClip(): Promise<string | null> {

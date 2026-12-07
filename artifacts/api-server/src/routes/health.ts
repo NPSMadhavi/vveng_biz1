@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { HealthCheckResponse } from "@workspace/api-zod";
-import { isTtsCircuitOpen, isVedaGatewayConfigured, probeTtsEngines } from "../lib/veda-gateway.js";
+import { isTtsCircuitOpen, isVedaGatewayConfigured, probeTtsEngines } from "../lib/ai-agent-gateway.js";
 
 const router: IRouter = Router();
 

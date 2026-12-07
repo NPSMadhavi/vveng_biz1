@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { ArrowLeft, Plus, Trash2, Receipt, Paperclip, X, FileImage, Upload, Users } from "lucide-react";
 import { formatCurrency as formatCurrencySafe } from "@/lib/currencies";
 
@@ -187,7 +187,7 @@ export default function VoucherEdit() {
     onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       mutation.mutate();
     },

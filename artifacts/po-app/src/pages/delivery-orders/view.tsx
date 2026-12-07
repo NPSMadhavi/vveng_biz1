@@ -9,7 +9,7 @@ import { fmtDate } from "@/lib/utils";
 import { generateDO_PDF } from "@/lib/pdf";
 import { PdfPreviewModal, isSentToExternal } from "@/components/pdf-preview-modal";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -37,7 +37,7 @@ export default function DeliveryOrderView() {
     query: { queryKey: getGetDeliveryOrderQueryKey(id), enabled: !!id },
   });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       if (!id) return;
       setLocation(`/delivery-orders/${id}/edit`);

@@ -122,7 +122,7 @@ export default function OrganizationsSitesPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/organizations", selectedCompany?.id] });
       setOrgModal({ open: false, editing: null });
-      toast({ title: orgModal.editing ? "Customer updated" : "Customer created" });
+      toast({ title: orgModal.editing ? "Organization updated" : "Organization created" });
     },
     onError: (e: any) => toast({ title: e.message, variant: "destructive" }),
   });
@@ -132,7 +132,7 @@ export default function OrganizationsSitesPage() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["/api/organizations", selectedCompany?.id] });
       if (selectedOrg?.id === id) setSelectedOrg(null);
-      toast({ title: "Customer deleted" });
+      toast({ title: "Organization deleted" });
     },
     onError: (e: any) => toast({ title: e.message, variant: "destructive" }),
   });
@@ -226,7 +226,7 @@ export default function OrganizationsSitesPage() {
               onClick={() => setOrgModal({ open: true, editing: null })}
             >
               <Plus className="h-4 w-4" />
-              New customer
+              New organization
             </Button>
             <Button
               className="bg-[#1a73e8] hover:bg-[#1557b0] text-white gap-1.5 font-medium"
@@ -612,7 +612,7 @@ function OrgModal({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle>{editing ? "Edit customer" : "New customer"}</DialogTitle>
+          <DialogTitle>{editing ? "Edit organization" : "New organization"}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="grid grid-cols-2 gap-3">

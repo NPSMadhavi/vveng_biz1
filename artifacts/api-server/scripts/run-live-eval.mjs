@@ -11,8 +11,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { B1_FIXTURES } from "../src/lib/__tests__/veda-b1-eval/fixtures.ts";
-import { B3_FIXTURES } from "../src/lib/__tests__/veda-b1-eval/fixtures-b3.ts";
+import { B1_FIXTURES } from "../src/lib/__tests__/ai-agent-b1-eval/fixtures.ts";
+import { B3_FIXTURES } from "../src/lib/__tests__/ai-agent-b1-eval/fixtures-b3.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function loadEnv() {

@@ -1,6 +1,6 @@
 import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
-import { useVedaActions } from "@/hooks/useVedaActions";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import {
   ManagementPageHeader,
   ManagementTableCard,
@@ -110,7 +110,7 @@ export default function EmployeesPage() {
     setCredentialsEmployee(emp);
   };
 
-  useVedaActions({
+  useAiAgentActions({
     viewEmployee: handleViewEmployee,
     editEmployee: handleEditEmployee,
     credentialsEmployee: (id) => {

@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import {companyDbContext} from "@workspace/db";
 import router from "../artifacts/api-server/src/routes/dashboard.ts";
-import {executeQueryMetric} from "../artifacts/api-server/src/lib/veda-data-tools.ts";
-import {answerCardQuestion,guardModelText,unavailable} from "../artifacts/api-server/src/lib/veda-metric-answer.ts";
+import {executeQueryMetric} from "../artifacts/api-server/src/lib/ai-agent-data-tools.ts";
+import {answerCardQuestion,guardModelText,unavailable} from "../artifacts/api-server/src/lib/ai-agent-metric-answer.ts";
 const adminAuth = {userId:1,companyId:1,isAdmin:true,role:"admin",modules:[],permissions:[]};
 import {resolveMetricPeriodRange} from "../artifacts/api-server/src/services/metrics.ts";
-import {currencyEcho,speakCurrency} from "../artifacts/po-app/src/lib/veda-money.ts";
+import {currencyEcho,speakCurrency} from "../artifacts/po-app/src/lib/ai-agent-money.ts";
 
 const url = new URL(process.env.DATABASE_URL);
 assert(["localhost","127.0.0.1"].includes(url.hostname));

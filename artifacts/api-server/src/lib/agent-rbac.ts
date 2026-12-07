@@ -357,7 +357,7 @@ export function authorizeTool(
   if (name.toLowerCase().includes("delete") || String(args?.action || "").toLowerCase() === "delete") {
     return {
       denied: true,
-      error: "Delete actions are disabled. Veda has full access except delete.",
+      error: "Delete actions are disabled. The assistant has full access except delete.",
     };
   }
   if (name === "getCompanySettings") {

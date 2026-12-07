@@ -33,7 +33,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Calculator, FileText, DollarSign, CheckCircle, Clock, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { apiRequest, queryClient } from "@/operations-8june/lib/queryClient";
 import { classifyEarningKey, splitEarnings } from "@/operations-8june/lib/payroll-earnings";
 
@@ -148,7 +148,7 @@ export function PayrollRecordForm({ isOpen, onClose, record }: PayrollRecordForm
     },
   });
   // Veda: let the assistant fill this form like a user would.
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   const createMutation = useMutation({
     mutationFn: async (data: PayrollRecordFormData) => {

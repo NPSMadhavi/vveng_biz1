@@ -115,7 +115,7 @@ import { BankAccountField } from "@/components/bank-account-field";
 import { useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateInventoryQueries } from "@/lib/invalidate-inventory";
-import { useVedaFormActions } from "@/hooks/useVedaFormActions";
+import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -264,7 +264,7 @@ export default function InvoiceView() {
     query: { queryKey: getGetSettingsQueryKey() },
   });
 
-  useVedaFormActions({
+  useAiAgentFormActions({
     onSave: () => {
       if (!id) return;
       setLocation(withReturnTo(`/invoices/${id}/edit`));

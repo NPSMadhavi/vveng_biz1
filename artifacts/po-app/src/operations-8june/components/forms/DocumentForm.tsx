@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { insertEmployeeDocumentSchema, documentTypeEnum, type Employee } from "@shared/schema";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaFormFill } from "@/hooks/useVedaFormFill";
+import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/operations-8june/lib/queryClient";
 import {
@@ -88,7 +88,7 @@ export default function DocumentForm({
     },
   });
   // Veda: let the assistant fill this form like a user would.
-  useVedaFormFill(form);
+  useAiAgentFormFill(form);
 
   useEffect(() => {
     if (documentData) {

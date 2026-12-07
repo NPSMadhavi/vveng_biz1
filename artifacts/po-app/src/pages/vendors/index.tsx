@@ -25,7 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { useVedaActions } from "@/hooks/useVedaActions";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Plus, Edit2, Trash2, MapPin, Globe, Info, ChevronsUpDown, Check, ArrowLeft } from "lucide-react";
 import {
@@ -167,7 +167,7 @@ export default function VendorsPage() {
     openEdit(v);
     return true;
   };
-  useVedaActions({ viewVendor: openVendorById, editVendor: openVendorById });
+  useAiAgentActions({ viewVendor: openVendorById, editVendor: openVendorById });
 
   useEffect(() => {
     const onOpen = (e: Event) => {
