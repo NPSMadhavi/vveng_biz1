@@ -105,6 +105,9 @@ import {
   handlePickerUtterance,
   setPendingDestructiveControl,
 } from "@/lib/veda-ui";
+import { matchAssistantWake, getAssistantIdentity, getAssistantName } from "@/lib/assistant-identity";
+import { useAssistantName } from "@/contexts/ai-assistant-context";
+import { assertSpeakerForVoice } from "@/lib/speaker-gate";
 import {
   dispatchOptimisticGuidedFill,
   guidedAnswerHint,
@@ -1650,11 +1653,11 @@ function readSpeechOverride(): string | null {
   try { return localStorage.getItem("vedaSpeechLang"); } catch { return null; }
 }
 
-/** Fast wake acknowledgment — uses the same single Veda voice. */
+/** Fast wake acknowledgment — uses the company assistant name, not the login name. */
 function wakeGreeting(_fullName?: string | null): string {
-  // No name: login names ("madhuinfotech") are read oddly, and the mic heard them back as
-  // a command ("Matthew"), so Veda answered herself.
-  return "Hi, I'm here.";
+  // Login names ("madhuinfotech") are read oddly, and the mic heard them back as
+  // a command ("Matthew"), so the assistant answered herself.
+  return `Hi, ${getAssistantName()} here.`;
 }
 
 async function speakWakeGreeting(
@@ -2751,60 +2754,9 @@ function useVoice() {
 // Keep as a plain variable (not const) so HMR always refreshes it in place.
 // The hook reads it via a ref so stale useCallback closures always see the latest value.
 // Phonetic / STT variants of "Veda" and wake commands (including soft, slow, and Indian English accents)
-let WAKE_WORDS = /\b(wake\s*up(?:\s*veda)?|wake\s*veda|wake\s*up\s*agent|wake\s*agent|wake\s*up|wake|veda|veeda|vida|vita|veta|veja|beda|vetta|weda|weeder|veeder|vader|feder|fader|vedaah|vedaa|vedas|vedha|veyda|veida|beeda|bheda|vada|vaada|vadaa|wada|waada|weather|whether|wait\s*a|waiter|way\s*that|way\s*the|way\s*da|wayda|where\s*the|wear\s*the|veena|veera|video|beta|vee\s*da|ve\s*da|v\s*da|veda\s*ji|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|okay\s*veda|yo\s*veda|oye\s*veda|agent|the\s*agent|hey\s*agent|hi\s*agent|hello\s*agent|call\s*agent|call\s*the\s*agent|bizone|biz\s*one|hey\s*bizone|assistant|hey\s*assistant)\b/i;
-const WAKE_WORDS_REF = { current: WAKE_WORDS };
-WAKE_WORDS_REF.current = WAKE_WORDS;
-
-/** Normalize STT text and detect wake + optional follow-on command. */
+/** Wake word follows the company assistant name, not a hardcoded label. */
 function matchWakeUtterance(raw: string): { hit: boolean; followOn?: string } {
-  const t = String(raw || "")
-    .toLowerCase()
-    .replace(/[^\w\s']/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!t) return { hit: false };
-
-  // Explicit exact matches for wake commands without follow-on (including soft voice STT results)
-  if (/^(wake\s*up(\s*veda)?|wake\s*veda|wake\s*up\s*agent|wake\s*agent|wake\s*up|wake|v+e+d+a+|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|agent|hey\s*agent|hi\s*agent|hello\s*agent|vada|wada|weather|whether|wait\s*a|veeda+|vedaa|vida|wayda|way\s*da|we\s*da|weeda|vey\s*da|vay\s*da|vayda|vee+\s*da+|ve+\s*da+|ved\s*a+|veena|veera|video|beta|feda|feeda)$/i.test(t)
-    || /^(?:[vwb]+e+[iy]*[dt]+a+)$/i.test(t)) {
-    return { hit: true, followOn: undefined };
-  }
-
-  // Drop leading filler so "say veda" / "hey veda" / "ok veda" / "wake up veda" still wake
-  const strippedLead = t.replace(/^(hey|hi|ok|okay|please|um|uh|so|say|call|wake|wake\s+up|yo|oye|hello)\s+(the\s+)?/i, "").trim();
-  const candidates = [t, strippedLead].filter(Boolean);
-
-  for (const c of candidates) {
-    if (!WAKE_WORDS_REF.current.test(c)) continue;
-    // reset lastIndex in case flag quirks
-    WAKE_WORDS_REF.current.lastIndex = 0;
-    let followOn = c
-      .replace(WAKE_WORDS_REF.current, " ")
-      .replace(/^(hey|hi|ok|okay|please|um|uh|so|say|call|wake|wake\s+up|yo|oye|hello)\s+(the\s+)?/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    followOn = followOn.replace(/^(veda|agent|assistant)\s+/i, "").trim();
-    return { hit: true, followOn: followOn.length > 1 ? followOn : undefined };
-  }
-
-  // Single-token fast fuzzy check without heavy matrix loops
-  const tokens = [strippedLead.replace(/\s+/g, ""), ...strippedLead.split(/\s+/).filter(Boolean)];
-  for (const one of tokens) {
-    if (one.length < 3 || one.length > 8) continue;
-    const targets = ["veda", "veeda", "vida", "vada", "weda", "wada", "beta", "agent", "weather", "veena", "veera", "video"];
-    if (targets.some(target => target === one || (Math.abs(target.length - one.length) <= 1 && (target.includes(one) || one.includes(target))))) {
-      let followOn = strippedLead
-        .split(/\s+/)
-        .filter(w => w !== one && w.replace(/\s+/g, "") !== one)
-        .join(" ")
-        .replace(/^(hey|hi|ok|okay|please|um|uh|so|say|call|wake|wake\s+up|yo|oye|hello)\s+(the\s+)?/i, "")
-        .trim();
-      followOn = followOn.replace(/^(veda|agent|assistant)\s+/i, "").trim();
-      return { hit: true, followOn: followOn.length > 1 ? followOn : undefined };
-    }
-  }
-
-  return { hit: false };
+  return matchAssistantWake(raw);
 }
 
 function useWakeWord(
@@ -3327,6 +3279,7 @@ function AudioWave({ active = true, color = "bg-primary" }: { active?: boolean; 
 }
 
 export function AgentPanel() {
+  const assistantName = useAssistantName();
   const [open, setOpen] = useState(false);
   const vedaPanelRootRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -5241,18 +5194,32 @@ export function AgentPanel() {
         if (phase === "THINKING") setConvState("processing");
       },
       onWake: (followOn) => {
-        if (!convActiveRef.current) {
-          activateVedaImmediately(followOn);
-        } else if (followOn) {
-          enqueueRuntimeUtterance(followOn);
-        } else {
-          // Bare "veda" / "hey veda" while already in a session — re-greet (not chime-only)
-          activateVedaImmediately(undefined);
-        }
+        const identity = getAssistantIdentity();
+        if (!identity.continuousListening && !convActiveRef.current) return;
+        if (!identity.allowInterruptions && isSpeakingNow()) return;
+        const run = () => {
+          if (!convActiveRef.current) activateVedaImmediately(followOn);
+          else if (followOn) enqueueRuntimeUtterance(followOn);
+          else activateVedaImmediately(undefined);
+        };
+        if (identity.voiceAccessMode === "standard") run();
+        else void assertSpeakerForVoice().then((ok) => {
+          if (!ok) { setVoiceNotice("Unauthorized Speaker"); return; }
+          setVoiceNotice("Speaker Verified");
+          run();
+        });
       },
       onUtterance: (text) => {
-        if (convActiveRef.current) enqueueRuntimeUtterance(text);
-        else activateVedaImmediately(text);
+        const identity = getAssistantIdentity();
+        const run = () => {
+          if (convActiveRef.current) enqueueRuntimeUtterance(text);
+          else activateVedaImmediately(text);
+        };
+        if (identity.voiceAccessMode === "standard") run();
+        else void assertSpeakerForVoice().then((ok) => {
+          if (!ok) { setVoiceNotice("Unauthorized Speaker"); return; }
+          run();
+        });
       },
       onError: (code, message) => {
         setWakeError(code);
@@ -5271,14 +5238,15 @@ export function AgentPanel() {
   }, [activateVedaImmediately, enqueueRuntimeUtterance]);
 
   useEffect(() => {
-    if (!handsFree || !wakeSupported) {
+    const listeningOn = handsFree && wakeSupported && getAssistantIdentity().continuousListening;
+    if (!listeningOn) {
       if (!convActiveRef.current) stopVoiceRuntime();
       return;
     }
     if (!convActiveRef.current && !panelListening) {
       startVoiceRuntime({ session: false });
     }
-  }, [handsFree, wakeSupported, panelListening, convState]);
+  }, [handsFree, wakeSupported, panelListening, convState, assistantName]);
 
   const toggleHandsFree = useCallback(() => {
     const next = !handsFree;
@@ -5307,7 +5275,7 @@ export function AgentPanel() {
       if (!cancelled) {
         setVoiceGettingReady(false);
         if (!warm.agent && !warm.tts) {
-          setVoiceNotice("Veda services are slow to respond — answers may take a moment");
+          setVoiceNotice(`${getAssistantName()} services are slow to respond — answers may take a moment`);
         }
       }
     })();
@@ -6723,6 +6691,8 @@ export function AgentPanel() {
    * Returns false when Veda was not speaking.
    */
   const interruptSpeech = (then: "listen" | "keep"): boolean => {
+    const identity = getAssistantIdentity();
+    if (!identity.allowInterruptions) return false;
     // Only real audio counts; a leftover "speaking" label must not swallow Esc.
     const speakingNow = isSpeakingNow();
     if (!speakingNow) return false;
@@ -6776,7 +6746,7 @@ export function AgentPanel() {
           <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400 text-white flex items-center justify-center shadow-xs">
             <Sparkles className="h-3.5 w-3.5" />
           </div>
-          <span className="text-sm font-semibold tracking-tight text-foreground">Veda</span>
+          <span className="text-sm font-semibold tracking-tight text-foreground">{assistantName}</span>
         </div>
         <div className="flex items-center gap-1">
           {wakeSupported && (
@@ -6786,7 +6756,7 @@ export function AgentPanel() {
                 wakeError
                   ? "Mic blocked by browser"
                   : handsFree
-                  ? "Hands-free voice ON (say 'Veda')"
+                  ? `Hands-free voice ON (say '${assistantName}')`
                   : "Turn on hands-free voice"
               }
               className={cn(
@@ -7247,7 +7217,7 @@ export function AgentPanel() {
                 ? "Speaking… type or talk to interrupt"
                 : (panelListening || convState === "listening")
                   ? "Listening… speak then pause"
-                  : "Ask Veda anything…"
+                  : `Ask ${assistantName} anything…`
             }
             rows={1}
             disabled={thinking || panelListening || transcribing}
@@ -7281,7 +7251,7 @@ export function AgentPanel() {
                 <span className="text-[11px] text-destructive">{voiceStateLabel("error")}</span>
               ) : (
                 <span className="text-[11px] text-muted-foreground/70">
-                  {handsFree ? 'Say "Veda" or type' : 'Press Enter to send'}
+                  {handsFree ? `Say "${assistantName}" or type` : "Press Enter to send"}
                 </span>
               )}
             </div>
@@ -7411,7 +7381,7 @@ export function AgentPanel() {
             <aside
               ref={vedaPanelRootRef as any}
               data-veda-panel="true"
-              aria-label="Veda AI Assistant Panel"
+              aria-label={`${assistantName} AI Assistant Panel`}
               style={{ pointerEvents: "auto" }}
               className="relative z-[60] pointer-events-auto flex flex-col w-[320px] sm:w-[350px] xl:w-[370px] h-full min-h-0 max-h-full overflow-hidden shrink-0 border-l border-border bg-card shadow-sm transition-all duration-300"
             >

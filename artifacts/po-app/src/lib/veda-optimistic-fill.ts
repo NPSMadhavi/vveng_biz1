@@ -1,3 +1,4 @@
+import { getAssistantName, matchAssistantWake } from "@/lib/assistant-identity";
 import { parseSingaporePhoneDigits } from "@/lib/singapore-phone";
 import { queueVedaFormFill } from "@/hooks/useVedaFormFill";
 import { normalizeCurrency } from "@/lib/currencies";
@@ -23,10 +24,7 @@ export const ONLY_FILLER_RE =
 
 /** Fast check if wake word is present in a spoken phrase (including soft / slow / accented voice). */
 export function isWakeWordDetected(raw: string): boolean {
-  const t = String(raw || "").toLowerCase().replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
-  if (!t) return false;
-  WAKE_TOKEN_RE.lastIndex = 0;
-  return WAKE_TOKEN_RE.test(t);
+  return matchAssistantWake(raw).hit;
 }
 
 /**
@@ -36,6 +34,8 @@ export function isWakeWordDetected(raw: string): boolean {
 export function sanitizeGuidedAnswer(raw: string): string {
   let t = String(raw || "").replace(/\s+/g, " ").trim();
   if (!t) return "";
+  const woken = matchAssistantWake(t);
+  if (woken.hit && !woken.followOn) return "";
   // A bare wake word ("Veda", "hey agent") is not an answer.
   {
     const bare = t.toLowerCase().replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
@@ -50,6 +50,11 @@ export function sanitizeGuidedAnswer(raw: string): string {
     const next = t.replace(leadingWake, "").trim();
     if (next === t || !next) break;
     t = next;
+  }
+  const name = getAssistantName().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (name) {
+    const leadName = new RegExp(`^(?:(?:hey|hi|hello|ok|okay|yo|oye)\\s+)?${name}\\b[,.!?]?\\s*`, "i");
+    t = t.replace(leadName, "").trim();
   }
   // "Veda" itself (and "hey Veda") anywhere is always the assistant's name, never data.
   t = t.replace(/\b(?:(?:hey|hi|hello|ok|okay)\s+)?v+e+e?d+a+\b[,.!?]?/gi, " ").replace(/\s+/g, " ").trim();

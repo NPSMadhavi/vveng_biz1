@@ -1,6 +1,7 @@
 import React from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
+import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { type AppModule, MODULE_GROUPS } from "@/contexts/auth-modules";
 import { LicensePaywall } from "@/components/license-paywall";
 import {
@@ -500,6 +501,7 @@ function UserMenu() {
 export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { user, hasModuleAccess, selectedCompany, isAdmin } = useAuth();
+  const assistantName = useAssistantName();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [openGroup, setOpenGroup] = React.useState<string | null>(null);
   const [txnBranch, setTxnBranch] = React.useState(() => {
@@ -1296,10 +1298,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 "w-full flex items-center rounded-lg text-primary hover:bg-primary/10 transition-colors",
                 collapsed ? "justify-center p-2" : "gap-2.5 px-3 py-2 text-xs font-medium"
               )}
-              title="Ask Veda AI Assistant (Alt+M)"
+              title={`Ask ${assistantName} (Alt+M)`}
             >
               <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              {!collapsed && <span className="truncate">Ask Veda AI</span>}
+              {!collapsed && <span className="truncate">Ask {assistantName}</span>}
             </button>
           </div>
           <CompanyBadge />
@@ -1325,7 +1327,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             size="icon"
             onClick={() => window.dispatchEvent(new CustomEvent("open-veda"))}
             className="text-primary hover:bg-muted"
-            title="Ask Veda AI"
+            title={`Ask ${assistantName}`}
           >
             <Sparkles className="h-4 w-4" />
           </Button>

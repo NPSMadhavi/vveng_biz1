@@ -19,6 +19,7 @@ import {
   executeSearchRecords,
 } from "../lib/veda-data-tools.js";
 import { buildVedaSystemPrompt, vedaOperatingContractBlock } from "../lib/veda-system-prompt.js";
+import { getCompanyAssistant } from "../lib/ai-assistant.js";
 import { fuzzyRankRecords, stripNameQueryFiller } from "../lib/veda-name-search.js";
 import { openai, getAssistantChat } from "@workspace/integrations-openai-ai-server";
 import {
@@ -3072,8 +3073,9 @@ Tools:
 ${toolCatalogForPrompt(tools)}`;
 }
 
-function gatewayQaSystemPrompt(): string {
-  return `You are Veda, the BizOne ERP voice & chat assistant. Speak like a helpful human teammate: reply in 1-3 natural, concise plain-text sentences (no markdown, no bullet lists, no JSON, no robotic filler).`;
+function gatewayQaSystemPrompt(assistantName = "Veda"): string {
+  const name = String(assistantName || "Veda").slice(0, 40);
+  return `You are ${name}, the BizOne ERP voice and chat assistant. Speak like a helpful human teammate: reply in 1-3 natural, concise plain-text sentences (no markdown, no bullet lists, no JSON, no robotic filler). If you refer to yourself, use the name ${name}.`;
 }
 
 type GatewayToolCall = {
@@ -3758,8 +3760,14 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath));
 
+  let assistantName = "Veda";
+  try {
+    assistantName = (await getCompanyAssistant(companyId)).agentName || "Veda";
+  } catch {
+    assistantName = "Veda";
+  }
   const extraPages = extraPagePromptLines(pageCatalog, Object.values(NAV_KEY_TO_PATH));
-  const systemPrompt = `${vedaOperatingContractBlock()}
+  const systemPrompt = `${vedaOperatingContractBlock(assistantName)}
 
 Work within this company's available tools and permissions. Never delete records. Use the previous turn and current form to interpret short answers and corrections. Keep details already supplied. Ask one specific question for missing information or an ambiguous match. Never guess a record or amount. Confirm before saving or sending unless the user explicitly requested that action on the identified record. Report only verified results and explain any blocked step plainly.
 
@@ -3986,7 +3994,8 @@ Today: ${today}.${memoryBlock}`;
     allowedTools: any[],
     memoryBlock: string,
   ): string {
-    return `You are Veda, the BizOne ERP assistant for company ID ${companyId}. Today: ${today}. Current page: ${currentPath || "unknown"}.
+    return `You are ${assistantName}, the BizOne ERP assistant for company ID ${companyId}. Today: ${today}. Current page: ${currentPath || "unknown"}.
+The user addresses you as ${assistantName}.
 Work within this company's available tools and permissions. Never delete records. Use the previous turn and current form to interpret short answers and corrections. Keep details already supplied. Ask one specific question for missing information or an ambiguous match. Never guess a record or amount. Confirm before saving or sending unless the user explicitly requested that action on the identified record. Report only verified results and explain any blocked step plainly.
 Speak like a natural human teammate: reply in 1-3 concise plain-text sentences (no markdown, no bullet lists, no robotic filler).
 
@@ -4030,6 +4039,7 @@ You operate EXISTING BizOne pages and forms only. Never generate new React pages
     : "";
   const liveCtxPrompt = `${buildVedaSystemPrompt({
     companyId,
+    assistantName,
     userRole: String(req.session?.userRole || (auth.isAdmin ? "admin" : "user")),
     currentPath: String(currentPath || ""),
     openForm: formContext || null,
@@ -4040,8 +4050,8 @@ You operate EXISTING BizOne pages and forms only. Never generate new React pages
   const gatewaySystem = assistant.gateway
     ? clipSystemPrompt(
       gatewayNeedsTools
-        ? `${liveCtxPrompt}\n\n${gatewayCompactSystemPrompt(companyId, String(currentPath || ""), today, toolsForTurn, memoryBlock)}${formCtxLine}\n- For "go back" / "back", ALWAYS call goBack() — NEVER closeDialog, cancelForm, or closePanel.\n- Use closeDialog for popups/pickers, cancelForm for leaving a form page, and closePanel ONLY when the user names Veda/panel/chat.\n- NEVER mention tool names, JSON, or arguments in your reply to the user.`
-        : gatewayQaSystemPrompt(),
+        ? `${liveCtxPrompt}\n\n${gatewayCompactSystemPrompt(companyId, String(currentPath || ""), today, toolsForTurn, memoryBlock)}${formCtxLine}\n- For "go back" / "back", ALWAYS call goBack() — NEVER closeDialog, cancelForm, or closePanel.\n- Use closeDialog for popups/pickers, cancelForm for leaving a form page, and closePanel ONLY when the user names ${assistantName}, the panel, or chat.\n- NEVER mention tool names, JSON, or arguments in your reply to the user.`
+        : gatewayQaSystemPrompt(assistantName),
       12_000,
     )
     : `${liveCtxPrompt}\n\n${systemPrompt}`;
@@ -4081,7 +4091,7 @@ You operate EXISTING BizOne pages and forms only. Never generate new React pages
           const parts = splitGatewayPrompt(chatMessages);
           const agentRes = await runAgentEngine({
             message: parts.message || String(latestUserText),
-            systemPrompt: clipSystemPrompt(`${agentEngineSystemAddon()}\n\n${parts.systemPrompt}`, 16_000),
+            systemPrompt: clipSystemPrompt(`${agentEngineSystemAddon(assistantName)}\n\n${parts.systemPrompt}`, 16_000),
             history,
             sessionId,
             requestId,

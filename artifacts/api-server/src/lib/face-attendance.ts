@@ -38,13 +38,13 @@ export function createLivenessChallenge(): {
   prompts: Array<{ id: string; instruction: string; holdMs: number }>;
   expiresAt: number;
 } {
-  const shuffled = [...LIVENESS_PROMPTS].sort(() => Math.random() - 0.5).slice(0, 3);
+  const shuffled = [...LIVENESS_PROMPTS].sort(() => Math.random() - 0.5).slice(0, 2);
   return {
     challengeId: crypto.randomBytes(12).toString("hex"),
     prompts: shuffled.map((prompt) => ({
       id: prompt.id,
       instruction: prompt.instruction,
-      holdMs: 1800,
+      holdMs: 700,
     })),
     expiresAt: Date.now() + 90_000,
   };
@@ -238,7 +238,7 @@ export async function verifyEmployeeFace(opts: {
   }
 
   const frames = (opts.frames || []).filter((frame) => typeof frame === "string" && frame.trim());
-  if (frames.length < 3) {
+  if (frames.length < 2) {
     return {
       ok: false,
       status: 400,
@@ -249,17 +249,25 @@ export async function verifyEmployeeFace(opts: {
 
   let matchResult: any;
   try {
-    const response = await fetch(`${FACE_SERVICE_URL}/match`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        employeeId: opts.employeeId,
-        companyId: opts.companyId,
-        referenceImageBase64: photo.base64,
-        liveFramesBase64: frames.slice(0, 6),
-        challengeId: opts.challengeId || null,
-      }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Number(process.env.FACE_MATCH_TIMEOUT_MS || 90000));
+    let response: Response;
+    try {
+      response = await fetch(`${FACE_SERVICE_URL}/match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          employeeId: opts.employeeId,
+          companyId: opts.companyId,
+          referenceImageBase64: photo.base64,
+          liveFramesBase64: frames.slice(-2),
+          challengeId: opts.challengeId || null,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     matchResult = await response.json().catch(() => ({}));
     if (!response.ok || !matchResult?.ok) {
       return {
@@ -271,12 +279,17 @@ export async function verifyEmployeeFace(opts: {
           "Face does not match your registered employee photo. Please try again.",
       };
     }
-  } catch {
+  } catch (err: any) {
+    const aborted = err?.name === "AbortError";
+    const cause = String(err?.cause?.code || err?.code || err?.message || "");
+    console.error("[face-attendance] match failed:", err?.message || err, cause);
     return {
       ok: false,
       status: 503,
       code: "FACE_SERVICE_UNAVAILABLE",
-      error: "Face recognition service is unavailable. Start the Python face-attendance service and try again.",
+      error: aborted
+        ? "Face recognition timed out. Keep the Python face-attendance service running on port 8097 and try again."
+        : "Face recognition service is unavailable. Start the Python face-attendance service on port 8097, keep the BizOne API on port 8080, then try again.",
     };
   }
 

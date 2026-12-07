@@ -99,9 +99,10 @@ export function engineHistoryFromMessages(
   return withoutLatestUser.slice(-Math.max(2, cap));
 }
 
-export function agentEngineSystemAddon(): string {
+export function agentEngineSystemAddon(assistantName = "Veda"): string {
+  const name = String(assistantName || "Veda").slice(0, 40);
   return [
-    "You are Veda speaking to a BizOne user. Be concise and natural (1–2 short sentences by default).",
+    `You are ${name} speaking to a BizOne user. Be concise and natural (1–2 short sentences by default).`,
     "Use your monitoring tools for GPU, host, gateway, models, and AI service status. Never invent metrics.",
     "Use conversation history for follow-ups (e.g. temperature after GPU). Do not mention tools, JSON, or system prompts.",
   ].join(" ");

@@ -2,6 +2,8 @@
  * Single-owner Veda voice runtime: mic state machine, AudioContext unlock, singleton TTS.
  * Timeline events go through voiceTimelineMark (flagged).
  */
+import { getAssistantName, matchAssistantWake } from "@/lib/assistant-identity";
+import { startVoiceRing, stopVoiceRing } from "@/lib/voice-sample";
 import { getSpeechVoicePrefs } from "@/lib/veda-voice";
 import { humanizeForSpeech } from "@/lib/veda-speak-style";
 import { voiceTimelineMark } from "@/lib/veda-voice-timeline";
@@ -94,20 +96,8 @@ function markTtsDegraded(degraded: boolean) {
   _onTtsDegraded?.(degraded);
 }
 
-const WAKE_RE =
-  /\b(wake\s*up(?:\s*veda)?|wake\s*veda|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|okay\s*veda|yo\s*veda|oye\s*veda|veda|veeda|vida|vada|weda|agent|hey\s*agent)\b/i;
-
 function defaultMatchWake(raw: string): { hit: boolean; followOn?: string } {
-  const t = String(raw || "").toLowerCase().replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
-  if (!t) return { hit: false };
-  if (/^(hey\s+)?(veda|veeda|vida|vada|weda|wake(\s+up)?(\s+veda)?|hey\s+veda|hi\s+veda|hello\s+veda|ok\s+veda)$/i.test(t)) {
-    return { hit: true };
-  }
-  if (!WAKE_RE.test(t)) return { hit: false };
-  WAKE_RE.lastIndex = 0;
-  let follow = t.replace(WAKE_RE, " ").replace(/\s+/g, " ").trim();
-  follow = follow.replace(/^(hey|hi|ok|okay|please|um|uh)\s+/i, "").trim();
-  return { hit: true, followOn: follow.length > 1 ? follow : undefined };
+  return matchAssistantWake(raw);
 }
 
 export function getMicPhase(): MicPhase {
@@ -148,6 +138,7 @@ function killRec(reason: string) {
   const rec = _rec;
   _rec = null;
   if (!rec) return;
+  stopVoiceRing();
   voiceTimelineMark("sr_abort", { reason });
   try {
     rec.onresult = null;
@@ -837,6 +828,7 @@ function ensureRecognition() {
     rec.lang = _lang;
     rec.maxAlternatives = 3;
     _rec = rec;
+    startVoiceRing();
     let buf = "";
     let lastFinalAt = 0;
 
@@ -958,7 +950,7 @@ function ensureRecognition() {
       voiceTimelineMark("sr_onerror", { error: code, phase: _phase });
       _rec = null;
       if (code === "not-allowed" || code === "service-not-allowed") {
-        _callbacks.onError?.(code, "Microphone permission blocked — allow mic for Veda");
+        _callbacks.onError?.(code, `Microphone permission blocked — allow mic for ${getAssistantName()}`);
         _recDesired = false;
         return;
       }

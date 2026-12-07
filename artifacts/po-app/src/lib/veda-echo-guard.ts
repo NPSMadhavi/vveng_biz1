@@ -2,6 +2,7 @@
  * Half-duplex echo guard — drop STT that is the assistant hearing itself.
  * Used by the voice runtime and every STT handler (final + interim).
  */
+import { matchAssistantWake } from "./assistant-identity";
 
 export const ECHO_TAIL_MS = 250;
 /** How long after speech that overlap with lastSpoken still counts as echo. */
@@ -118,9 +119,14 @@ export function shouldDropAsEcho(input: EchoClassifyInput): boolean {
 
 /** Bare wake / wake+filler only — must never be treated as TTS echo. */
 export function isWakeOnlyUtterance(raw: string): boolean {
-  const t = normalizeEchoText(raw);
-  if (!t) return false;
-  // Repeats ("veda veda veda") and common mishearings of a single "Veda" count too.
-  const W = "(?:veda|veeda|vida|vada|weda|wada|vedaa|vedha|veyda|veida|beda|beeda|bheda|veta|vetta|weather|whether|wait\\s+a|wayda|agent)";
-  return new RegExp(`^(?:(?:hey|hi|hello|ok|okay|yo|oye|please|say|call|wake(?:\\s+up)?)\\s+)*${W}(?:\\s+ji)?(?:\\s+${W}){0,3}$`, "i").test(t);
+  let rest = String(raw || "").trim();
+  if (!rest) return false;
+  // Repeats ("Nova Nova", "veda veda veda") are still only a wake.
+  for (let i = 0; i < 4; i++) {
+    const matched = matchAssistantWake(rest);
+    if (!matched.hit) return false;
+    if (!matched.followOn) return true;
+    rest = matched.followOn;
+  }
+  return false;
 }

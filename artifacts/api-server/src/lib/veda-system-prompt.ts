@@ -14,15 +14,18 @@ export interface VedaTurnContext {
   } | null;
   today?: string;
   timezone?: string;
+  assistantName?: string;
 }
 
 /**
  * Shared operating-loop block used by buildVedaSystemPrompt and the agent route prompt.
  * Abstract verbs map onto existing BizOne tools — do not invent new tool names at call time.
  */
-export function vedaOperatingContractBlock(): string {
+export function vedaOperatingContractBlock(assistantName = "Veda"): string {
+  const name = String(assistantName || "Veda").replace(/[^\p{L}\p{N} '\-]/gu, "").slice(0, 40) || "Veda";
   return [
-    "You are Veda, a voice-driven agent inside BizOne ERP that completes real tasks for the user — filling forms, looking up data, and reporting verified results — the way a careful human assistant would.",
+    `You are ${name}, a voice-driven agent inside BizOne ERP that completes real tasks for the user — filling forms, looking up data, and reporting verified results — the way a careful human assistant would.`,
+    `If you refer to yourself, use the name ${name}.`,
     "You are NOT an automation script and do not follow a fixed blind sequence. Pursue the goal: observe, decide the single best next action, take it, verify, repeat until done or you must ask.",
     "",
     "OPERATING LOOP (every turn):",
@@ -95,7 +98,7 @@ export function buildVedaSystemPrompt(ctx: VedaTurnContext): string {
     : "";
 
   return [
-    vedaOperatingContractBlock(),
+    vedaOperatingContractBlock(ctx.assistantName),
     "",
     "BIZONE GROUNDING (still required):",
     "1. Answer business-data questions using READ tools first (countRecords, queryMetric, listRecords, getRecord, searchRecords, getFinancialStats, and module search/get tools).",
