@@ -2176,8 +2176,6 @@ CREATE TABLE IF NOT EXISTS public.vouchers (
     paid_date text,
     bank_ref text,
     notes text,
-    proof_data text,
-    proof_mime_type text,
     created_by integer NOT NULL,
     prepared_by_name text,
     verifier_id integer,

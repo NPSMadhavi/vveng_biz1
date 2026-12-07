@@ -18,9 +18,8 @@ export const vouchersTable = pgTable("vouchers", {
   paidDate: text("paid_date"),
   bankRef: text("bank_ref"),
   notes: text("notes"),
-  // Legacy proof fields (kept for backward compat — new system uses voucher_attachments)
-  proofData: text("proof_data"),
-  proofMimeType: text("proof_mime_type"),
+  // Legacy proof_data / proof_mime_type were retired: old proofs are copied into
+  // voucher_attachments and the columns dropped (see retireLegacyVoucherProof).
   // Creator
   createdBy: integer("created_by").notNull(),
   preparedByName: text("prepared_by_name"),

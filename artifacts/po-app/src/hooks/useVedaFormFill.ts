@@ -965,6 +965,48 @@ export function applyStructuredFormFill(
   return { field: fieldName, label, previousValue, newValue: check.value };
 }
 
+/**
+ * Veda just asked about a field ("And what's their email address?"): scroll the open form to the
+ * empty field her reply names (the last one named wins), so fields lower down come into view.
+ */
+export function scrollToAskedField(reply: string): boolean {
+  if (typeof document === "undefined" || !reply) return false;
+  const text = reply.toLowerCase();
+  let best: { el: HTMLElement; at: number; len: number } | null = null;
+  for (const el of getVisibleFormInputs(getActiveFormRoot())) {
+    const v = fieldValueFromDom(el);
+    if (v != null && String(v).trim() !== "") continue;
+    const label = cleanElementLabel(el).replace(/\s*\([^)]*\)/g, " ").replace(/[*:]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    if (label.length < 3) continue;
+    // "email address" / "phone number" belong to Email / Phone, not to an Address field below:
+    // a label's match runs on over such a trailing noun, and the match that ends last wins
+    // (the longer one on a tie).
+    const find = (phrase: string, weight: number) => {
+      const re = new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:address|number|no|name|date|id))?\\b`, "g");
+      let m: RegExpExecArray | null;
+      let end = -1;
+      let l = 0;
+      while ((m = re.exec(text))) { end = m.index + m[0].length; l = m[0].length + weight; }
+      return { end, l };
+    };
+    // Full label first; else the label without its first word ("Employee Name" → "name" for
+    // "what's the employee's full name?"), ranked below any full-label match.
+    let { end: at, l: len } = find(label, 0);
+    if (at < 0 && label.includes(" ")) {
+      const tail = label.split(" ").slice(1).join(" ");
+      if (tail.length >= 4) ({ end: at, l: len } = find(tail, -100));
+    }
+    if (at < 0) continue;
+    if (!best || at > best.at || (at === best.at && len > best.len)) best = { el, at, len };
+  }
+  if (!best) return false;
+  const r = best.el.getBoundingClientRect();
+  if (r.top < 60 || r.bottom > window.innerHeight - 40) {
+    try { best.el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* ignore */ }
+  }
+  return true;
+}
+
 export type DomFillReport = { filled: string[]; missed: string[] };
 
 async function fillVisibleDomFormNow(fields: Record<string, unknown>): Promise<DomFillReport> {
@@ -981,6 +1023,8 @@ async function fillVisibleDomFormNow(fields: Record<string, unknown>): Promise<D
       continue;
     }
     used.add(match);
+    // Bring the field being filled into view, so a long form follows along.
+    try { match.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* ignore */ }
     let value: unknown = rawVal;
     if (controlKind(match) === "text") {
       const check = checkFieldValue(rawKey, rawVal, cleanElementLabel(match), (match as HTMLInputElement).type || "");

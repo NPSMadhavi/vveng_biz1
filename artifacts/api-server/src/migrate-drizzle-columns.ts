@@ -969,6 +969,53 @@ export async function applySalesPosSchema(
 }
 
 /**
+ * Retire the legacy vouchers.proof_data / proof_mime_type columns (nothing reads them; proofs now
+ * live in voucher_attachments). Any old proof is first copied into voucher_attachments in the
+ * same raw-base64 form the app stores, then the columns are dropped. One statement, so it is all
+ * or nothing. A no-op once the columns are gone, and skipped when voucher_attachments is missing
+ * (the proofs could not be kept).
+ */
+export const RETIRE_LEGACY_VOUCHER_PROOF_SQL = `DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'vouchers' AND column_name = 'proof_data')
+     AND EXISTS (SELECT 1 FROM information_schema.tables
+             WHERE table_schema = current_schema() AND table_name = 'voucher_attachments') THEN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'vouchers' AND column_name = 'proof_mime_type') THEN
+      ALTER TABLE vouchers ADD COLUMN proof_mime_type text;
+    END IF;
+    INSERT INTO voucher_attachments (voucher_id, file_name, mime_type, file_data)
+    SELECT p.id, 'proof', p.mime, p.data
+    FROM (
+      SELECT v.id,
+        CASE WHEN v.proof_data LIKE 'data:%;base64,%'
+             THEN substring(v.proof_data FROM position('base64,' IN v.proof_data) + 7)
+             ELSE v.proof_data END AS data,
+        CASE WHEN v.proof_data LIKE 'data:%;base64,%'
+             THEN substring(v.proof_data FROM 6 FOR position(';' IN v.proof_data) - 6)
+             ELSE COALESCE(NULLIF(v.proof_mime_type, ''), 'image/jpeg') END AS mime
+      FROM vouchers v
+      WHERE v.proof_data IS NOT NULL AND v.proof_data <> ''
+    ) p
+    WHERE NOT EXISTS (SELECT 1 FROM voucher_attachments a WHERE a.voucher_id = p.id AND a.file_data = p.data);
+    ALTER TABLE vouchers DROP COLUMN IF EXISTS proof_data;
+    ALTER TABLE vouchers DROP COLUMN IF EXISTS proof_mime_type;
+  END IF;
+END $$`;
+
+export async function retireLegacyVoucherProof(
+  query: (statement: string) => Promise<unknown>,
+): Promise<void> {
+  try {
+    await query(RETIRE_LEGACY_VOUCHER_PROOF_SQL);
+  } catch (err) {
+    // Never block startup: the columns simply stay until the next run.
+    logger.warn({ err }, "[schema-migrate] legacy voucher proof retire skipped");
+  }
+}
+
+/**
  * Idempotent document/core table create + column alignment for a company tenant pool.
  * Safe to call on every openCompanyPool — IF NOT EXISTS / ADD IF NOT EXISTS only.
  */
@@ -1000,6 +1047,7 @@ export async function applyDocumentTablesOnPool(
   await applySalesPosSchema(query).catch((err) => {
     logger.warn({ err }, "[schema-migrate] tenant sales/POS heal failed");
   });
+  await retireLegacyVoucherProof(query);
 }
 
 async function masterIsLeanDirectory(): Promise<boolean> {
@@ -1074,6 +1122,8 @@ export async function migrateDrizzleColumns(): Promise<void> {
       throw err;
     }
   }
+
+  await retireLegacyVoucherProof((statement) => pool.query(statement));
 
   // Verify critical document columns exist (table may be missing on brand-new empty DB
   // until CREATE steps run — only verify when table exists).

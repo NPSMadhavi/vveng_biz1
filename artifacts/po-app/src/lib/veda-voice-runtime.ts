@@ -880,11 +880,27 @@ function ensureRecognition() {
       const hardSpeaking = _isSpeaking || _phase === "SPEAKING";
       for (let i = evt.resultIndex; i < evt.results.length; i++) {
         const res = evt.results[i];
-        const text = String(res?.[0]?.transcript || "").trim();
+        let text = String(res?.[0]?.transcript || "").trim();
+        // Waiting for "Veda": a soft or once-said "Veda" is often only the 2nd/3rd guess
+        // ("Vedha", "Beta" first), so check every alternative, and accept it without waiting
+        // for the final result.
+        let wakeAlt = false;
+        if (!_sessionActive) {
+          const n = Math.min(res?.length || 0, 3);
+          for (let j = 0; j < n; j++) {
+            const alt = String(res?.[j]?.transcript || "").trim();
+            if (!alt || alt.split(/\s+/).length > 4) continue;
+            if (isWakeOnlyUtterance(alt) || (_callbacks.matchWake || defaultMatchWake)(alt).hit && !(_callbacks.matchWake || defaultMatchWake)(alt).followOn) {
+              text = alt;
+              wakeAlt = true;
+              break;
+            }
+          }
+        }
         if (!text) continue;
 
         // Allow bare wake through the post-TTS echo tail (micBlocked); still block during hard TTS.
-        const wakeOnly = isWakeOnlyUtterance(text);
+        const wakeOnly = wakeAlt || isWakeOnlyUtterance(text);
         if (hardSpeaking && !wakeOnly) {
           voiceTimelineMark("transcript_dropped", { reason: "speaking", text: text.slice(0, 80) });
           continue;
@@ -901,7 +917,7 @@ function ensureRecognition() {
           continue;
         }
         voiceTimelineMark("sr_result", { text: text.slice(0, 80), isFinal: Boolean(res.isFinal), phase: _phase, wakeOnly });
-        if (res.isFinal || (wakeOnly && text.length <= 24)) {
+        if (res.isFinal || (wakeOnly && text.length <= 32)) {
           // Wake-only: accept strong interim so short "veda" is not lost waiting for final
           if (res.isFinal) {
             buf = `${buf} ${text}`.replace(/\s+/g, " ").trim();

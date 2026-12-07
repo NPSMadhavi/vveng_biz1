@@ -92,7 +92,7 @@ import {
   preloadEntityNames,
 } from "@/lib/veda-stt-names";
 import { markHistoryCleared, useVedaHistorySync } from "@/lib/veda-history-sync";
-import { queueVedaFormFill, dispatchVedaFormFill, clearVedaFormFillQueue, scanVisibleFormFields, applyStructuredFormFill, blurGlobalSearchInput, isElementInsideActiveForm } from "@/hooks/useVedaFormFill";
+import { queueVedaFormFill, dispatchVedaFormFill, clearVedaFormFillQueue, scanVisibleFormFields, applyStructuredFormFill, blurGlobalSearchInput, isElementInsideActiveForm, scrollToAskedField } from "@/hooks/useVedaFormFill";
 import { getActiveVedaForm } from "@/hooks/useVedaForm";
 import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useVedaActions";
 import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useVedaFormActions";
@@ -1099,8 +1099,22 @@ function matchQuickNavigateInner(command: string): (QuickNavResult & { folderRep
   if (wantsCreate) {
     const openNew = (path: string): QuickNavResult => ({
       path,
-      spokenParty: party || undefined,
+      // "create customer timesheet" names no customer: a document word is not a party name.
+      spokenParty: party && !/^(?:time\s*sheets?|timesheets?|sheets?|orders?|invoices?|notes?|forms?|entry|entries)$/i.test(party.trim()) ? party : undefined,
     });
+    // No leave module in BizOne: say so (the model otherwise claims it "opened the Leave form").
+    if (/\b(?:create|new|add|apply|make|record)\s+(?:for\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:leaves?|leave\s+requests?|vacations?|holidays?|time\s*off)\b/.test(t)
+      && typeof window !== "undefined") {
+      return {
+        path: window.location.pathname + window.location.search,
+        folderReply: "BizOne doesn't have a Leave page, so I can't create leave. You can use Employees or Payroll for staff records.",
+      };
+    }
+    // Timesheets live under Manpower: customer timesheets, else supplier timesheets (the default
+    // "timesheets" page). Checked first: "customer timesheet" is not a new customer.
+    if (/\b(?:time\s*sheets?|timeshh?e?e?ts?)\b/.test(t)) {
+      return openNew(/\bcustomers?\b|\bclients?\b/.test(t) ? "/manpower/customers/timesheets/new" : "/manpower/suppliers/timesheets/new");
+    }
     if (/\b(stock\s*items?|products?|inventory\s*items?|catalogue\s*items?)\b/.test(t)) return openNew("/stock/new");
     if (/\b(vendor\s*invoices?|supplier\s*invoices?)\b/.test(t)) return openNew("/vendor-invoices/new");
     if (/\bpurchase\s*quat(?:at)?ions?\b|\bpurchase\s*quotations?\b|\bpurchase\s*quotes?\b|\bpq\b/.test(t)) {
@@ -1126,10 +1140,7 @@ function matchQuickNavigateInner(command: string): (QuickNavResult & { folderRep
     if (/\b(assets?|assests?|fixed\s*(?:assets?|assests?))\b/.test(t)) return openNew("/assets/new");
     if (/\bexpenses?\b/.test(t)) return openNew("/accounting/expenses/new");
     if (/\bincome\b/.test(t)) return openNew("/accounting/income/new");
-    // Timesheets are localStorage-only — never navigate/create via Veda
-    if (/\b(?:time\s*sheets?|timeshh?e?e?ts?)\b/.test(t)) {
-      return null;
-    }
+    if (/\b(?:ap\s+)?payments?\b|\bpay\s+(?:a\s+)?(?:vendor|supplier)\b/.test(t) && !/\bpayroll\b/.test(t)) return openNew("/accounting/ap");
     if (/\b(journal\s*entries|journals?)\b/.test(t)) return openNew("/accounting/journal-entries/new");
     if (/\bbackups?\b/.test(t)) return openNew("/settings/backups?vedaCreate=1");
     if (/\bwarehouses?\b/.test(t)) return openNew("/inventory/warehouses");
@@ -3353,6 +3364,18 @@ export function AgentPanel() {
     };
   }, [open, isDocked]);
   const [messages, setMessages] = useState<Message[]>([]);
+  // When Veda asks about a field ("…and what's their bank account?"), scroll the open form to it.
+  const scrolledAskRef = useRef("");
+  useEffect(() => {
+    const last = [...messages].reverse().find((m) => m.role === "assistant");
+    const content = String(last?.content || "");
+    if (!content || !content.includes("?")) return;
+    const key = `${last?.id || ""}|${content}`;
+    if (scrolledAskRef.current === key) return;
+    scrolledAskRef.current = key;
+    // Not cleared on the next render: later message updates must not cancel this one scroll.
+    window.setTimeout(() => { try { scrollToAskedField(content); } catch { /* ignore */ } }, 400);
+  }, [messages]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
