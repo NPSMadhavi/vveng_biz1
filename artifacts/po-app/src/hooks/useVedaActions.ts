@@ -15,6 +15,10 @@ export interface VedaPageActions {
   documentEmployee?: Handler;
   viewPayroll?: Handler;
   editPayroll?: Handler;
+  viewCustomer?: Handler;
+  editCustomer?: Handler;
+  viewVendor?: Handler;
+  editVendor?: Handler;
 }
 
 export interface PendingRecordAction {
@@ -50,6 +54,8 @@ function handlerFor(reg: VedaPageActions, action: PendingRecordAction): Handler 
     if (action.mode === "edit" && reg.editPayroll) return reg.editPayroll;
     return reg.viewPayroll;
   }
+  if (action.entity === "customers") return action.mode === "edit" ? reg.editCustomer : reg.viewCustomer;
+  if (action.entity === "vendors") return action.mode === "edit" ? reg.editVendor : reg.viewVendor;
   return undefined;
 }
 

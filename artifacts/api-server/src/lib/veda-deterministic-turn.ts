@@ -320,10 +320,13 @@ export async function tryDeterministicReadTurn(
       if (!access.allowed) return { text: access.error, tools: [] };
       let id = focus.id;
       let name = focus.name;
-      if (!id) {
-        const query = name || (targetEntity === "customers" ? "Acme" : "A");
-        const search: any = await executeSearchRecords(query, targetEntity, auth.companyId, auth);
-        const hit = search?.matches?.[0];
+      // Only a name from the conversation may be looked up — never a made-up placeholder,
+      // and only when it points at exactly one record.
+      if (!id && name) {
+        const search: any = await executeSearchRecords(name, targetEntity, auth.companyId, auth);
+        const hits: any[] = search?.matches || [];
+        const exact = hits.filter((h) => String(h.name || "").trim().toLowerCase() === name.trim().toLowerCase());
+        const hit = exact.length === 1 ? exact[0] : hits.length === 1 ? hits[0] : null;
         if (hit) {
           id = Number(hit.id);
           name = String(hit.name || name);

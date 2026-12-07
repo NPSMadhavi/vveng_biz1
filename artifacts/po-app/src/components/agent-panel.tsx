@@ -2419,6 +2419,37 @@ function focusFollowUp(command: string, lastAssistant: string): VedaRecordMode |
   return null;
 }
 
+/**
+ * Record follow-ups the server answers from verified data ("show me the details",
+ * "show me that customer again", "what's the currency", "yes, open" after an offer).
+ * The panel no longer answers these itself: it could only navigate, never read the record.
+ * Edit requests, list picks ("the second one") and payroll stay on the panel.
+ */
+const RECORD_FOLLOW_UP_RES = [
+  /^(?:(?:yes|yeah|ok(?:ay)?)[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:(?:show|give|tell|display|get|read|view|open)(?:\s+me)?\s+)?(?:all\s+)?(?:the\s+|its\s+|his\s+|her\s+|their\s+|this\s+|that\s+)?(?:full\s+|complete\s+|customer\s+|client\s+|vendor\s+|supplier\s+|employee\s+|record\s+)?(?:details|detail|info|information|record|profile)(?:\s+(?:of|for|about)\s+(?:it|that|this|him|her|them|(?:that|this|the\s+same)\s+\w+))?(?:\s+again)?(?:\s+please)?[?.!\s]*$/i,
+  /^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:show|open|view|display|bring\s+up|pull\s+up|give)(?:\s+me)?\s+(?:that|this|the\s+same|same)\s+(?:customer|client|vendor|supplier|employee|record|one|company)(?:['’]s\s+(?:details|record|profile))?(?:\s+again)?(?:\s+please)?[?.!\s]*$/i,
+  /^(?:show|open)(?:\s+me)?\s+it\s+again[?.!\s]*$/i,
+  /^(?:the\s+)?same\s+(?:record|customer|vendor|employee|one)(?:\s+(?:again|please))?[?.!\s]*$/i,
+  /^(?:(?:can|could)\s+you\s+)?(?:please\s+)?(?:open|view)\s+(?:it|that|this|him|her|them|(?:that|this|the\s+same)\s+(?:customer|client|vendor|supplier|employee|record|one))(?:\s+again)?(?:\s+please)?[?.!\s]*$/i,
+];
+const RECORD_FIELD_QUESTION_RE = /^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:(?:show|tell|give|read|get|say)(?:\s+me)?\s+|what(?:['’]s|\s+is|\s+are)\s+|which\s+)?(?:the\s+|its\s+|his\s+|her\s+|their\s+|that\s+)?(?:(?:customer|client|vendor|supplier|employee)(?:['’]s)?\s+)?(?:currency|e-?mail(?:\s+address)?|phone(?:\s+number)?|contact(?:\s+(?:number|person|email|name))?|mobile(?:\s+number)?|address|shipping\s+address|postal\s+code|post\s*code|zip(?:\s+code)?|country|gst(?:\s+(?:no|number))?|credit\s+limit|payment\s+terms|invoice\s+terms|department|designation|join(?:ing)?\s+date)(?:\s+(?:of|for)\s+(?:it|that|this|him|her|them|(?:that|this|the\s+same)\s+\w+))?(?:\s+(?:do\s+they|does\s+it)\s+(?:use|have))?(?:\s+again)?(?:\s+please)?[?.!\s]*$/i;
+const OPEN_OFFER_RE = /\b(?:would\s+you\s+like\s+me\s+to\s+open|shall\s+i\s+open|want\s+me\s+to\s+open|should\s+i\s+open)\b/i;
+
+function isServerRecordTurn(text: string, lastAssistant: string, focus: { entity: string } | null, path: string): boolean {
+  const c = String(text || "").trim();
+  if (!c || c.length > 140) return false;
+  if (/\b(?:edit|update|modify|change|payroll)\b/i.test(c)) return false;
+  if (/^(?:the\s+)?(?:first|1st|second|2nd|third|3rd)\b/i.test(c)) return false;
+  if (focus?.entity === "payroll" || path.startsWith("/payroll")) return false;
+  if (OPEN_OFFER_RE.test(lastAssistant)
+      && /^(?:(?:yes|yeah|yep|ya|yup|ok(?:ay)?|sure|please|go\s+a?head|do\s+it|alright)[,.!\s]*)+(?:(?:please\s+)?(?:open|view|show)(?:\s+(?:it|that|this|that\s+one|him|her|them|(?:the|that)\s+\w+))?)?(?:\s+please)?[.!\s]*$/i.test(c)) return true;
+  if (RECORD_FOLLOW_UP_RES.some((re) => re.test(c))) return true;
+  return Boolean(focus) && RECORD_FIELD_QUESTION_RE.test(c);
+}
+
+/** The record the panel has in focus, sent with each chat turn (the server re-verifies it). */
+let _focusRecordForServer: () => { entity: string; id: number; name: string } | null = () => null;
+
 /** Prefer the focused record; else the only search hit; else the person Veda just named. */
 function resolveFocusRecord(
   focused: { entity: string; id: number; name: string } | null,
@@ -2564,6 +2595,7 @@ async function streamChat(
       messages, memory, currentPath, selectedCompanyId, formContext, formSnapshot, screenContext, dashboardRange,
       agentSessionId, requestId,
       pageCatalog: pageCatalogForServer(),
+      focusRecord: _focusRecordForServer(),
     }),
     signal,
   });
@@ -3442,6 +3474,10 @@ export function AgentPanel() {
   const pendingOpenFormRef = useRef<string | null>(null);
   const focusRecordRef = useRef<{ entity: string; id: number; name: string } | null>(null);
   const lastCandidatesRef = useRef<{ entity: string; rows: any[] }>({ entity: "employees", rows: [] });
+  _focusRecordForServer = () => {
+    const f = focusRecordRef.current;
+    return f && Number.isInteger(Number(f.id)) ? { entity: f.entity, id: Number(f.id), name: f.name } : null;
+  };
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -4161,6 +4197,37 @@ export function AgentPanel() {
           appendVoiceTurn(command, msg, []);
           await speakInterruptible(msg);
           continue;
+        }
+
+        // Record follow-ups ("show me the details", "that customer again", "the currency", "yes, open"):
+        // the server reads the verified record and answers with real data.
+        if (!guidedEmployeeRef.current && !guidedSalesOrderRef.current && !guidedDocRef.current
+            && !isGuidedCreatePath(resolveAgentPath())) {
+          const lastAmbientRec = [...ambientHistoryRef.current].reverse().find(m => m.role === "assistant")?.content || "";
+          if (isServerRecordTurn(command, lastAmbientRec, focusRecordRef.current, resolveAgentPath())) {
+            const aid = `a-${Date.now() + 1}`;
+            setMessages(p => [...p,
+              { id: `u-${Date.now()}`, role: "user", content: command, fromVoice: true, complete: true },
+              { id: aid, role: "assistant", content: "", toolCalls: [], fromVoice: true },
+            ]);
+            inFlightRef.current = true;
+            enterThinking();
+            const answer = await fetchServerRecordTurn(ambientHistoryRef.current, command, aid, true, ctrl.signal)
+              || SOFT_CLARIFY;
+            inFlightRef.current = false;
+            if (ctrl.signal.aborted || !convActiveRef.current) break;
+            setMessages(p => p.map(m => m.id === aid ? { ...m, content: answer, complete: true } : m));
+            ambientHistoryRef.current = [
+              ...ambientHistoryRef.current,
+              { role: "user", content: command },
+              { role: "assistant", content: answer },
+            ].slice(-16);
+            lastAssistantReplyRef.current = answer;
+            setConvState("speaking");
+            setConvText("");
+            await speakInterruptible(answer);
+            continue;
+          }
         }
 
         // Focus-record follow-ups BEFORE navigation / control matching ("her details", "open it", "the first one")
@@ -5452,7 +5519,8 @@ export function AgentPanel() {
       if (serverPath) {
         // Already on that page (e.g. the Employees list): navigating to the same URL doesn't
         // remount it, so a queued action would never run. Run it on the live page instead.
-        if (entity === "employees" && window.location.pathname === serverPath
+        if ((entity === "employees" || entity === "customers" || entity === "vendors")
+          && window.location.pathname === serverPath
           && executeVedaRecordAction({ entity, id: ev.id, mode, name: ev.name })) {
           return;
         }
@@ -5507,6 +5575,44 @@ export function AgentPanel() {
     }
     setMessages(p => p.map(m => m.id === msgId ? { ...m, navigated: { path: target.path, label: target.label } } : m));
   }, [handleRecordEvent, navigate]);
+
+  /**
+   * One record follow-up answered by the server from the verified record (see isServerRecordTurn).
+   * Streams into message `aid`; returns the reply text ("" on failure).
+   */
+  const fetchServerRecordTurn = useCallback(async (
+    history: { role: string; content: string }[],
+    text: string,
+    aid: string,
+    voice: boolean,
+    signal: AbortSignal,
+  ): Promise<string> => {
+    let full = "";
+    try {
+      await streamChat(
+        [...history, { role: "user", content: text }],
+        memory,
+        (chunk) => {
+          full += chunk;
+          setMessages(p => p.map(m => m.id === aid ? { ...m, content: full } : m));
+        },
+        (tool) => setMessages(p => p.map(m => m.id === aid ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] } : m)),
+        (path, prefill, reason) => handleNavigate(path, prefill, reason),
+        signal,
+        dispatchFill,
+        (action) => queueVedaFormAction(action),
+        handleDocumentUpdated,
+        undefined,
+        resolveAgentPath(),
+        selectedCompany?.id,
+        handleUiEvent,
+        (ev) => ev.type === "show" ? showOnScreen(ev, aid, voice) : handleRecordEvent(ev, aid),
+      );
+    } catch (err) {
+      if ((err as any)?.name !== "AbortError") console.warn("[veda] record follow-up failed", err);
+    }
+    return full.trim();
+  }, [memory, handleNavigate, dispatchFill, handleDocumentUpdated, resolveAgentPath, selectedCompany?.id, handleUiEvent, showOnScreen, handleRecordEvent]);
 
   const tryUiControlOrPicker = useCallback(async (transcript: string, fromVoice = false): Promise<boolean> => {
     const trimmed = transcript.trim();
@@ -5826,6 +5932,32 @@ export function AgentPanel() {
       if (fromVoice) await reply(msg);
       else if (handsFree) void speak(msg);
       return;
+    }
+
+    // Record follow-ups ("show me the details", "that customer again", "the currency", "yes, open"):
+    // the server reads the verified record and answers with real data.
+    if (!isGuidedKickoff && !guidedEmployeeRef.current && !guidedSalesOrderRef.current && !guidedDocRef.current
+        && !isGuidedCreatePath(resolveAgentPath())) {
+      const lastAsstRec = [...messages].reverse().find(m => m.role === "assistant" && m.content)?.content || "";
+      if (isServerRecordTurn(text, lastAsstRec, focusRecordRef.current, resolveAgentPath())) {
+        const uid = `u-${Date.now()}`;
+        const aid = `a-${Date.now() + 1}`;
+        setMessages(p => [...p,
+          { id: uid, role: "user", content: text.trim(), fromVoice },
+          { id: aid, role: "assistant", content: "", toolCalls: [] },
+        ]);
+        setInput("");
+        setThinking(true);
+        abortRef.current = new AbortController();
+        const hist = messages.filter(m => m.content).map(m => ({ role: m.role, content: m.content }));
+        const answer = await fetchServerRecordTurn(hist, text.trim(), aid, fromVoice, abortRef.current.signal)
+          || SOFT_CLARIFY;
+        setThinking(false);
+        setMessages(p => p.map(m => m.id === aid ? { ...m, content: answer, complete: true } : m));
+        if (fromVoice) await reply(answer);
+        else if (handsFree) void speak(answer);
+        return;
+      }
     }
 
     // Focus-record follow-ups BEFORE navigation / control matching
@@ -6495,7 +6627,7 @@ export function AgentPanel() {
         else if (handsFree) void speak(firstAsk || msg);
       }
     } finally { isSpeakingRef.current = false; setThinking(false); abortRef.current = null; }
-  }, [thinking, history, memory, handleNavigate, resolveAgentPath, dispatchFill, messages, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, navigate, handsFree, tryUiControlOrPicker, handleRecordEvent, showOnScreen]);
+  }, [thinking, history, memory, handleNavigate, resolveAgentPath, dispatchFill, messages, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, navigate, handsFree, tryUiControlOrPicker, handleRecordEvent, showOnScreen, fetchServerRecordTurn]);
 
   const send = useCallback(async (text: string, fromVoice = false) => {
     // Sending while Veda is still talking: stop her and take the new message (don't silently ignore Enter).

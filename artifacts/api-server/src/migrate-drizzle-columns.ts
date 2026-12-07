@@ -735,6 +735,22 @@ export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS per_hour_amount numeric(15,2)`,
   `ALTER TABLE customers ADD COLUMN IF NOT EXISTS usage_type text NOT NULL DEFAULT 'general'`,
   `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS usage_type text NOT NULL DEFAULT 'general'`,
+  // Core contact columns: company databases created from a thin table (e.g. test tenants) lack
+  // them, and every customer/vendor list then fails. Add-only; no-op where they exist.
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS address text`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS country text`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS contact_person text`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS contact_email text`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS address text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS postal_code text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS country text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS contact_person text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS contact_email text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS currency text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS gst_registered boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS gst_no text`,
+  `ALTER TABLE vendors ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true`,
 
   // ── companies ─────────────────────────────────────────────────────────────
   `ALTER TABLE companies ADD COLUMN IF NOT EXISTS gst_reg_no text`,

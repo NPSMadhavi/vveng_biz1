@@ -44,6 +44,7 @@ import {
 import { canAccessEntity, loadCompanyTxnMode } from "../lib/veda-access.js";
 import { customerReceivablesForName } from "../lib/veda-customer-ar.js";
 import { tryDeterministicReadTurn, TIMESHEETS_UNAVAILABLE as TIMESHEETS_MSG } from "../lib/veda-deterministic-turn.js";
+import { focusPromptLine, parseFocusHint, resolveFocus, tryRecordFocusTurn } from "../lib/veda-record-focus.js";
 import { isAgentEngineConfigured, runAgentEngine } from "../lib/agent-engine-client.js";
 import {
   agentEngineSystemAddon,
@@ -3535,6 +3536,25 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       return;
     }
   }
+  // The record the conversation is about: the panel's hint, re-read with company + access checks.
+  const verifiedFocusRaw = await resolveFocus(parseFocusHint(req.body?.focusRecord), messages, viewer).catch(() => null);
+  const verifiedFocus = verifiedFocusRaw && !("denied" in verifiedFocusRaw) ? verifiedFocusRaw : null;
+  const focusTurn = await tryRecordFocusTurn(
+    lastQuestionClause(spokenUtterance(question)), viewer, messages, verifiedFocusRaw,
+  ).catch((err) => {
+    req.log?.warn?.({ err: err?.message }, "[veda-record-focus] failed");
+    return null;
+  });
+  if (focusTurn) {
+    if (focusTurn.recordResults) {
+      res.write(`data: ${JSON.stringify({ type: "record_results", ...focusTurn.recordResults })}\n\n`);
+    }
+    if (focusTurn.openRecord) {
+      res.write(`data: ${JSON.stringify({ type: "open_record", ...focusTurn.openRecord, txnMode: null })}\n\n`);
+      screenMoved = true;
+    }
+    return sendAnswer(focusTurn.text, focusTurn.tools);
+  }
   const cardAnswer = await answerCardQuestion(question,viewer,metricRange);
   if (cardAnswer) {
     show = metricPage(cardMetricKey(question) || "total_income");
@@ -4016,7 +4036,7 @@ You operate EXISTING BizOne pages and forms only. Never generate new React pages
     screenContext: screenContext || null,
     today,
     timezone: "Asia/Singapore",
-  })}${formSessionBlock}`;
+  })}${formSessionBlock}${focusPromptLine(verifiedFocus)}`;
   const gatewaySystem = assistant.gateway
     ? clipSystemPrompt(
       gatewayNeedsTools

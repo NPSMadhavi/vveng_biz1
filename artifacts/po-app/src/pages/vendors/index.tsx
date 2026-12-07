@@ -25,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { useVedaActions } from "@/hooks/useVedaActions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Plus, Edit2, Trash2, MapPin, Globe, Info, ChevronsUpDown, Check, ArrowLeft } from "lucide-react";
 import {
@@ -157,6 +158,16 @@ export default function VendorsPage() {
   formRef.current = form;
   const vendorsRef = useRef(vendors);
   vendorsRef.current = vendors;
+
+  // Veda "open that vendor": the vendor dialog is the page's only record view.
+  // Returning false while the list is still loading makes Veda retry.
+  const openVendorById = (id: number) => {
+    const v = vendorsRef.current.find((x) => x.id === id);
+    if (!v) return false;
+    openEdit(v);
+    return true;
+  };
+  useVedaActions({ viewVendor: openVendorById, editVendor: openVendorById });
 
   useEffect(() => {
     const onOpen = (e: Event) => {
