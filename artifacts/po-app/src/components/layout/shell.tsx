@@ -685,7 +685,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             }
             inGroup
           >
-            Payroll
+            Payroll Processing
           </NavItem>
         )}
         {(hasModuleAccess("payroll")) && (
