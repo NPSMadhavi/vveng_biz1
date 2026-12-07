@@ -14,6 +14,9 @@ export const WAKE_WORD = "veda";
 // Transcript cleanup after wake detection (includes soft, slow, accented speech variants)
 export const WAKE_TOKEN_RE =
   /\b(wake\s*up(?:\s*veda)?|wake\s*veda|wake\s*up\s*agent|wake\s*agent|wake\s*up|wake|v+e+d+a+|veeda+|vida|vita|veta|vetha|veja|beda|vetta|weda|weeda|we\s*da|weeder|veeder|vader|feder|feda|feeda|fader|vedaah|vedaa|vedas|vedha|veyda|vey\s*da|vayda|vay\s*da|veida|beeda|bheda|vada|vaada|vadaa|wada|waada|weather|whether|wait\s*a|waiter|way\s*that|way\s*the|way\s*da|wayda|where\s*the|wear\s*the|veena|veera|video|beta|vee+\s*da+|ve+\s*da+|ved\s*a+|veed\s*a+|v\s*da|veda\s*ji|hey\s*veda|hi\s*veda|hello\s*veda|ok\s*veda|okay\s*veda|yo\s*veda|oye\s*veda|agent|the\s*agent|hey\s*agent|hi\s*agent|hello\s*agent|call\s*agent|call\s*the\s*agent|bizone|biz\s*one|hey\s*bizone|assistant|hey\s*assistant)\b/gi;
+/** Veda-sounding call words only (not real words like "assistant", "video", "beta", "weather"). */
+const LEADING_WAKE_RE =
+  /^(?:(?:hey|hi|hello|ok|okay|yo|oye)\s+)?(?:v+e+e?d+a+|vida|veta|vetha|veja|beda|vetta|weda|weeda|we\s*da|veeder|vader|feder|feda|feeda|vedaah|vedha|veyda|vey\s*da|vayda|vay\s*da|veida|beeda|bheda|vaada|wada|waada|wayda|way\s*da|veda\s*ji|wake\s*up(?:\s*veda)?|wake\s*veda|(?:hey|hi|hello|ok|okay)\s+(?:agent|assistant|bizone))[\s,.!?:;-]+/i;
 export const LEAD_FILLER_RE = /^(hey|hi|ok|okay|please|um|uh|ah|oh|hmm|so|say|call|yo|oye|hello|and|then)\s+/i;
 export const ONLY_FILLER_RE =
   /^(um|uh|ah|oh|hmm|ha|la|na|aa|ee|the|a|an|so|hey|hi|veda|veeda|vida|vita|veta|vada|wada|weather|whether|wait|agent)+[.!?]?$/i;
@@ -33,8 +36,23 @@ export function isWakeWordDetected(raw: string): boolean {
 export function sanitizeGuidedAnswer(raw: string): string {
   let t = String(raw || "").replace(/\s+/g, " ").trim();
   if (!t) return "";
-  // Remove every wake-token occurrence ("veda veda EMP01" → "EMP01")
-  t = t.replace(WAKE_TOKEN_RE, " ").replace(/\s+/g, " ").trim();
+  // A bare wake word ("Veda", "hey agent") is not an answer.
+  {
+    const bare = t.toLowerCase().replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
+    WAKE_TOKEN_RE.lastIndex = 0;
+    if (bare && bare.replace(WAKE_TOKEN_RE, " ").replace(/[\s,.!?]+/g, "") === "") return "";
+    WAKE_TOKEN_RE.lastIndex = 0;
+  }
+  // Wake words only at the START ("veda veda EMP01" → "EMP01"). Inside an answer they are real words:
+  // "Assistant Manager", "Beta Site", "Vita Foods", "Video editor" must reach the field intact.
+  const leadingWake = LEADING_WAKE_RE;
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(leadingWake, "").trim();
+    if (next === t || !next) break;
+    t = next;
+  }
+  // "Veda" itself (and "hey Veda") anywhere is always the assistant's name, never data.
+  t = t.replace(/\b(?:(?:hey|hi|hello|ok|okay)\s+)?v+e+e?d+a+\b[,.!?]?/gi, " ").replace(/\s+/g, " ").trim();
   // Drop leading fillers repeatedly ("so um Madhavi" → "Madhavi")
   for (let i = 0; i < 4; i++) {
     const next = t.replace(LEAD_FILLER_RE, "").trim();

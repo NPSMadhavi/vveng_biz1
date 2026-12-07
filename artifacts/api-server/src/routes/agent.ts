@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter } from "express";
 import { sanitizePageCatalog, extraPagePromptLines } from "../lib/veda-page-catalog";
 import express from "express";
 import {
@@ -81,6 +81,7 @@ import {
   markFormPendingConfirmation,
   type ClientFormSnapshot,
 } from "../lib/veda-form-session.js";
+import { classifyFormUtterance } from "../lib/veda-form-intent.js";
 
 const router: IRouter = Router();
 router.use(express.json({ limit: "50mb" }));
@@ -3655,12 +3656,41 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   }
   const formSessionBlock = formatFormSessionForPrompt(activeFormSession);
 
+  // "Yeah, create this project" / "save it" on an open create form: save now when every required field
+  // is filled (the model tends to ask for optional fields instead); otherwise name what is missing.
+  if (
+    activeFormSession
+    && activeFormSession.fields.length
+    && activeFormSession.mode !== "view"
+    && (() => {
+      const said = classifyFormUtterance(spokenUtterance(question), { fields: [] }).intent;
+      // "yes" right after "shall I save?" is a save too.
+      return said === "SAVE_FORM" || (said === "CONFIRM_ACTION" && activeFormSession!.pendingConfirmation);
+    })()
+  ) {
+    const missing = activeFormSession.missingRequired
+      .map((nm) => activeFormSession!.fields.find((f) => f.name === nm)?.label || nm);
+    let spoken: string;
+    if (!missing.length) {
+      res.write(`data: ${JSON.stringify({ type: "form_action", action: "save", summary: "Save the open form" })}\n\n`);
+      spoken = "Saving it now.";
+    } else {
+      spoken = `Before I save, I still need the ${missing.slice(0, 3).join(", ").toLowerCase()}. What's the ${String(missing[0]).toLowerCase()}?`;
+    }
+    rememberFast(spoken, missing.length ? [] : ["submitCurrentForm"]);
+    await orch.finish(spoken, missing.length ? [] : ["submitCurrentForm"]);
+    res.write(`data: ${JSON.stringify({ type: "text", content: spoken })}\n\n`);
+    res.write('data: {"type":"done"}\n\n');
+    res.end();
+    return;
+  }
+
   // Fast conversational correction / field answer while a form is open
   if (
     formUtterance.handled
     && formUtterance.updatedField
     && activeFormSession
-    && !/\b(create|open|show|list|how many|navigate|go to)\b/i.test(question)
+    && !/\b(create|open|show|list|how many|navigate|go to)\b/i.test(spokenUtterance(question))
   ) {
     const fieldMeta = activeFormSession.fields.find((f) => f.name === formUtterance.updatedField);
     const label = fieldMeta?.label || formUtterance.updatedField;
@@ -3778,6 +3808,10 @@ Current page: ${currentPath || "unknown"}.
   Other pages in this app (read from its sidebar, so newly added pages are included; pass these as navigateTo path):
 ${extraPages}` : ""}
   Do this in the first tool call — do not only talk about navigating. Do NOT call fillCurrentForm when navigating to a new module.
+  Opening a whole menu (Payroll, Fixed Assets, Taxations, …): say only "Opened <menu>. Which page would you like to open?" — do NOT list its pages unless the user asks what is in it.
+- On an open create form (path ends in /new), "create it", "create this project", "yes create", "add it", "save it" mean SAVE THIS FORM → call submitCurrentForm. Never navigateTo the same /new page again.
+- When a form answer stops mid-sentence ("code is", "name is", "and"), do not fill it: ask the user to finish that answer.
+- Only fields marked required (*) must be filled before saving. Never block a save on optional fields and never list every empty optional field; at most offer "anything else to add?".
 
 ### Listing / filtering by status (critical)
 - When the user asks to "show", "list", or "filter" by status (confirmed/draft/sent/paid/etc.), ALWAYS: (1) call the matching search* tool with status=... and empty query, then (2) navigateTo the listPath with ?status=... so the table itself filters. Do NOT add status filter chips in the UI — filtering is Veda-driven via the URL only.

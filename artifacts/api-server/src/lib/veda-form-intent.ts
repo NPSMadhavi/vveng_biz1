@@ -268,6 +268,20 @@ export function classifyFormUtterance(
     return { intent: "UNKNOWN_OR_AMBIGUOUS", confidence: 0.9, awaitContinuation: true, clarifyAsk: "Okay — go ahead, I'm listening." };
   }
 
+  // Speech cut off mid-sentence ("Project name is Alpha. Code is") — never fill half an answer.
+  {
+    const words = n.split(/\s+/).filter(Boolean);
+    if (words.length >= 2 && /^(?:is|are|was|were|and|or|the|to|of|with|as|for|be)$/i.test(words[words.length - 1])) {
+      const tail = words.slice(-2).join(" ");
+      return {
+        intent: "CLARIFY_PREVIOUS_STATEMENT",
+        confidence: 0.9,
+        awaitContinuation: true,
+        clarifyAsk: `You stopped at "${tail}". Please say that again in full.`,
+      };
+    }
+  }
+
   // Incomplete clarifiers first — never validate as field values
   if (isIncompleteClarifier(t)) {
     return {
@@ -329,6 +343,8 @@ export function classifyFormUtterance(
   if (/^(?:(?:please\s+)?(?:save|submit)(?:\s+(?:it|this|now|the\s+form|form|employee))?|i'?m\s+done|finished)$/i.test(n)
     || /^(?:yes|yeah|yep|ok|okay|sure)[, ]+(?:you\s+can\s+)?(?:please\s+)?(?:save|submit)\b/i.test(n)
     || /(?:can|could)\s+you\s+(?:please\s+)?(?:save|submit)\b/i.test(n)
+    // "yeah, create this project" / "add it" on an open create form = save it.
+    || /^(?:(?:yes|yeah|yep|ok|okay|sure|great|perfect)[, ]+)?(?:please\s+)?(?:go\s+ahead\s+and\s+)?(?:create|add)\s+(?:it|this|that)(?:\s+[a-z]+){0,2}(?:\s+now)?$/i.test(n)
     || (!/\b(?:don'?t|do\s+not|not)\b/i.test(n) && /\byou\s+can\s+(?:please\s+)?(?:save|submit)\b/i.test(n))) {
     return { intent: "SAVE_FORM", confidence: 0.92 };
   }
@@ -417,6 +433,11 @@ export function classifyFormUtterance(
         ? `Sorry, I didn't quite catch that. Want to undo something, change another field, or answer ${ctx.currentExpectedField.label}?`
         : "Sorry, I didn't quite catch that. Want to undo, change a field, or keep going?",
     };
+  }
+
+  // "Create project" / "open employees" / "new invoice" is a request, never a field value.
+  if (/^(?:create|open|new|go\s+to|goto|navigate\s+to|take\s+me\s+to)\s+(?:a\s+|an\s+|the\s+|new\s+)*[a-z]+(?:\s+[a-z]+){0,2}$/i.test(n)) {
+    return { intent: "PAGE_REQUEST", confidence: 0.75, pageAction: "agent" };
   }
 
   // Only then treat as an answer to the current expected field

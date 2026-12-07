@@ -295,7 +295,9 @@ export function applyUtteranceToFormSession(
     const ask = nextName ? nextFormQuestion(next) : "That's everything required. Shall I save?";
     return { session: next, handled: true, message: `Okay, leaving it as it is. ${ask || ""}`.trim() };
   }
-  if (intent.intent === "UNKNOWN_OR_AMBIGUOUS" && intent.clarifyAsk) {
+  // The low-confidence fallback ("What would you like to change?") is only a guess: let the model answer
+  // instead (e.g. "Create project" right after the New Project form opened).
+  if (intent.intent === "UNKNOWN_OR_AMBIGUOUS" && intent.clarifyAsk && intent.confidence >= 0.65) {
     return { session, handled: true, message: intent.clarifyAsk };
   }
   if (

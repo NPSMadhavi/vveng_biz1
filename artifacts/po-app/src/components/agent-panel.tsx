@@ -84,7 +84,7 @@ import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import { NAV_ROUTES, resolveNav, findNavByKey, getParentListRoute } from "@/lib/veda-nav";
-import { CATALOG_GROUPS, CATALOG_PAGES, pageCatalogForServer, pagesInGroup, speakableLabel, labelFromPath } from "@/lib/veda-page-catalog";
+import { CATALOG_GROUPS, CATALOG_PAGES, pageCatalogForServer, pagesInGroup, speakableLabel, labelFromPath, moduleForPath, visibleSidebarPaths } from "@/lib/veda-page-catalog";
 import {
   collectVisibleScreenContext,
   correctSttNameTokens,
@@ -115,6 +115,7 @@ import {
 import {
   applyGuidedEmployeeAnswer,
   createGuidedEmployeeSession,
+  prepareGuidedEmployeeSession,
   currentEmployeeQuestion,
   currentGuidedChoiceOptions,
   guidedSilenceMs,
@@ -313,6 +314,35 @@ export function isVedaModuleUnlocked(): boolean {
   if (!import.meta.env.DEV || typeof window === "undefined") return false;
   if ((window as any).__vedaModuleUnlock) return true;
   try { return sessionStorage.getItem("veda_module_unlock") === "1"; } catch { return false; }
+}
+
+/**
+ * "open projects" for a user without the Projects module: go where the sidebar's own "Projects" link
+ * goes (a page they can open) instead of refusing. Create/edit pages are never redirected.
+ */
+function resolveAccessiblePath(path: string, hasModuleAccess: (m: any) => boolean): string {
+  const clean = String(path || "").split("?")[0].replace(/\/+$/, "") || "/";
+  if (/\/(?:new|edit)$/.test(clean) || /[?&]vedaNew=1/.test(path)) return path;
+  const entry = NAV_ROUTES.find(r => r.path === clean);
+  const mod = entry?.module || moduleForPath(clean);
+  if (!mod || hasModuleAccess(mod)) return path;
+  const want = speakableLabel(entry?.label || "").toLowerCase();
+  if (!want) return path;
+  const visible = visibleSidebarPaths();
+  const page = CATALOG_PAGES.find(p => !p.hidden && p.path !== clean
+    && speakableLabel(p.label).toLowerCase() === want
+    && (!visible || visible.has(p.path)));
+  if (!page) return path;
+  const pageMod = moduleForPath(page.path);
+  if (pageMod && !hasModuleAccess(pageMod)) return path;
+  return page.path;
+}
+
+/** Route entry with its path swapped for the accessible sidebar page, when resolveAccessiblePath finds one. */
+function accessibleNavEntry<T extends { path: string; module?: string }>(entry: T, isNew: boolean, hasModuleAccess: (m: any) => boolean): T {
+  if (isNew) return entry;
+  const alt = resolveAccessiblePath(entry.path, hasModuleAccess);
+  return alt === entry.path ? entry : { ...entry, path: alt, module: undefined };
 }
 
 function checkPathAccess(path: string, hasModuleAccess: (m: any) => boolean): { allowed: boolean; label?: string } {
@@ -628,8 +658,10 @@ function conversationalCreateKickoffHint(path: string, userSaid: string): string
   if (/\/projects\//.test(path)) {
     return (
       `CONVERSATIONAL CREATE (not a form wizard).${quoted} ` +
-      "Fill name/description from the request in one fillCurrentForm when possible. " +
-      "Ask one natural clarifying question only if name is missing. Confirm before save."
+      "Fill name/code/description from THIS request in one fillCurrentForm when possible (never reuse names from earlier chats). " +
+      "Only Project Name is required; code, description, budget, start and end date are optional — never demand them or list them. " +
+      "If the name is missing, ask only: \"What's the project name?\" Once the name is filled, ask only: \"Anything else to add, or shall I create it?\" " +
+      "When the user says create/save/yes, call submitCurrentForm. Speak in one short sentence."
     );
   }
   if (/\/licenses\//.test(path)) {
@@ -993,7 +1025,21 @@ function leavesGuidedForm(text: string): boolean {
 /** A request with no reply text or event for this long is cancelled, so Veda never hangs. */
 const TURN_STALL_MS = 25_000;
 
+/**
+ * "Yeah, create this project" while New Project is already open means "save it", not "open a fresh
+ * New Project form". Returns null then, so the turn goes on to the form/LLM path (submitCurrentForm).
+ */
 function matchQuickNavigate(command: string): (QuickNavResult & { folderReply?: string }) | null {
+  const quick = matchQuickNavigateInner(command);
+  if (!quick || typeof window === "undefined") return quick;
+  const here = window.location.pathname.replace(/\/+$/, "");
+  const target = quick.path.split("?")[0].replace(/\/+$/, "");
+  const onCreateForm = /\/new$/.test(here) || /[?&]vedaNew=1/.test(window.location.search);
+  if (onCreateForm && target === here && /\b(?:create|add|save|submit|make)\b/i.test(command)) return null;
+  return quick;
+}
+
+function matchQuickNavigateInner(command: string): (QuickNavResult & { folderReply?: string }) | null {
   const t = normalizeVoiceTranscript(String(command || ""))
     .toLowerCase()
     .replace(/^(?:can\s+you\s+|could\s+you\s+|please\s+|veda\s+)+/i, "")
@@ -4063,6 +4109,7 @@ export function AgentPanel() {
         // Start guided employee mode on demand when already on /employees/new
         if (!guidedEmployeeRef.current && /\/employees\/new/.test(resolveAgentPath()) && /^(?:fill\s+(?:the\s+)?form|guide\s+me|start\s+guided)$/i.test(command.trim())) {
           const session = createGuidedEmployeeSession();
+          await prepareGuidedEmployeeSession(session);
           guidedEmployeeRef.current = session;
           const firstAsk = currentEmployeeQuestion(session);
           const firstQr = quickRepliesForCurrentAsk(session);
@@ -4253,7 +4300,7 @@ export function AgentPanel() {
         // Instant navigate for clear "go to / open / create …"
         const quick = earlyQuick;
         if (quick) {
-          const quickPath = quick.path;
+          const quickPath = resolveAccessiblePath(quick.path, hasModuleAccess);
           const access = checkPathAccess(quickPath, hasModuleAccess);
           if (!access.allowed) {
             const deniedMsg = `You don't have access to ${access.label || "that module"}.`;
@@ -4296,6 +4343,7 @@ export function AgentPanel() {
           // Employee create: local guided session — ask + fill instantly (no LLM)
           if (isEmployeeCreate) {
             const session = createGuidedEmployeeSession();
+            await prepareGuidedEmployeeSession(session);
             guidedEmployeeRef.current = session;
             const q = currentEmployeeQuestion(session);
             ambientHistoryRef.current = [
@@ -4497,7 +4545,7 @@ export function AgentPanel() {
             pendingNavGroupRef.current = navRes.group.key;
             const visible = navRes.children.filter(c => !c.module || hasModuleAccess(c.module as any));
             const replyText = visible.length > 0
-              ? `Opened ${navRes.group.label}. Available pages: ${visible.map(c => c.label).join(", ")}. Which page would you like to open?`
+              ? (/\b(?:pages|options|items|what|which|list)\b/i.test(command) ? `${navRes.group.label} has: ${visible.map(c => c.label).join(", ")}. Which page would you like to open?` : `Opened ${navRes.group.label}. Which page would you like to open?`)
               : `You don't have access to any pages in ${navRes.group.label}.`;
             logNavTrace({ transcript: command, normalized: navRes.normalized, resolver: "group", group: navRes.group.key, location: window.location.pathname });
             setConvState("speaking");
@@ -4507,10 +4555,11 @@ export function AgentPanel() {
             continue;
           }
           if (navRes.type === "route") {
+            const navEntry = accessibleNavEntry(navRes.entry, Boolean(navRes.isNew), hasModuleAccess);
             pendingNavGroupRef.current = null;
-            if (navRes.entry.module && !hasModuleAccess(navRes.entry.module as any)) {
-              const deniedMsg = `You don't have access to ${navRes.entry.label}.`;
-              logNavTrace({ transcript: command, normalized: navRes.normalized, resolver: "denied", key: navRes.entry.key });
+            if (navEntry.module && !hasModuleAccess(navEntry.module as any)) {
+              const deniedMsg = `You don't have access to ${navEntry.label}.`;
+              logNavTrace({ transcript: command, normalized: navRes.normalized, resolver: "denied", key: navEntry.key });
               setConvState("speaking");
               setConvText(""); // half-duplex: never put spoken text under the mic
               appendVoiceTurn(command, deniedMsg, []);
@@ -4518,18 +4567,18 @@ export function AgentPanel() {
               continue;
             }
             unlockVedaModules();
-            const targetPath = navRes.isNew && navRes.entry.newPath
-              ? navRes.entry.newPath
-              : navRes.isNew && navRes.entry.modalCreateType
-                ? `${navRes.entry.path}?vedaNew=1`
-                : navRes.entry.path;
+            const targetPath = navRes.isNew && navEntry.newPath
+              ? navEntry.newPath
+              : navRes.isNew && navEntry.modalCreateType
+                ? `${navEntry.path}?vedaNew=1`
+                : navEntry.path;
             navigate(targetPath);
-            if (navRes.isNew && (navRes.entry.modalCreateType === "customer" || navRes.entry.modalCreateType === "vendor")) {
-              const modalType = navRes.entry.modalCreateType;
+            if (navRes.isNew && (navEntry.modalCreateType === "customer" || navEntry.modalCreateType === "vendor")) {
+              const modalType = navEntry.modalCreateType;
               window.setTimeout(() => window.dispatchEvent(new CustomEvent("veda:open-directory-form", { detail: { type: modalType, mode: "create" } })), 120);
             }
-            const openMsg = `Opening ${navRes.entry.label}.`;
-            logNavTrace({ transcript: command, normalized: navRes.normalized, resolver: "route", key: navRes.entry.key, targetPath });
+            const openMsg = `Opening ${navEntry.label}.`;
+            logNavTrace({ transcript: command, normalized: navRes.normalized, resolver: "route", key: navEntry.key, targetPath });
             setConvState("speaking");
             setConvText(""); // half-duplex: never put spoken text under the mic
             appendVoiceTurn(command, openMsg, ["navigateTo"]);
@@ -4671,7 +4720,7 @@ export function AgentPanel() {
             },
             (path, prefill, _reason, key) => {
               const entry = key ? findNavByKey(key) : undefined;
-              const target = entry ? entry.path : normalizeNavPath(path);
+              const target = resolveAccessiblePath(entry ? entry.path : normalizeNavPath(path), hasModuleAccess);
               const access = checkPathAccess(target, hasModuleAccess);
               if (!access.allowed) return;
               unlockVedaModules();
@@ -5151,7 +5200,7 @@ export function AgentPanel() {
 
   const handleNavigate = useCallback((path: string, prefill: any, reason: string, key?: string) => {
     const entry = key ? findNavByKey(key) : undefined;
-    const normalized = entry ? entry.path : normalizeNavPath(path);
+    const normalized = resolveAccessiblePath(entry ? entry.path : normalizeNavPath(path), hasModuleAccess);
     const access = checkPathAccess(normalized, hasModuleAccess);
     if (!access.allowed) {
       const deniedMsg = `You don't have access to ${access.label || "that module"}.`;
@@ -5614,6 +5663,7 @@ export function AgentPanel() {
 
     const quick = isGuidedKickoff ? null : matchQuickNavigate(text.trim());
     if (quick) {
+      quick.path = resolveAccessiblePath(quick.path, hasModuleAccess);
       const access = checkPathAccess(quick.path, hasModuleAccess);
       if (!access.allowed) {
         const deniedMsg = `You don't have access to ${access.label || "that module"}.`;
@@ -5639,7 +5689,10 @@ export function AgentPanel() {
       let firstAsk = "";
       let firstQuickReplies: GuidedQuickReply[] | undefined;
       if (isEmployee) {
+        // Open the form first: it fills its auto Employee ID (EMP1…) which Veda then reads out instead of asking.
+        navigate(normalizeNavPath(quickPath));
         const session = createGuidedEmployeeSession();
+        await prepareGuidedEmployeeSession(session);
         guidedEmployeeRef.current = session;
         guidedSalesOrderRef.current = null;
         guidedDocRef.current = null;
@@ -5690,7 +5743,7 @@ export function AgentPanel() {
         guidedFormPathRef.current = quickPath;
       }
       const targetQuickPath = normalizeNavPath(quickPath);
-      navigate(targetQuickPath);
+      if (!(isEmployee && window.location.pathname + window.location.search === targetQuickPath)) navigate(targetQuickPath);
       dispatchDirectoryCreateIfNeeded(targetQuickPath);
       const prefill = quick.prefill;
       if (prefill) {
@@ -5775,7 +5828,7 @@ export function AgentPanel() {
         pendingNavGroupRef.current = navRes.group.key;
         const visible = navRes.children.filter(c => !c.module || hasModuleAccess(c.module as any));
         const replyText = visible.length > 0
-          ? `Opened ${navRes.group.label}. Available pages: ${visible.map(c => c.label).join(", ")}. Which page would you like to open?`
+          ? (/\b(?:pages|options|items|what|which|list)\b/i.test(text) ? `${navRes.group.label} has: ${visible.map(c => c.label).join(", ")}. Which page would you like to open?` : `Opened ${navRes.group.label}. Which page would you like to open?`)
           : `You don't have access to any pages in ${navRes.group.label}.`;
         logNavTrace({ transcript: text.trim(), normalized: navRes.normalized, resolver: "group", group: navRes.group.key, location: window.location.pathname });
         setMessages(p => [...p, { id: navUid, role: "user", content: text.trim(), fromVoice }, { id: navAid, role: "assistant", content: replyText, complete: true }]);
@@ -5785,10 +5838,11 @@ export function AgentPanel() {
         return;
       }
       if (navRes.type === "route") {
+        const navEntry = accessibleNavEntry(navRes.entry, Boolean(navRes.isNew), hasModuleAccess);
         pendingNavGroupRef.current = null;
-        if (navRes.entry.module && !hasModuleAccess(navRes.entry.module as any)) {
-          const deniedMsg = `You don't have access to ${navRes.entry.label}.`;
-          logNavTrace({ transcript: text.trim(), normalized: navRes.normalized, resolver: "denied", key: navRes.entry.key });
+        if (navEntry.module && !hasModuleAccess(navEntry.module as any)) {
+          const deniedMsg = `You don't have access to ${navEntry.label}.`;
+          logNavTrace({ transcript: text.trim(), normalized: navRes.normalized, resolver: "denied", key: navEntry.key });
           setMessages(p => [...p, { id: navUid, role: "user", content: text.trim(), fromVoice }, { id: navAid, role: "assistant", content: deniedMsg, complete: true }]);
           setInput("");
           if (fromVoice) await reply(deniedMsg);
@@ -5796,19 +5850,19 @@ export function AgentPanel() {
           return;
         }
         unlockVedaModules();
-        const targetPath = navRes.isNew && navRes.entry.newPath
-          ? navRes.entry.newPath
-          : navRes.isNew && navRes.entry.modalCreateType
-            ? `${navRes.entry.path}?vedaNew=1`
-            : navRes.entry.path;
+        const targetPath = navRes.isNew && navEntry.newPath
+          ? navEntry.newPath
+          : navRes.isNew && navEntry.modalCreateType
+            ? `${navEntry.path}?vedaNew=1`
+            : navEntry.path;
         navigate(targetPath);
-        if (navRes.isNew && (navRes.entry.modalCreateType === "customer" || navRes.entry.modalCreateType === "vendor")) {
-          const modalType = navRes.entry.modalCreateType;
+        if (navRes.isNew && (navEntry.modalCreateType === "customer" || navEntry.modalCreateType === "vendor")) {
+          const modalType = navEntry.modalCreateType;
           window.setTimeout(() => window.dispatchEvent(new CustomEvent("veda:open-directory-form", { detail: { type: modalType, mode: "create" } })), 120);
         }
-        const openMsg = `Opening ${navRes.entry.label}.`;
-        logNavTrace({ transcript: text.trim(), normalized: navRes.normalized, resolver: "route", key: navRes.entry.key, targetPath });
-        setMessages(p => [...p, { id: navUid, role: "user", content: text.trim(), fromVoice }, { id: navAid, role: "assistant", content: openMsg, complete: true, navigated: { path: targetPath, label: navRes.entry.label }, toolCalls: ["navigateTo"] }]);
+        const openMsg = `Opening ${navEntry.label}.`;
+        logNavTrace({ transcript: text.trim(), normalized: navRes.normalized, resolver: "route", key: navEntry.key, targetPath });
+        setMessages(p => [...p, { id: navUid, role: "user", content: text.trim(), fromVoice }, { id: navAid, role: "assistant", content: openMsg, complete: true, navigated: { path: targetPath, label: navEntry.label }, toolCalls: ["navigateTo"] }]);
         setInput("");
         if (fromVoice) await reply(openMsg);
         else if (handsFree) void speak(openMsg);
@@ -5900,6 +5954,7 @@ export function AgentPanel() {
     // Start guided employee mode on demand when already on /employees/new
     if (!guidedEmployeeRef.current && /\/employees\/new/.test(agentPath) && /^(?:fill\s+(?:the\s+)?form|guide\s+me|start\s+guided)$/i.test(answerText)) {
       const session = createGuidedEmployeeSession();
+      await prepareGuidedEmployeeSession(session);
       guidedEmployeeRef.current = session;
       const firstAsk = currentEmployeeQuestion(session);
       const firstQr = quickRepliesForCurrentAsk(session);
