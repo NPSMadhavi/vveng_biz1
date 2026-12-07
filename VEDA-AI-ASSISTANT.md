@@ -12,10 +12,13 @@ It explains:
 - how Veda opens pages and documents;
 - how Veda fills forms;
 - what Veda can create or change;
-- how voice mode works;
+- how voice mode works (wake word, interrupting Veda);
+- how Veda checks the values you give it;
+- how Veda works with pop-up forms, pickers and on-screen buttons;
 - what Veda remembers;
 - what can go wrong;
-- where the code lives (for developers).
+- where the code lives (for developers);
+- how to deploy Veda updates on the server.
 
 ---
 
@@ -75,6 +78,24 @@ You can also press:
 **Alt + M**
 
 Veda will greet you and start listening.
+
+### D. Wake her with your voice
+
+While BizOne is open and the microphone is allowed, say:
+
+> **Veda** — or **Hey Veda**
+
+Veda plays a short sound, greets you, and listens. Saying it once at normal volume is enough. You can also say the request in the same breath:
+
+> Veda, open purchase orders.
+
+### E. Interrupt her
+
+You do not have to wait for Veda to finish talking. Start speaking and she stops and listens to you.
+
+> Veda: "You have twelve employees. Would you like me to…"
+> You: "How many vendors do we have?"
+> Veda stops and answers the new question.
 
 ---
 
@@ -255,6 +276,59 @@ Veda normally:
 4. Builds the correct invoice page path.
 5. Tells the browser to open that path.
 
+### Opening a record on the page you are on
+
+When you are already on a list page, name the record and Veda opens it there. She does not ask "which page do you mean?".
+
+On the Projects page:
+
+> Open Beta Site Test.
+
+Veda finds that row on the screen and opens its details. An ID or number works too:
+
+> Show 1042.
+
+If two rows match, Veda asks which one you mean.
+
+### Opening menus and listing their pages
+
+Some sidebar entries are menus that hold several pages (for example Payroll, Manpower Supply, Fixed Assets).
+
+> Open Manpower Supply.
+
+Veda opens that menu in the sidebar. Then you can ask:
+
+> What are the pages it has?
+
+Veda reads out the pages in that menu. Pages added to BizOne later are learned automatically from the sidebar, so they do not need a new rule.
+
+### Modules you cannot access
+
+If you ask for a module your role does not allow, Veda opens the sidebar page you can see instead of showing Access Denied.
+
+### Which page "create …" opens
+
+| You say | Veda opens |
+|---|---|
+| `Create quotation` | New Quotation, then asks for the customer |
+| `Create invoice` | New Invoice, then asks for the customer |
+| `Create purchase order` | New Purchase Order |
+| `Create sales order` | New Sales Order, then asks for the customer |
+| `Create delivery order` | New Delivery Order, then asks for the customer |
+| `Create customer` / `Create vendor` | The New Customer / New Vendor pop-up |
+| `Create project` | New Project, then asks for the project name |
+| `Create stock item` | New Stock Item |
+| `Create asset` | New Asset |
+| `Create employee` | New Employee, then asks the fields one by one |
+| `Create expense` / `Create journal entry` | New Expense / New Journal Entry |
+| `Create credit note` | New Credit Note (Manpower customers) |
+| `Create timesheet` | New Supplier Timesheet (Manpower) |
+| `Create customer timesheet` | New Customer Timesheet (Manpower) |
+| `Create payment` | The dashboard's **New Payment** button, which opens New Expense |
+| `Create leave` | Nothing: BizOne has no Leave page, and Veda says so |
+
+Veda never says she created or opened something that does not exist.
+
 ### Permissions still matter
 
 Veda may request a page, but BizOne still applies the normal page permissions.
@@ -305,7 +379,82 @@ Veda can place values into the visible form, but the user should:
 - income or expense details;
 - journal-entry description and reference.
 
-The exact fields depend on the page supporting Veda form filling (`useVedaFormFill`).
+The exact fields depend on the page supporting Veda form filling (`useVedaFormFill`). Pages that do not register their form are filled by finding the visible boxes by their labels.
+
+### Step-by-step questions
+
+For some forms (for example `Create employee`) Veda first **opens the form**, then asks for one field at a time:
+
+> Veda: "Opening New Employee. What's the employee's full name?"
+> You: "Ravi Kumar."
+> Veda: "Okay — name is Ravi Kumar. And what's their email address?"
+
+You can answer the question she asked, or name any other field at any time:
+
+> Basic salary is 5000.
+
+Veda puts **5000** into Monthly Salary, even if she had just asked for the email. Spoken names she understands include "basic salary", "basic pay", "monthly salary", "mobile number", "contact number" and "birthday".
+
+### Veda keeps only the value
+
+When you say a whole sentence, Veda keeps only the value:
+
+| You say | Goes into the field |
+|---|---|
+| `Basic salary is 5000` | `5000` |
+| `It's five thousand` | `5000` |
+| `Date of birth is 12 March 1990` | `12/03/1990` |
+| `Email is ravi at gmail dot com` | `ravi@gmail.com` |
+| `The customer name should be Acme` | `Acme` |
+
+### Veda checks the value
+
+Veda refuses a value that does not fit the field and tells you what it needs:
+
+> You: "Date of birth is Ravi."
+> Veda: "I couldn't parse that date. Please say it like 4th December 2026 or 04/12/2026."
+
+| Field kind | What Veda accepts |
+|---|---|
+| Date | `12 March 1990`, `March 12 1990`, `12/03/1990`, `1990-03-12`, `today`, `tomorrow`, `yesterday` (day first, Singapore style) |
+| Number / amount | `5000`, `5,000`, `5k`, `five thousand`, `2.5 million`, `1 lakh` |
+| Email | A real address; "at" and "dot" are converted |
+| Phone | At least six digits |
+
+### The form follows along
+
+On long forms, the page scrolls to the field Veda is asking about, and to each field as she fills it, so you can always see it.
+
+### Pop-up forms
+
+Many pages open a small window (a pop-up) to add something, for example **New customer** on Projects → Customer & Sites.
+
+> Add customer.
+> Customer name is Delta Test Co.
+> Save it.
+
+Veda fills the boxes **inside the pop-up**, not the page behind it, and "save it" presses the pop-up's own Save button.
+
+### Pickers ("Pick from customers")
+
+Some forms have a button that opens a list to choose from, for example on Quotations.
+
+> Pick from customers.
+
+Veda opens the Select Customer list. Say the name and Veda searches the list; when only one entry is left, she picks it. "Pick from vendors" and "pick from stock" work the same way.
+
+### Buttons on the screen
+
+Veda can press buttons she can see on the page:
+
+> Click Add Item.
+> Press Preview.
+
+She never presses a delete button for you.
+
+### Saving
+
+When the required fields are filled, Veda asks "shall I save?". Saying **yes**, **save it**, or **create this project** saves the open form. If something required is still empty, Veda tells you what is missing instead of saving.
 
 ---
 
@@ -469,11 +618,23 @@ Recorded sound
 "Open the latest invoice for SP Systems"
 ```
 
+In hands-free mode ("Veda" wake word), the browser's own speech recognition listens instead, so there is no recording to upload.
+
 ### Step 3: Handle it like typed text
 
 The transcript is sent through the normal Veda chat procedure.
 
-For a voice request, Veda can read its answer aloud using the browser's available speech voice.
+### Step 4: Veda speaks the answer
+
+Veda speaks with **one voice**, made by BizOne's voice server (`POST /api/agent/speak`). She never switches to a different browser voice. If the voice server is not available, the answer is shown as text.
+
+To start talking sooner, Veda makes the audio for the **first short sentence** first and prepares the rest while she is speaking. Phrases she says often are kept and replayed instantly.
+
+### Things Veda ignores
+
+- Her own voice coming back through your speakers (echo) is not treated as a new request.
+- Wrong-heard "Veda" (for example "Vedha", "Beda") still wakes her.
+- Words like "Beta" or "Assistant" inside a real answer ("Beta Site Test") are kept as words, not taken as the wake word.
 
 ### Voice problems
 
@@ -516,17 +677,15 @@ For example, after creating a document, it may remember:
 
 This browser memory helps with recent context.
 
-### What Veda does not currently do
+### C. Saved chat history
 
-Veda does not currently load a permanent server-side conversation history.
-
-Database tables for conversations and messages exist, but the current Veda interface does not use them to save and reload chats.
+Veda saves the chat on the BizOne server, separately for each user and each company (`/api/agent/history`, table `veda_conversation_log`). When you open Veda again, your recent conversation is loaded back.
 
 Therefore:
 
-- another computer will not automatically have the same Veda chat;
-- another browser may not have the same Veda memory;
-- clearing browser storage can remove the small saved memory;
+- the chat history follows your user account, not the browser;
+- switching company shows that company's history;
+- the small browser memory (part B) still stays in that browser only;
 - clicking **Clear** removes the messages displayed in the current panel.
 
 Do not treat Veda chat as the permanent record of a business decision.
@@ -538,6 +697,13 @@ Do not treat Veda chat as the permanent record of a business decision.
 Veda can change a supported open form when the page is listening for Veda field updates.
 
 However, Veda does not literally see the screen like a human watching every pixel.
+
+She does read the parts of the page she needs:
+
+- the open form or pop-up: its fields, labels, current values and errors;
+- the rows of the list on the page (to open a record by name or number);
+- the visible buttons (to press one by voice);
+- the sidebar menus (to open a menu and list its pages).
 
 It works from:
 
@@ -802,6 +968,51 @@ Example:
 
 ---
 
+### Problem: Veda does not wake up
+
+**Fix:**
+
+1. Check the browser allows the microphone for BizOne.
+2. Say "Veda" or "Hey Veda" clearly, then pause a moment.
+3. Press **Alt + M** or click the microphone instead.
+
+---
+
+### Problem: Veda refuses a value ("… is not a date")
+
+**Meaning:** The value does not fit the field.
+
+**Fix:** Say it in the form Veda asks for, for example `12 March 1990` for a date or `5000` for an amount.
+
+---
+
+### Problem: A pop-up form does not save
+
+**Meaning:** Usually a required box in the pop-up is still empty, or the page behind it failed to load its data.
+
+**Fix:**
+
+1. Look at the pop-up for a red message under a box.
+2. Fill the missing box and say "save it" again.
+
+---
+
+### Problem: After an update, a page is blank or shows "Failed to fetch dynamically imported module"
+
+**Meaning:** The browser still had the old version of BizOne open after the server was updated.
+
+**Fix:** BizOne now reloads the page once by itself when this happens. If it still shows, refresh the page.
+
+---
+
+### Problem: Settings or other pages give error 500 after an update
+
+**Meaning:** The database has not been updated for the new version.
+
+**Fix:** The technical team runs the database update (see section 33).
+
+---
+
 ### Problem: Veda says “Something went wrong”
 
 Possible reasons:
@@ -867,6 +1078,14 @@ In one sentence:
 | Void an invoice | `Void invoice INV-0042 because it was issued twice.` |
 | Mark paid | `Mark invoice INV-0042 as paid.` |
 | Prepare an email | `Email invoice INV-0042 to accounts@example.com.` |
+| Wake Veda by voice | `Veda` or `Hey Veda` |
+| Open a record on this page | `Open Beta Site Test.` |
+| List a menu's pages | `Open Payroll.` then `What are the pages it has?` |
+| Start a form | `Create employee.` (Veda asks the fields) |
+| Fill one field | `Basic salary is 5000.` |
+| Use a picker | `Pick from customers.` |
+| Press a button | `Click Add Item.` |
+| Save the open form or pop-up | `Save it.` |
 
 ---
 
@@ -893,17 +1112,18 @@ This is the same flow in technical language:
 10. A navigation event changes the BizOne route directly.
 11. A form-fill event sends field values to supported React forms (`veda:fill-form`).
 12. An email event opens the relevant document/email flow (`veda:open-email` / `__vedaOpenEmail`).
-13. Voice recording uses `/api/agent/transcribe`.
-14. Spoken replies currently use the browser's speech system.
+13. Recorded voice uses `/api/agent/transcribe`; hands-free mode uses the browser's speech recognition.
+14. Spoken replies use the server voice (`/api/agent/speak`), one sentence-sized clip at a time.
+15. When a form is open, the browser sends a snapshot of it (fields, values, errors) with each message, and the server keeps a form session so short answers ("5000", "yes") go to the right field.
+16. Chat history is saved and loaded with `/api/agent/history`.
 
 ### Current implementation limits
 
-- Permanent server-side Veda conversation history is not currently active.
 - Browser memory is limited to 10 small facts.
-- Not every form is guaranteed to support Veda field filling.
+- Not every form is guaranteed to support Veda field filling; unregistered forms are filled by label.
 - Veda's server entry checks authentication and selected company; normal page/module permissions are applied by BizOne when navigating.
 - Voice quality depends on microphone, browser, and background noise.
-- A server text-to-speech endpoint exists (`/api/agent/speak`), but the current panel reads replies using browser speech.
+- How fast Veda starts speaking depends on the voice server's connection; on production it is reached over the network and is slower than on a local machine.
 
 ---
 
@@ -1005,9 +1225,31 @@ Consumers clear the value after reading it.
 lib/db/src/schema/
 ```
 
-Conversation/message table files exist but are **not** wired into the live Veda chat UI.
+The `conversations` / `messages` table files here are **not** used by Veda. Veda's saved chat history lives in the `veda_conversation_log` table, created and managed by `api-server/src/lib/veda-conversation-log.ts`.
 
-### 25.9 AI integration
+### 25.9 Newer Veda files (voice, forms, screen)
+
+| File | What it does |
+|---|---|
+| `po-app/src/lib/veda-voice-runtime.ts` | Microphone owner: wake word, listening, end-of-speech, speaking with the server voice in sentence clips, interruption |
+| `po-app/src/lib/veda-echo-guard.ts` | Ignores Veda's own echo; `isWakeOnlyUtterance` decides what counts as just "Veda" |
+| `po-app/src/lib/veda-field-value.ts` | One check for every value written into a field: strips "basic salary is", converts dates, numbers, emails, refuses wrong kinds (`checkFieldValue`) |
+| `po-app/src/hooks/useVedaForm.ts` | Pages register their form with Veda (field list, `setValue`, errors) |
+| `po-app/src/hooks/useVedaFormFill.ts` | Fills the open form or pop-up; DOM fallback by label; `scrollToAskedField` scrolls to the asked field |
+| `po-app/src/hooks/useVedaFormActions.ts` | Save / close / preview / download; presses the pop-up's own button when a pop-up is open |
+| `po-app/src/lib/veda-form-snapshot.ts` | Snapshot of the open form or pop-up sent to the server |
+| `po-app/src/lib/veda-form-intent.ts` and `api-server/src/lib/veda-form-intent.ts` | Decides what a sentence means on an open form (answer, change another field, save, cancel). **Keep both copies the same.** |
+| `api-server/src/lib/veda-form-session.ts` | Server form session: which field is being asked, what is filled |
+| `po-app/src/lib/veda-guided-employee.ts` | Step-by-step New Employee questions and spoken field names |
+| `po-app/src/lib/veda-screen-actions.ts` | Opens a list row by name/ID; presses visible buttons |
+| `po-app/src/lib/veda-ui.ts` | Pickers ("Pick from customers / vendors / stock") |
+| `po-app/src/lib/veda-nav.ts` | Page list used for navigation |
+| `api-server/src/lib/veda-conversation-log.ts` | Saved chat history |
+| `po-app/src/main.tsx` | Reloads the page once when an old app file is missing after a deploy |
+
+In `agent-panel.tsx`, `matchQuickNavigateInner` holds the "create …" → page rules and `matchSidebarFolder` handles sidebar menus.
+
+### 25.10 AI integration
 
 ```ts
 @workspace/integrations-openai-ai-server
@@ -1066,8 +1308,14 @@ Names must match exactly. Always scope DB queries with `eq(table.companyId, comp
 | Where Veda mounts | `shell.tsx` |
 | Form filling | Target page + `useVedaFormFill.ts` |
 | Transcription | `agent.ts` → `/agent/transcribe` |
-| Spoken replies | `agent-panel.tsx` → `speakBrowser` / `speak` |
-| Permanent chat history | schema + new persistence + `agent-panel.tsx` |
+| Spoken replies, wake word, interruption | `veda-voice-runtime.ts` (`speakText`, `splitForSpeech`) + `veda-echo-guard.ts` |
+| Chat history | `veda-conversation-log.ts` + `/agent/history` in `agent.ts` |
+| Value checks (dates, amounts, emails) | `veda-field-value.ts` |
+| "Create …" opens which page | `agent-panel.tsx` → `matchQuickNavigateInner` |
+| Pop-up save / close | `useVedaFormActions.ts` |
+| Pickers | `veda-ui.ts` |
+| Open a row / press a button | `veda-screen-actions.ts` |
+| Database column changes | `api-server/src/migrate-drizzle-columns.ts` + `lib/db/src/schema/` |
 | Tool RBAC | `agent-rbac.ts` |
 
 ---
@@ -1137,6 +1385,39 @@ Do not:
 - duplicate normal BizOne business logic with weaker Veda-only logic;
 - treat browser memory as permanent business history;
 - change unrelated document pages when fixing Veda — keep Veda changes in agent files unless a page must explicitly opt in.
+
+---
+
+## 33. Deploying Veda updates on the server (Plesk)
+
+Do these steps in this order every time:
+
+1. Pull the latest code.
+2. Rebuild both apps: `po-app` and `api-server`.
+3. Run the database update:
+
+   ```bash
+   npm run migrate:production
+   ```
+
+4. Restart the API server straight away.
+5. Open BizOne and hard-refresh the browser once.
+
+### Why the order matters
+
+The database update can add or remove columns. If the old server keeps running after the update, pages that use those tables can show error 500 until the restart.
+
+### Database changes made so far
+
+| Change | What happens |
+|---|---|
+| New `companies` columns (domain, business type, slug, database name, logo) | Added. Missing columns caused `/api/settings` 500 errors. |
+| `vouchers.proof_data` and `vouchers.proof_mime_type` removed | Nothing used them any more. Any old proof is first copied into voucher attachments (named "proof"), then the two columns are dropped. Runs once per company database; does nothing after that. |
+
+### After deploying, the server also
+
+- answers a missing app file with "not found" instead of the BizOne page, so the browser reloads cleanly;
+- tells browsers not to keep an old copy of the BizOne start page.
 
 ---
 
