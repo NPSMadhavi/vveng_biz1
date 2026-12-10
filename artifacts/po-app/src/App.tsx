@@ -48,7 +48,6 @@ const InvoiceNew  = lazy(() => import("@/pages/invoices/new"));
 const InvoiceView = lazy(() => import("@/pages/invoices/view"));
 const InvoiceEdit = lazy(() => import("@/pages/invoices/edit"));
 
-const ProjectList    = lazy(() => import("@/pages/projects/list"));
 const ProjectNew     = lazy(() => import("@/pages/projects/new"));
 const ProjectDetail  = lazy(() => import("@/pages/projects/detail"));
 const ProjectEdit    = lazy(() => import("@/pages/projects/edit"));
@@ -228,7 +227,6 @@ const ROUTE_TITLES: Record<string, string> = {
   "/vendor-invoices": "Vendor Invoices",
   "/vendor-invoices/new": "New Vendor Invoice",
   "/vendor-invoices/:id/edit": "Edit Vendor Invoice",
-  "/projects": "Projects",
   "/projects/organizations-sites": "Customer & Sites",
   "/vendors": "Vendors",
   "/customers": "Customers",
@@ -446,7 +444,6 @@ function Router() {
 
           {/* Projects & Vouchers */}
           <Route path="/projects/organizations-sites">{() => <ProtectedRoute component={OrganizationsSitesPage} />}</Route>
-          <Route path="/projects">{() => <ProtectedRoute component={ProjectList} module="projects" />}</Route>
           <Route path="/projects/new">{() => <ProtectedRoute component={ProjectNew} module="projects" />}</Route>
           <Route path="/projects/:id/edit">{() => <ProtectedRoute component={ProjectEdit} module="projects" />}</Route>
           <Route path="/projects/:id/vouchers/new">{() => <ProtectedRoute component={VoucherNew} module="projects" />}</Route>

@@ -20,6 +20,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Asset } from "@shared/schema";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/hooks/use-toast";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import AssetViewDialog from "@/operations-8june/components/forms/AssetViewDialog";
 import {
   Plus,
@@ -154,6 +155,20 @@ export default function AssetsPage() {
     setSelectedAssetId(id);
     setIsAssignDialogOpen(true);
   };
+
+  useAiAgentActions({
+    viewAsset: (id) => {
+      if (isLoading) return false;
+      const target = assets.find((a) => a.id === id);
+      if (!target) return false;
+      handleViewAsset(target);
+      return true;
+    },
+    editAsset: (id) => {
+      setLocation(`/assets/${id}/edit`);
+      return true;
+    },
+  });
 
   const assetList = Array.isArray(assets) ? assets : [];
 

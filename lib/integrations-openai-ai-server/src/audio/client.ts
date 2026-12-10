@@ -8,16 +8,50 @@ import { join } from "path";
 
 function resolveApiKey() {
   return (
+    process.env.AI_API_KEY ||
+    process.env.VEDA_API_KEY ||
     process.env.AI_INTEGRATIONS_OPENAI_API_KEY ||
     process.env.OPENAI_API_KEY ||
     ""
-  );
+  ).trim();
 }
 
 function resolveBaseUrl() {
-  return (
-    process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || "https://api.openai.com/v1"
-  );
+  const raw = (
+    process.env.AI_API_URL ||
+    process.env.VEDA_GATEWAY_URL ||
+    process.env.AI_INTEGRATIONS_OPENAI_BASE_URL ||
+    process.env.OPENAI_BASE_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  if (!raw) return "";
+  return /\/v1$/i.test(raw) ? raw : `${raw}/v1`;
+}
+
+function resolveAudioChatModel(): string {
+  const model = (process.env.AI_AUDIO_CHAT_MODEL || process.env.AI_MODEL || "").trim();
+  if (!model) {
+    throw new Error("AI_AUDIO_CHAT_MODEL (or AI_MODEL) is not configured.");
+  }
+  return model;
+}
+
+function resolveSttModel(): string {
+  const model = (process.env.AI_STT_MODEL || process.env.VEDA_STT_ENGINE || "").trim();
+  if (!model) {
+    throw new Error("AI_STT_MODEL is not configured.");
+  }
+  return model;
+}
+
+function resolveVoice(explicitVoice?: string): string {
+  const voice = (explicitVoice || process.env.AI_TTS_VOICE || "").trim();
+  if (!voice) {
+    throw new Error("AI_TTS_VOICE is not configured.");
+  }
+  return voice;
 }
 
 let _client: OpenAI | null = null;
@@ -27,13 +61,14 @@ let _boundBase = "";
 function getClient(): OpenAI {
   const apiKey = resolveApiKey();
   const baseURL = resolveBaseUrl();
+  if (!baseURL) {
+    throw new Error("AI_API_URL (or OPENAI_BASE_URL) is not configured for audio client.");
+  }
   if (!apiKey) {
-    throw new Error(
-      "AI_INTEGRATIONS_OPENAI_API_KEY (or OPENAI_API_KEY) must be set. Did you forget to provision the OpenAI AI integration?",
-    );
+    throw new Error("AI_API_KEY (or OPENAI_API_KEY) is not configured for audio client.");
   }
   if (!_client || _boundKey !== apiKey || _boundBase !== baseURL) {
-    _client = new OpenAI({ apiKey, baseURL });
+    _client = new OpenAI({ apiKey, baseURL, defaultHeaders: { "X-API-Key": apiKey } });
     _boundKey = apiKey;
     _boundBase = baseURL;
   }
@@ -156,15 +191,15 @@ export async function ensureCompatibleFormat(
 /** Voice Chat: audio-in, audio-out using gpt-audio. */
 export async function voiceChat(
   audioBuffer: Buffer,
-  voice: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" = "alloy",
+  voice?: string,
   inputFormat: "wav" | "mp3" = "wav",
   outputFormat: "wav" | "mp3" = "mp3"
 ): Promise<{ transcript: string; audioResponse: Buffer }> {
   const audioBase64 = audioBuffer.toString("base64");
   const response = await openai.chat.completions.create({
-    model: "gpt-audio",
+    model: resolveAudioChatModel(),
     modalities: ["text", "audio"],
-    audio: { voice, format: outputFormat },
+    audio: { voice: resolveVoice(voice) as any, format: outputFormat },
     messages: [{
       role: "user",
       content: [
@@ -184,14 +219,14 @@ export async function voiceChat(
 /** Streaming Voice Chat for real-time audio responses. */
 export async function voiceChatStream(
   audioBuffer: Buffer,
-  voice: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" = "alloy",
+  voice?: string,
   inputFormat: "wav" | "mp3" = "wav"
 ): Promise<AsyncIterable<{ type: "transcript" | "audio"; data: string }>> {
   const audioBase64 = audioBuffer.toString("base64");
   const stream = await openai.chat.completions.create({
-    model: "gpt-audio",
+    model: resolveAudioChatModel(),
     modalities: ["text", "audio"],
-    audio: { voice, format: "pcm16" },
+    audio: { voice: resolveVoice(voice) as any, format: "pcm16" },
     messages: [{
       role: "user",
       content: [
@@ -218,13 +253,13 @@ export async function voiceChatStream(
 /** Text-to-Speech using gpt-audio. */
 export async function textToSpeech(
   text: string,
-  voice: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" = "alloy",
+  voice?: string,
   format: "wav" | "mp3" | "flac" | "opus" | "pcm16" = "wav"
 ): Promise<Buffer> {
   const response = await openai.chat.completions.create({
-    model: "gpt-audio",
+    model: resolveAudioChatModel(),
     modalities: ["text", "audio"],
-    audio: { voice, format },
+    audio: { voice: resolveVoice(voice) as any, format },
     messages: [
       { role: "system", content: "You are an assistant that performs text-to-speech." },
       { role: "user", content: `Repeat the following text verbatim: ${text}` },
@@ -237,12 +272,12 @@ export async function textToSpeech(
 /** Streaming Text-to-Speech. */
 export async function textToSpeechStream(
   text: string,
-  voice: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" = "alloy"
+  voice?: string
 ): Promise<AsyncIterable<string>> {
   const stream = await openai.chat.completions.create({
-    model: "gpt-audio",
+    model: resolveAudioChatModel(),
     modalities: ["text", "audio"],
-    audio: { voice, format: "pcm16" },
+    audio: { voice: resolveVoice(voice) as any, format: "pcm16" },
     messages: [
       { role: "system", content: "You are an assistant that performs text-to-speech." },
       { role: "user", content: `Repeat the following text verbatim: ${text}` },
@@ -261,7 +296,7 @@ export async function textToSpeechStream(
   })();
 }
 
-/** Speech-to-Text using gpt-4o-mini-transcribe. */
+/** Speech-to-Text using configured AI_STT_MODEL. */
 export async function speechToText(
   audioBuffer: Buffer,
   format: TranscriptionFormat = "wav"
@@ -269,7 +304,7 @@ export async function speechToText(
   const file = await toFile(audioBuffer, `audio.${format}`);
   const response = await openai.audio.transcriptions.create({
     file,
-    model: "gpt-4o-mini-transcribe",
+    model: resolveSttModel(),
   });
   return response.text;
 }
@@ -282,7 +317,7 @@ export async function speechToTextStream(
   const file = await toFile(audioBuffer, `audio.${format}`);
   const stream = await openai.audio.transcriptions.create({
     file,
-    model: "gpt-4o-mini-transcribe",
+    model: resolveSttModel(),
     stream: true,
   });
 

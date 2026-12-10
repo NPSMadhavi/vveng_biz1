@@ -19,8 +19,8 @@ type StoredVoice = { userId: number; displayName: string; samples: number; recor
 type VoiceRow = { userId: number; displayName: string; samples: number; enrolled: boolean };
 
 const EMPTY = {
-  agentName: "Veda",
-  aliases: "",
+  agentName: "AI Agent",
+  aliases: "ai agent, agent, assistant",
   speakingVoice: "default",
   voiceAccessMode: "standard" as VoiceAccessMode,
   continuousListening: true,
@@ -63,7 +63,7 @@ export function AiAssistantSettings() {
     if (!res.ok) return;
     const data = await res.json();
     const next = {
-      agentName: data.agentName || "Veda",
+      agentName: data.agentName || "AI Agent",
       aliases: (data.aliases || []).join(", "),
       speakingVoice: data.speakingVoice || "default",
       voiceAccessMode: (data.voiceAccessMode || "standard") as VoiceAccessMode,
@@ -91,7 +91,7 @@ export function AiAssistantSettings() {
   useEffect(() => () => { holdMicrophone(false); playing.current?.pause(); }, []);
 
   const identityFromForm = (): AssistantIdentity => ({
-    agentName: form.agentName || "Veda",
+    agentName: form.agentName || "AI Agent",
     aliases: form.aliases.split(",").map((item) => item.trim()).filter(Boolean),
     speakingVoice: form.speakingVoice,
     voiceAccessMode: form.voiceAccessMode,
@@ -177,7 +177,7 @@ export function AiAssistantSettings() {
       return;
     }
     setWakeHeard("");
-    setWakeResult("Listening… say the wake word, e.g. “" + (form.agentName || "Veda") + " open invoices”");
+    setWakeResult("Listening… say the wake word, e.g. “" + (form.agentName || "AI Agent") + " open invoices”");
     setWakeListening(true);
     holdMicrophone(true);
     try {
@@ -227,7 +227,7 @@ export function AiAssistantSettings() {
   }
 
   async function hearName() {
-    const name = form.agentName || "Veda";
+    const name = form.agentName || "AI Agent";
     try {
       await unlockVoiceAudio("settings_hear_voice");
       await speakText(`Hi, ${name} here.`);
@@ -309,7 +309,7 @@ export function AiAssistantSettings() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base"><Bot className="h-4 w-4 text-blue-600" /> AI Assistant</CardTitle>
         <CardDescription>
-          Stored for this company. Other companies keep their own name. Default is Veda. Changes apply after you press Save.
+          Stored for this company. Other companies keep their own name. Default is AI Agent. Changes apply after you press Save.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

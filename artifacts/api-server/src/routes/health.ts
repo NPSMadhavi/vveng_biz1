@@ -23,7 +23,7 @@ router.get("/health/tts", async (_req, res) => {
       configured: false,
       circuitOpen: false,
       engines: {},
-      message: "VEDA_GATEWAY_URL not configured",
+      message: "AI_API_URL not configured",
     });
     return;
   }

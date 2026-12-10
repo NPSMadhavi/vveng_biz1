@@ -2,9 +2,9 @@ import http from "node:http";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const TRANSIENT = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "ENOTFOUND", "EAI_AGAIN"]);
-/** Small JSON auth posts are safe to buffer + retry while the API reloads. */
+/** Small JSON auth/agent posts are safe to buffer + retry while the API reloads. */
 const RETRYABLE_WRITE =
-  /^\/api\/(auth\/login|auth\/logout|auth\/register|superadmin\/login|maintenance)\b/i;
+  /^\/api\/(?:auth\/login|auth\/logout|auth\/register|superadmin\/login|maintenance|agent\/(?:chat|speak|history|check-utterance-complete|ui-ack|voice-telemetry))\b/i;
 
 /** Wait until the API accepts a TCP connection and returns any HTTP response. */
 export function waitForApi(port, timeoutMs = 90_000) {
@@ -46,7 +46,7 @@ function isTransient(err) {
   return TRANSIENT.has(code) || /ECONNREFUSED|socket hang up/i.test(String(err?.message || ""));
 }
 
-async function readRequestBody(req, maxBytes = 64_000) {
+async function readRequestBody(req, maxBytes = 256_000) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {

@@ -4,6 +4,7 @@
  * otherwise a local hashed bag-of-tokens vector so similar commands still match.
  */
 import { companyDbContext, masterPool, pool } from "@workspace/db";
+import { getAiConfig } from "./ai-config.js";
 
 const LOCAL_DIM = 256;
 // Veda keeps every conversation (no pruning). Recall scans recent turns plus
@@ -30,12 +31,12 @@ export interface MemoryHit {
 const tableReadyByDb = new WeakMap<object, Promise<void>>();
 
 function gatewayBase(): string {
-  return (process.env.VEDA_GATEWAY_URL || "").trim().replace(/\/$/, "");
+  return getAiConfig().apiUrl;
 }
 
 function gatewayHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const key = (process.env.VEDA_API_KEY || "").trim();
+  const key = getAiConfig().apiKey;
   if (key) {
     headers.Authorization = `Bearer ${key}`;
     headers["X-API-Key"] = key;
@@ -129,8 +130,8 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 async function gatewayEmbed(text: string): Promise<number[] | null> {
   const base = gatewayBase();
-  if (!base) return null;
-  const model = (process.env.VEDA_EMBED_MODEL || "nomic-embed-text").trim();
+  const model = getAiConfig().embedModel;
+  if (!base || !model) return null;
   const input = String(text || "").trim().slice(0, 4000);
   if (!input) return null;
   const root = base.replace(/\/v1$/i, "");
@@ -232,9 +233,7 @@ export async function storeMemoryChunk(input: {
   path?: string;
 }): Promise<void> {
   const user = String(input.user || "").trim();
-  if (user.length < 3) return;
-  // Skip pure UI/chitchat noise
-  if (/^(?:yes|yeah|ok|okay|no|stop|wait|hi|hello|thanks|thank you)[.!]?$/i.test(user)) return;
+  if (user.length < 2) return;
   try {
     await ensureVedaMemoryTables();
     const { content, summary } = chunkText(input);
@@ -356,24 +355,13 @@ export async function retrieveSimilarChunks(input: {
 }
 
 /**
- * Drop chunks that would contaminate the current query
- * (e.g. employee names leaking into asset-list questions).
+ * Filter memory hits purely by vector similarity threshold.
+ * Contains no keyword/regex topic blacklists.
  */
-export function filterMemoryHitsForQuery(query: string, hits: MemoryHit[]): MemoryHit[] {
-  const q = String(query || "").toLowerCase();
-  const wantsAssets = /\bassets?\b/.test(q) && !/\bemployee|staff|payroll\b/.test(q);
-  const wantsEmployees = /\b(employees?|staff|payroll)\b/.test(q);
-  const wantsInventory = /\b(stock|sku|inventory|warehouse)\b/.test(q);
+export function filterMemoryHitsForQuery(_query: string, hits: MemoryHit[]): MemoryHit[] {
   return hits.filter((h) => {
-    const c = `${h.summary || ""}\n${h.content}`.toLowerCase();
-    if (wantsAssets) {
-      if (/\bemployee|madhavi|designation|joining\b/.test(c) && !/\basset\b/.test(c)) return false;
-    }
-    if (wantsEmployees && /\basset|sku|warehouse\b/.test(c) && !/\bemployee|staff\b/.test(c)) return false;
-    if (wantsInventory && /\bemployee|invoice customer\b/.test(c) && !/\bstock|sku|inventory\b/.test(c)) return false;
-    // Prefer command_success / preference slightly by keeping them; drop very weak preference noise
     if (h.kind === "preference" && h.score < 0.4) return false;
-    return true;
+    return h.score >= MIN_SCORE;
   });
 }
 

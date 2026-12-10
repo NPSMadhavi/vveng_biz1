@@ -59,8 +59,10 @@ Return ONLY valid JSON with this exact structure, no extra keys, no markdown fen
     if (isVedaGatewayConfigured()) {
       raw = await vedaChat(prompt, { timeoutMs: 180_000 });
     } else {
+      const model = (process.env.AI_CHAT_MODEL || process.env.AI_MODEL || process.env.VEDA_LLM_MODEL || "").trim();
+      if (!model) throw new Error("AI_MODEL is not configured");
       const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model,
         max_completion_tokens: 512,
         messages: [{ role: "user", content: prompt }],
       });

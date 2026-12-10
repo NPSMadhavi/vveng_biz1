@@ -138,16 +138,24 @@ process.on("SIGTERM", () => shutdown(0));
 freePort(API_PORT);
 freePort(WEB_PORT);
 
-const fileEnv = {
-  ...loadEnvFile(path.join(root, ".env")),
-  ...loadEnvFile(path.join(apiDir, ".env")),
-  ...loadEnvFile(path.join(apiDir, "src", ".env")),
-};
-const apiEnv = {
-  ...fileEnv,
-  PORT: API_PORT,
-  NODE_ENV: "development",
-};
+function buildFileEnv() {
+  return {
+    ...loadEnvFile(path.join(root, ".env")),
+    ...loadEnvFile(path.join(apiDir, ".env")),
+    ...loadEnvFile(path.join(apiDir, "src", ".env")),
+  };
+}
+
+function getApiEnv() {
+  return {
+    ...buildFileEnv(),
+    PORT: API_PORT,
+    NODE_ENV: "development",
+  };
+}
+
+const fileEnv = buildFileEnv();
+let apiEnv = getApiEnv();
 
 const webEnv = {
   ...fileEnv,
@@ -165,6 +173,7 @@ let apiProcess = null;
 let isRestartingApi = false;
 
 function startApi() {
+  apiEnv = getApiEnv();
   apiProcess = spawn(
     nodeBin,
     ["--enable-source-maps", path.join(apiDir, "dist", "index.mjs")],
@@ -205,9 +214,12 @@ try {
     buildTimeout = setTimeout(async () => {
       if (isBuilding) return;
       isBuilding = true;
-      console.log(`\n[api-server] File changed: ${filename}. Rebuilding...`);
+      console.log(`\n[api-server] File changed: ${filename}. ${path.basename(filename) === ".env" ? "Reloading env & restarting..." : "Rebuilding..."}`);
       try {
-        await runSync([path.join(apiDir, "build.mjs")], apiEnv, apiDir);
+        apiEnv = getApiEnv();
+        if (path.basename(filename) !== ".env") {
+          await runSync([path.join(apiDir, "build.mjs")], apiEnv, apiDir);
+        }
         const indexPath = path.join(apiDir, "dist", "index.mjs");
         if (fs.existsSync(indexPath)) {
           console.log("[api-server] Rebuild complete. Reloading server...");

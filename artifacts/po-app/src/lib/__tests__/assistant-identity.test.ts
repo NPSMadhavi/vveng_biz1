@@ -38,6 +38,11 @@ assert.equal(matchAssistantWake("ATLAS").hit, true);
 assert.equal(matchAssistantWake("ATLAS").followOn, undefined);
 
 setAssistantIdentity(null);
+assert.equal(getAssistantName(), "AI Agent");
+assert.equal(matchAssistantWake("hey ai agent open invoices").followOn, "open invoices");
+assert.equal(matchAssistantWake("eye agent").hit, true);
+
+setAssistantIdentity({ agentName: "Veda" });
 assert.equal(getAssistantName(), "Veda");
 assert.equal(matchAssistantWake("hey veda open invoices").followOn, "open invoices");
 assert.equal(matchAssistantWake("vida").hit, true);

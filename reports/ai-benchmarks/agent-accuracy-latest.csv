@@ -1,0 +1,2 @@
+name,sampleCount,okCount,failCount,timeoutCount,errorRate,minMs,medianMs,meanMs,p90Ms,p95Ms,p99Ms,maxMs,stdDevMs,avgPromptTokens,avgCompletionTokens,throughputTokPerSec,toolCallCount,ttsRequestCount
+"intelligence_and_accuracy",8,8,0,0,0,1854.16,2223.76,2511.71,3345.86,3345.86,,3874.13,682.87,11348,42,16.77,4,0

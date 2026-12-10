@@ -87,7 +87,7 @@ const PAGES: PageEntry[] = [
   { label: "Customers", href: "/customers", keywords: ["client", "buyer"], category: "Business Entities", path: ["Customers"], module: "customers" },
   { label: "Address Book", href: "/address-book", keywords: ["contacts", "email"], category: "Business Entities", path: ["Address Book"], module: "address_book" },
 
-  { label: "Projects", href: "/projects", keywords: ["project"], category: "Projects", path: ["Projects"], module: "projects" },
+  { label: "Projects", href: "/projects/organizations-sites", keywords: ["project", "organizations", "sites"], category: "Projects", path: ["Projects"], module: "projects" },
 
   { label: "Bank Reconciliation", href: "/accounting/bank-reconciliation", keywords: ["bank recon"], category: "Accounting", path: ["Bank Reconciliation"], module: "accounting_bank_recon", singaporeOnly: true },
   { label: "Chart of Accounts", href: "/accounting/chart-of-accounts", keywords: ["coa", "ledger"], category: "Core Accounting", path: ["Chart of Accounts"], module: "accounting_coa", singaporeOnly: true },

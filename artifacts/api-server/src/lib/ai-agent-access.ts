@@ -4,7 +4,7 @@
  * until companies.transaction_mode is added when General is re-enabled.
  */
 import { pool } from "@workspace/db";
-import { getProductTxnMode, type ProductTxnMode } from "./product-txn-mode.ts";
+import { getProductTxnMode, type ProductTxnMode } from "./product-txn-mode.js";
 import { canAccessEntity, type CanAccessResult } from "./ai-agent-access-policy.js";
 import type { AgentAuthContext } from "./agent-rbac.js";
 

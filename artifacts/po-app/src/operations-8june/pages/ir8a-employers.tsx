@@ -6,6 +6,7 @@ import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import { apiRequest } from "@/operations-8june/lib/queryClient";
 
 type Ir8aEmployer = {
@@ -131,6 +132,23 @@ export default function Ir8aEmployersPage() {
   });
   const workingYear = useWorkingYearBounds();
   const visibleEmployers = employers;
+
+  useAiAgentActions({
+    viewEmployer: (id) => {
+      if (isLoading) return false;
+      const target = employers.find((e) => e.id === id);
+      if (!target) return false;
+      openEdit(target);
+      return true;
+    },
+    editEmployer: (id) => {
+      if (isLoading) return false;
+      const target = employers.find((e) => e.id === id);
+      if (!target) return false;
+      openEdit(target);
+      return true;
+    },
+  });
 
   const createMutation = useMutation({
     mutationFn: async (payload: EmployerForm) => {
@@ -264,7 +282,7 @@ export default function Ir8aEmployersPage() {
           <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Employer's (IR8A)</h1>
         </div>
         {!showForm ? (
-          <Button type="button" className="gap-2 bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={openForm}>
+          <Button type="button" data-veda-action="create_employer" className="gap-2 bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={openForm}>
             <Plus className="h-4 w-4" /> Create Employee
           </Button>
         ) : null}

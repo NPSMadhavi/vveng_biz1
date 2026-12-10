@@ -4,25 +4,44 @@ import { Buffer } from "node:buffer";
 
 function resolveApiKey() {
   return (
+    process.env.AI_API_KEY ||
+    process.env.VEDA_API_KEY ||
     process.env.AI_INTEGRATIONS_OPENAI_API_KEY ||
     process.env.OPENAI_API_KEY ||
     ""
-  );
+  ).trim();
 }
 
 function resolveBaseUrl() {
-  return (
-    process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || "https://api.openai.com/v1"
-  );
+  const raw = (
+    process.env.AI_API_URL ||
+    process.env.VEDA_GATEWAY_URL ||
+    process.env.AI_INTEGRATIONS_OPENAI_BASE_URL ||
+    process.env.OPENAI_BASE_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  if (!raw) return "";
+  return /\/v1$/i.test(raw) ? raw : `${raw}/v1`;
+}
+
+function resolveImageModel(): string {
+  const model = (process.env.AI_IMAGE_MODEL || "").trim();
+  if (!model) {
+    throw new Error("AI_IMAGE_MODEL is not configured.");
+  }
+  return model;
 }
 
 function getClient() {
   const apiKey = resolveApiKey();
   const baseURL = resolveBaseUrl();
+  if (!baseURL) {
+    throw new Error("AI_API_URL (or OPENAI_BASE_URL) is not configured for image client.");
+  }
   if (!apiKey) {
-    throw new Error(
-      "AI_INTEGRATIONS_OPENAI_API_KEY (or OPENAI_API_KEY) must be set. Did you forget to provision the OpenAI AI integration?",
-    );
+    throw new Error("AI_API_KEY (or OPENAI_API_KEY) is not configured for image client.");
   }
   return new OpenAI({ apiKey, baseURL });
 }
@@ -32,7 +51,7 @@ export async function generateImageBuffer(
   size: "1024x1024" | "512x512" | "256x256" = "1024x1024"
 ): Promise<Buffer> {
   const response = await getClient().images.generate({
-    model: "gpt-image-1",
+    model: resolveImageModel(),
     prompt,
     size,
   });
@@ -55,7 +74,7 @@ export async function editImages(
   );
 
   const response = await openai.images.edit({
-    model: "gpt-image-1",
+    model: resolveImageModel(),
     image: images,
     prompt,
   });

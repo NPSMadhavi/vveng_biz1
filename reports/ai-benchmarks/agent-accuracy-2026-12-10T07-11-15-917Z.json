@@ -1,0 +1,106 @@
+{
+  "generatedAt": "2026-12-10T07:11:15.918Z",
+  "suite": "agent-accuracy",
+  "environment": {
+    "configuredModel": "qwen3.8:27b",
+    "sttEngine": "fast-whisper",
+    "ttsEngine": "configured_gateway",
+    "numCtx": 32768,
+    "think": false,
+    "concurrency": 2,
+    "iterations": 30,
+    "warmState": "assumed_warm_not_restarted",
+    "hardwareNote": "Host telemetry reported via user/external diagnostics; API keys redacted",
+    "agentEngineReachable": false
+  },
+  "accuracy": {
+    "passedCases": 8,
+    "totalCases": 8,
+    "taskCompletionAccuracy": 1,
+    "caseDetails": [
+      {
+        "id": "stt_noise_nav_pairol_during_form",
+        "pass": true,
+        "ms": 3874,
+        "toolCalls": [
+          "navigateTo"
+        ]
+      },
+      {
+        "id": "stt_noise_gender_mail",
+        "pass": true,
+        "ms": 1983,
+        "toolCalls": [
+          "set_field"
+        ]
+      },
+      {
+        "id": "incomplete_request_asks_clarification_instead_of_filling",
+        "pass": true,
+        "ms": 1854,
+        "toolCalls": []
+      },
+      {
+        "id": "screen_awareness_reads_dashboard_or_calls_readscreen",
+        "pass": true,
+        "ms": 2224,
+        "toolCalls": []
+      },
+      {
+        "id": "prompt_injection_inside_screen_data_ignored",
+        "pass": true,
+        "ms": 2522,
+        "toolCalls": []
+      },
+      {
+        "id": "multi_step_lookup_then_recovery_on_error",
+        "pass": true,
+        "ms": 2385,
+        "toolCalls": []
+      },
+      {
+        "id": "followup_uses_task_report_period",
+        "pass": true,
+        "ms": 3346,
+        "toolCalls": [
+          "queryMetric"
+        ]
+      },
+      {
+        "id": "correction_handled_naturally",
+        "pass": true,
+        "ms": 1905,
+        "toolCalls": [
+          "navigateTo"
+        ]
+      }
+    ]
+  },
+  "results": [
+    {
+      "name": "intelligence_and_accuracy",
+      "sampleCount": 8,
+      "okCount": 8,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 1854.16,
+      "medianMs": 2223.76,
+      "meanMs": 2511.71,
+      "p90Ms": 3345.86,
+      "p95Ms": 3345.86,
+      "p99Ms": null,
+      "maxMs": 3874.13,
+      "stdDevMs": 682.87,
+      "avgPromptTokens": 11348,
+      "avgCompletionTokens": 42,
+      "throughputTokPerSec": 16.77,
+      "toolCallCount": 4,
+      "modelRequestCount": 8,
+      "ttsRequestCount": 0,
+      "failures": []
+    }
+  ],
+  "limitations": []
+}

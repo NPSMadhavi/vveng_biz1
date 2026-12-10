@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { createRequire } from "node:module";
 import multer from "multer";
-import { openai } from "@workspace/integrations-openai-ai-server";
+import { openai, resolveConfiguredModel, resolveVisionModel } from "@workspace/integrations-openai-ai-server";
 import { isVedaGatewayConfigured, vedaChat } from "../lib/ai-agent-gateway.js";
 
 const require = createRequire(import.meta.url);
@@ -158,8 +158,10 @@ async function extractWithVeda(documentText: string): Promise<any> {
 }
 
 async function extractPdfWithOpenAi(documentText: string) {
+  const model = resolveConfiguredModel();
+  if (!model) throw new Error("AI_MODEL is not configured for PDF extraction");
   const response = await openai.chat.completions.create({
-    model: "gpt-4o",
+    model,
     max_completion_tokens: 8192,
     response_format: { type: "json_object" },
     messages: [
@@ -176,10 +178,14 @@ async function extractPdfWithOpenAi(documentText: string) {
 }
 
 async function extractImageWithOpenAi(mime: string, buffer: Buffer) {
+  const visionModel = resolveVisionModel();
+  if (!visionModel) {
+    throw new Error("Vision model is not configured (set AI_VISION_MODEL or AI_SUPPORTS_VISION=true).");
+  }
   const b64 = buffer.toString("base64");
   const dataUrl = `data:${mime.startsWith("image/") ? mime : "image/jpeg"};base64,${b64}`;
   const response = await openai.chat.completions.create({
-    model: "gpt-4o",
+    model: visionModel,
     max_completion_tokens: 8192,
     response_format: { type: "json_object" },
     messages: [
@@ -228,7 +234,7 @@ router.post("/invoices/extract-po", upload.single("file"), async (req, res) => {
   if (!vedaReady && !openaiReady) {
     return res.status(503).json({
       error:
-        "AI is not configured. Set VEDA_GATEWAY_URL (preferred) or AI_INTEGRATIONS_OPENAI_API_KEY in the API server .env, then restart. Excel (.xlsx) import works without AI.",
+        "AI is not configured. Set AI_API_URL and AI_API_KEY in the API server .env, then restart. Excel (.xlsx) import works without AI.",
     });
   }
 
@@ -242,10 +248,10 @@ router.post("/invoices/extract-po", upload.single("file"), async (req, res) => {
     let extracted: any;
 
     if (isImage) {
-      if (!openaiReady) {
+      if (!resolveVisionModel()) {
         return res.status(503).json({
           error:
-            "Image import needs OpenAI vision. Configure AI_INTEGRATIONS_OPENAI_API_KEY, or upload a text PDF / Excel (.xlsx) instead.",
+            "Image import requires a configured vision model (set AI_VISION_MODEL or AI_SUPPORTS_VISION=true), or upload a text PDF / Excel (.xlsx) instead.",
         });
       }
       try {

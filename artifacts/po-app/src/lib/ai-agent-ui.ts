@@ -31,17 +31,6 @@ export type PendingPickerContext = {
 let pendingContext: PendingPickerContext | null = null;
 let pendingDestructive: ScannedControl | null = null;
 
-const STT_ALIASES: Array<[RegExp, string]> = [
-  [/\bpics\b/g, "pick"],
-  [/\bsafe\b/g, "save"],
-  [/\bsumbit\b|\bsubmits\b/g, "submit"],
-  [/\badd row\b/g, "add item"],
-  [/\b(select|choose) customer(s)?\b/g, "pick from customers"],
-  [/\b(select|choose) vendor(s)?\b/g, "pick from vendors"],
-  [/\b(select|choose) stock\b/g, "pick from stock"],
-];
-
-const ACTION_VERBS_RE = /\b(?:click|press|tap|select|open|hit|button|the|please|on)\b/g;
 const DESTRUCTIVE_RE = /\b(?:delete|remove|void|post|submit|approve|discard)\b/i;
 
 export function isDestructiveControl(name: string): boolean {
@@ -68,15 +57,12 @@ export function clearPendingContext(): void {
 }
 
 export function normalizeControlText(text: string): string {
-  let out = String(text || "")
+  return String(text || "")
     .toLowerCase()
     .replace(/&/g, " and ")
-    .replace(/[^a-z0-9\s]+/g, " ");
-  for (const [pattern, replacement] of STT_ALIASES) {
-    out = out.replace(pattern, replacement);
-  }
-  out = out.replace(ACTION_VERBS_RE, " ").replace(/\s+/g, " ").trim();
-  return out;
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function isVisible(el: HTMLElement): boolean {

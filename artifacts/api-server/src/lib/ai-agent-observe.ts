@@ -6,6 +6,8 @@ import { validateErpToolResult } from "./ai-agent-tool-result.js";
 export type ToolObservation = {
   tool: string;
   ok: boolean;
+  args?: Record<string, unknown>;
+  companyId?: number;
   denied?: boolean;
   error?: string;
   summary: string;
@@ -17,15 +19,22 @@ export type ToolObservation = {
   acked?: boolean;
 };
 
-export function observeToolResult(tool: string, result: unknown): ToolObservation {
+export function observeToolResult(
+  tool: string,
+  result: unknown,
+  args?: Record<string, unknown>,
+  companyId?: number,
+): ToolObservation {
   const r = result && typeof result === "object" ? (result as Record<string, any>) : null;
   if (!r) {
-    return { tool, ok: true, summary: String(result ?? ""), data: result };
+    return { tool, ok: true, args, companyId, summary: String(result ?? ""), data: result };
   }
   if (r.denied || (r.error && /permission|don't have permission/i.test(String(r.error)))) {
     return {
       tool,
       ok: false,
+      args,
+      companyId,
       denied: true,
       error: String(r.error || "Permission denied"),
       summary: String(r.error || "Permission denied"),
@@ -35,6 +44,8 @@ export function observeToolResult(tool: string, result: unknown): ToolObservatio
     return {
       tool,
       ok: false,
+      args,
+      companyId,
       needsConfirmation: true,
       error: String(r.message || r.error || "Confirmation required"),
       summary: String(r.message || "Confirmation required"),
@@ -42,13 +53,15 @@ export function observeToolResult(tool: string, result: unknown): ToolObservatio
     };
   }
   if (r.error) {
-    return { tool, ok: false, error: String(r.error), summary: String(r.error), data: r };
+    return { tool, ok: false, args, companyId, error: String(r.error), summary: String(r.error), data: r };
   }
   const validated = validateErpToolResult(tool, r);
   if (!validated.ok) {
     return {
       tool,
       ok: false,
+      args,
+      companyId,
       needsConfirmation: validated.needsConfirmation,
       error: validated.error,
       summary: validated.error || "invalid tool result",
@@ -72,6 +85,8 @@ export function observeToolResult(tool: string, result: unknown): ToolObservatio
   return {
     tool,
     ok: r.acked === false ? false : true,
+    args,
+    companyId,
     summary,
     data: r,
     navigatedPath: navigatedPath ? String(navigatedPath) : undefined,

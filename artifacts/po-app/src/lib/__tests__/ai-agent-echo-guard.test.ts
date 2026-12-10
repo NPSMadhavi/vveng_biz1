@@ -10,6 +10,7 @@ import {
   isWakeOnlyUtterance,
   overlapsSpokenText,
 } from "../ai-agent-echo-guard.ts";
+import { setAssistantIdentity } from "../assistant-identity.ts";
 import {
   configureAssistantEmit,
   emitAssistantMessage,
@@ -79,11 +80,14 @@ assert.equal(overlapsSpokenText(GENDER_ASK, GENDER_ASK), true);
   );
 }
 
-assert.equal(ECHO_TAIL_MS, 600);
+assert.equal(ECHO_TAIL_MS, 250);
 assert.equal(ECHO_OVERLAP_WINDOW_MS, 15_000);
 
 // Bare wake must never be dropped as echo (even in tail / vs greeting overlap)
 {
+  assert.equal(isWakeOnlyUtterance("ai agent"), true);
+  assert.equal(isWakeOnlyUtterance("hey ai agent"), true);
+  setAssistantIdentity({ agentName: "Veda" });
   assert.equal(isWakeOnlyUtterance("veda"), true);
   assert.equal(isWakeOnlyUtterance("Veda"), true);
   assert.equal(isWakeOnlyUtterance("hey veda"), true);

@@ -41,7 +41,7 @@ export const NAV_ROUTES: NavRouteEntry[] = [
   { key: "grn", label: "Goods Receipt Notes", path: "/grn", newPath: "/grn/new", aliases: ["grn", "goods receipt", "goods receipt note", "goods receipt notes", "goods received"], module: "grn", group: "transactions" },
 
   // Projects / POS / BOM
-  { key: "projects", label: "Projects", path: "/projects", newPath: "/projects/new", aliases: ["project", "projects"], module: "projects" },
+  { key: "projects", label: "Projects", path: "/projects/organizations-sites", newPath: "/projects/new", aliases: ["project", "projects", "organizations", "sites"], module: "projects" },
   { key: "point_of_sale", label: "Point of Sale", path: "/point-of-sale", aliases: ["point of sale", "pos"], module: "point_of_sale" },
   { key: "pos_reports", label: "POS Reports", path: "/point-of-sale/reports", aliases: ["pos report", "pos reports"], module: "pos_reports" },
   { key: "bill_of_materials", label: "Bill of Materials", path: "/bill-of-materials", aliases: ["bill of materials", "bom"], module: "bill_of_materials" },
@@ -203,7 +203,14 @@ export const NAV_GROUPS: NavGroupEntry[] = [
 // The hand-written entries above keep their keys, aliases and modules. Every other page in the
 // sidebar or router is added here, so a page added later is known without editing this file.
 {
-  const norm = (s: string) => normalizeNavSpeech(s).replace(/\b(a|an|the)\b/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (s: string) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/[^\w\s]/g, " ")
+      .replace(/\b(a|an|the)\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
   const byPath = new Map(NAV_ROUTES.map((r) => [r.path, r]));
   const claimed = new Set<string>();
   for (const r of NAV_ROUTES) { claimed.add(r.label.toLowerCase()); r.aliases.forEach((a) => claimed.add(a)); }
@@ -288,126 +295,8 @@ export const NAV_GROUPS: NavGroupEntry[] = [
   }
 }
 
-export type ResolveNavResult =
-  | { type: "route"; entry: NavRouteEntry; isNew: boolean; normalized: string }
-  | { type: "group"; group: NavGroupEntry; children: NavRouteEntry[]; normalized: string }
-  | { type: "ambiguous"; options: NavRouteEntry[]; normalized: string }
-  | { type: "none"; suggestions: NavRouteEntry[]; normalized: string };
-
-export function normalizeNavSpeech(raw: string): string {
-  return String(raw || "")
-    .toLowerCase()
-    .replace(/['’]s\b/g, "s")
-    .replace(/&/g, " and ")
-    .replace(/[^\w\s]/g, " ")
-    .replace(/\bdelivar(?:y|ies)\b/g, "delivery")
-    .replace(/\bquat(?:at)?ions?\b/g, "quotations")
-    .replace(/\bp\s+and\s+l\b/g, "profit and loss")
-    .replace(/\b(can you|could you|please|veda|hey veda|hi veda)\b/g, " ")
-    .replace(/\b(open|go to|goto|show|take me to|navigate to|switch to|launch|visit|page|screen|section|menu|folder|list)\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function levenshtein(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
-    }
-  }
-  return dp[m][n];
-}
-
-function similarityScore(query: string, target: string): number {
-  if (!query || !target) return 0;
-  if (query === target) return 1;
-  const qTokens = query.split(" ");
-  const tTokens = target.split(" ");
-  let tokenMatches = 0;
-  for (const qt of qTokens) {
-    if (tTokens.some((tt) => tt === qt || (qt.length >= 4 && levenshtein(qt, tt) <= 1))) {
-      tokenMatches += 1;
-    }
-  }
-  const tokenRatio = tokenMatches / Math.max(qTokens.length, tTokens.length);
-  const maxLen = Math.max(query.length, target.length);
-  const levRatio = 1 - levenshtein(query, target) / maxLen;
-  return Math.max(tokenRatio, levRatio);
-}
-
 export function findNavByKey(key: string): NavRouteEntry | undefined {
   return NAV_ROUTES.find((r) => r.key === key);
-}
-
-export function resolveNav(
-  spokenText: string,
-  opts?: { restrictToGroupKey?: string | null },
-): ResolveNavResult {
-  const rawLower = String(spokenText || "").toLowerCase();
-  const isNew = /\b(create|new|add|make)\b/.test(rawLower);
-  const normalized = normalizeNavSpeech(spokenText).replace(/\b(create|new|add|make|a|an|the|form)\b/g, " ").replace(/\s+/g, " ").trim();
-  if (!normalized) return { type: "none", suggestions: [], normalized };
-
-  const routeMap = new Map(NAV_ROUTES.map((r) => [r.key, r]));
-
-  // 1. Check group match first (unless restricted to a group already)
-  if (!opts?.restrictToGroupKey) {
-    for (const g of NAV_GROUPS) {
-      if (g.label.toLowerCase() === normalized || g.aliases.includes(normalized)) {
-        const children = g.children.map((k) => routeMap.get(k)).filter(Boolean) as NavRouteEntry[];
-        return { type: "group", group: g, children, normalized };
-      }
-    }
-  }
-
-  const pool: NavRouteEntry[] = opts?.restrictToGroupKey
-    ? (NAV_GROUPS.find((g) => g.key === opts.restrictToGroupKey)?.children.map((k) => routeMap.get(k)).filter(Boolean) as NavRouteEntry[]) || NAV_ROUTES
-    : NAV_ROUTES;
-
-  // 2. Exact label or alias match
-  for (const entry of pool) {
-    if (entry.label.toLowerCase() === normalized || entry.aliases.includes(normalized)) {
-      return { type: "route", entry, isNew, normalized };
-    }
-  }
-  // If restricted to a group failed exact match, try full pool exact match
-  if (opts?.restrictToGroupKey) {
-    for (const entry of NAV_ROUTES) {
-      if (entry.label.toLowerCase() === normalized || entry.aliases.includes(normalized)) {
-        return { type: "route", entry, isNew, normalized };
-      }
-    }
-  }
-
-  // 3. Fuzzy match against pool
-  const scored = pool
-    .filter((entry) => !entry.exactOnly)
-    .map((entry) => {
-      const best = Math.max(
-        similarityScore(normalized, entry.label.toLowerCase()),
-        ...entry.aliases.map((a) => similarityScore(normalized, a)),
-      );
-      return { entry, score: best };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  if (scored.length > 0 && scored[0].score >= 0.72) {
-    if (scored.length > 1 && scored[0].score - scored[1].score < 0.06 && scored[1].score >= 0.72) {
-      return { type: "ambiguous", options: scored.slice(0, 3).map((s) => s.entry), normalized };
-    }
-    return { type: "route", entry: scored[0].entry, isNew, normalized };
-  }
-
-  const suggestions = scored.filter((s) => s.score >= 0.70).slice(0, 3).map((s) => s.entry);
-  return { type: "none", suggestions, normalized };
 }
 
 /** Resolve the parent list route for a form page (/invoices/new, /accounting/expenses/new, /invoices/12/edit, /customers?vedaNew=1). */

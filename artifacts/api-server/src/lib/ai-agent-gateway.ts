@@ -1,30 +1,33 @@
+import { getAiConfig, isAiProviderConfigured } from "./ai-config.js";
+import {
+  extractOllamaNativeMetrics,
+  newSpanId,
+  type OllamaNativeMetrics,
+} from "./ai-agent-performance.js";
+
 /**
- * Veda AI Gateway client.
- *
- * Gateway API (Central AI Platform Gateway, same as the other apps):
- *   POST {VEDA_GATEWAY_URL}/api/v1/chat
- *     body: { message, system_prompt? } → { response }
- *     header: X-API-Key from VEDA_API_KEY
- *   GET  {VEDA_GATEWAY_URL}/api/v1/models
- * Model: VEDA_LLM_MODEL (for example qwen3.5:9b). The gateway selects that model.
- * If /api/v1/chat is missing, fall back to OpenAI /v1/chat/completions, then Ollama /api/chat.
+ * Runtime HTTP adapter for the configured AI API / Gateway.
+ * Uses centralized AI_API_URL / AI_API_KEY / AI_MODEL / AI_STT_MODEL / AI_TTS_* config.
+ * Supports OpenAI-compatible /v1/chat/completions (streaming + tools), /api/v1/chat, STT, and TTS.
  */
 
 export function isVedaGatewayConfigured(): boolean {
-  return Boolean((process.env.VEDA_GATEWAY_URL || "").trim());
+  return isAiProviderConfigured();
 }
 
 function gatewayBase(): string {
-  return (process.env.VEDA_GATEWAY_URL || "").trim().replace(/\/$/, "");
+  return getAiConfig().apiUrl;
 }
 
-function gatewayHeaders(): Record<string, string> {
+function gatewayHeaders(trace?: { traceId?: string; spanId?: string }): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const key = (process.env.VEDA_API_KEY || "").trim();
+  const key = getAiConfig().apiKey;
   if (key) {
     headers.Authorization = `Bearer ${key}`;
     headers["X-API-Key"] = key;
   }
+  if (trace?.traceId) headers["X-Trace-Id"] = trace.traceId;
+  if (trace?.spanId) headers["X-Span-Id"] = trace.spanId;
   return headers;
 }
 
@@ -50,31 +53,36 @@ function textFromGatewayBody(raw: string): string {
 }
 
 export function sanitizeGatewayError(err: unknown): string {
-  const key = (process.env.VEDA_API_KEY || "").trim();
+  const key = (process.env.AI_API_KEY || process.env.VEDA_API_KEY || "").trim();
   let raw = err instanceof Error ? err.message : String(err || "");
   if (key) raw = raw.split(key).join("[redacted]");
   raw = raw.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
   return raw;
 }
 
-/** Soft user-facing AI failure. Never exposes gateway/API details, stacks, or "ran into an issue". */
+/** Honest user-facing AI failure when provider is unavailable. Never masks outages or reveals secrets. */
 export function publicAiError(err: unknown): string {
   const raw = sanitizeGatewayError(err);
   if (raw) console.warn("[ai-agent-gateway] error:", raw);
-  return "I didn't quite get that — could you say it again?";
+  return "I can't reach the AI right now.";
 }
 
 let modelLookup: Promise<string> | null = null;
 let modelLookupAt = 0;
+let discoveredModelCache: { url: string; model: string } | null = null;
 
 function configuredModelName(): string {
-  return (process.env.VEDA_LLM_MODEL || process.env.VEDA_MODEL || "").trim();
+  return getAiConfig().chatModel;
 }
 
-/** VEDA_LLM_MODEL, otherwise VEDA_MODEL, otherwise the first Qwen model the gateway reports. */
+/** Use the configured model, or explicitly discover when AI_AUTO_DISCOVER_MODEL=true. */
 export function ensureGatewayModel(): Promise<string> {
-  const configured = configuredModelName();
-  if (configured) return Promise.resolve(configured);
+  const cfg = getAiConfig();
+  if (cfg.chatModel) return Promise.resolve(cfg.chatModel);
+  if (!cfg.autoDiscoverModel) return Promise.resolve("");
+  if (discoveredModelCache && discoveredModelCache.url === cfg.apiUrl && Date.now() - modelLookupAt <= 30_000) {
+    return Promise.resolve(discoveredModelCache.model);
+  }
   if (!modelLookup || Date.now() - modelLookupAt > 30_000) {
     modelLookupAt = Date.now();
     modelLookup = discoverGatewayModel();
@@ -100,7 +108,7 @@ async function readJson(url: string): Promise<{ status: number; body: any } | nu
 
 async function discoverGatewayModel(): Promise<string> {
   const base = gatewayBase();
-  if (!base) return "qwen";
+  if (!base) return "";
   const root = base.replace(/\/v1$/i, "");
   const names: string[] = [];
   const platform = await readJson(`${root}/api/v1/models`);
@@ -124,33 +132,43 @@ async function discoverGatewayModel(): Promise<string> {
       }
     }
   }
-  const chosen = names.find((name) => /qwen/i.test(name)) || names[0] || "qwen";
-  if (names.length > 0 && !configuredModelName()) process.env.VEDA_LLM_MODEL = chosen;
+  const chosen = names[0] || "";
+  if (chosen) {
+    discoveredModelCache = { url: base, model: chosen };
+  }
   return chosen;
 }
 
 /** Log gateway reachability without the API key. */
 export async function logGatewayStatus(log?: { info?: Function; warn?: Function }): Promise<void> {
-  const base = gatewayBase();
-  const hasKey = Boolean((process.env.VEDA_API_KEY || "").trim());
+  const cfg = getAiConfig();
+  const base = cfg.apiUrl;
+  const hasKey = Boolean(cfg.apiKey);
   if (!base) {
-    log?.warn?.({}, "[ai] VEDA_GATEWAY_URL is not set; the assistant has no Qwen gateway");
+    log?.warn?.({}, "[ai] AI_API_URL is not set; the assistant has no AI provider configured");
     return;
   }
   const model = await ensureGatewayModel();
-  const root = base.replace(/\/v1$/i, "");
+  const root = cfg.apiRoot;
   const platform = await readJson(`${root}/api/v1/models`);
   const health = !platform || platform.status === 404 ? await readJson(`${root}/health`) : null;
+  if (platform && platform.status === 200 && !_chatProtocolCache.has(cfg.apiUrl)) {
+    // Probe whether /v1/chat/completions exists or platform uses /api/v1/chat (avoids 404 latency on first turn)
+    const openaiProbe = await readJson(`${root}/v1/models`).catch(() => null);
+    if (!openaiProbe || openaiProbe.status === 404) {
+      _chatProtocolCache.set(cfg.apiUrl, { kind: "platform_v1_chat", at: Date.now() });
+    }
+  }
   const probe = platform && platform.status !== 404 ? platform : health;
   if (!probe) {
-    log?.warn?.({ model }, "[ai] Qwen gateway is configured but not reachable");
+    log?.warn?.({ model }, "[ai] AI gateway is configured but not reachable");
     return;
   }
   if (probe.status === 401 || probe.status === 403) {
-    log?.warn?.({ status: probe.status, model }, "[ai] Qwen gateway rejected the API key");
+    log?.warn?.({ status: probe.status, model }, "[ai] AI gateway rejected the API key");
     return;
   }
-  log?.info?.({ status: probe.status, model, apiKey: hasKey ? "configured" : "missing" }, "[ai] Qwen gateway reachable");
+  log?.info?.({ status: probe.status, model, apiKey: hasKey ? "configured" : "missing" }, "[ai] AI gateway reachable");
   startTtsVoicesRefresh();
 }
 
@@ -160,35 +178,36 @@ function clipGatewayMessage(text: string): string {
   return trimmed.slice(trimmed.length - 20000);
 }
 
-/** Simple chat completion against the Veda gateway. Returns plain text. */
+/** Send a chat completion to the configured AI gateway. Returns plain text. */
 export async function vedaChat(
   message: string,
-  opts?: { timeoutMs?: number; systemPrompt?: string; think?: boolean },
+  opts?: { timeoutMs?: number; systemPrompt?: string; signal?: AbortSignal; maxTokens?: number; traceId?: string; think?: boolean },
 ): Promise<string> {
-  const base = gatewayBase();
+  const cfg = getAiConfig();
+  const base = cfg.apiUrl;
   if (!base) {
-    throw new Error("VEDA_GATEWAY_URL is not configured");
+    throw new Error("AI_API_URL is not configured");
   }
 
   const controller = new AbortController();
-  // qwen3.5:9b on the Ubuntu box often needs 1–2+ minutes on a cold start.
-  const timeoutMs = opts?.timeoutMs ?? 180_000;
+  const timeoutMs = opts?.timeoutMs ?? cfg.timeoutMs;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (opts?.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   const model = await ensureGatewayModel();
-  const root = base.replace(/\/v1$/i, "");
-  const rawMessage = clipGatewayMessage(message);
-  if (!rawMessage) throw new Error("Veda gateway returned an empty response");
-  const disableThink = opts?.think !== true;
-  const userMessage =
-    disableThink && !/\/no_think\b/i.test(rawMessage)
-      ? `${rawMessage}\n/no_think`
-      : rawMessage;
-  const completionsUrl = /\/v1$/i.test(base) ? `${base}/chat/completions` : `${root}/v1/chat/completions`;
+  const root = cfg.apiRoot;
+  const userMessage = clipGatewayMessage(message);
+  if (!userMessage) throw new Error("AI gateway returned an empty response");
+  const completionsUrl = cfg.chatCompletionsUrl;
   const systemPrompt = (opts?.systemPrompt || "").trim();
+  const spanId = newSpanId();
 
   const post = (url: string, body: unknown) => fetch(url, {
     method: "POST",
-    headers: gatewayHeaders(),
+    headers: gatewayHeaders({ traceId: opts?.traceId, spanId }),
     body: JSON.stringify(body),
     signal: controller.signal,
   });
@@ -198,42 +217,45 @@ export async function vedaChat(
           // Prefer the Central AI Platform chat endpoint first (fastest on the LAN gateway).
           const platformBody: Record<string, unknown> = {
             message: userMessage,
-            model,
-            think: !disableThink,
+            think: opts?.think ?? cfg.think,
+            num_ctx: cfg.llmContextLength,
+            ...(opts?.maxTokens ? { max_tokens: Math.min(8192, Math.max(16, opts.maxTokens)) } : {}),
   };
+  if (model) platformBody.model = model;
   if (systemPrompt) platformBody.system_prompt = systemPrompt;
+  if (cfg.reasoningEffort) platformBody.reasoning_effort = cfg.reasoningEffort;
   let res = await post(`${root}/api/v1/chat`, platformBody);
 
   // Only fall back when the primary route is missing — avoid extra round-trips on success.
   if (res.status === 404 || res.status === 405) {
+    if (!model) throw new Error("AI gateway does not expose a chat endpoint or a configured model");
     const messages = systemPrompt
       ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
       : [{ role: "user", content: userMessage }];
-    res = await post(completionsUrl, { model, messages, max_tokens: 2048, temperature: 0.2, think: !disableThink });
+    res = await post(completionsUrl, { model, messages });
   }
 
     if (res.status === 404 || res.status === 405) {
+      if (!model) throw new Error("AI gateway does not expose a chat endpoint or a configured model");
       res = await post(`${root}/api/chat`, {
         model,
         messages: systemPrompt
           ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
           : [{ role: "user", content: userMessage }],
         stream: false,
-        think: !disableThink,
-        options: { temperature: 0.2, num_predict: 2048 },
       });
     }
 
     const raw = await res.text();
     if (!res.ok) {
-      const err: any = new Error(`Veda gateway ${res.status}: ${raw.slice(0, 200)}`);
+      const err: any = new Error(`AI gateway ${res.status}: ${raw.slice(0, 200)}`);
       err.status = res.status;
       throw err;
     }
 
     const text = textFromGatewayBody(raw);
     if (!text.trim()) {
-      throw new Error("Veda gateway returned an empty response");
+      throw new Error("AI gateway returned an empty response");
     }
     return text.trim();
   };
@@ -250,46 +272,341 @@ export async function vedaChat(
   }
 } finally {
   clearTimeout(timer);
+  if (opts?.signal) opts.signal.removeEventListener("abort", onExternalAbort);
 }
 }
 
-/** Speech to text on the same gateway: POST /api/v1/stt/transcribe, field "file" (fast-whisper). */
-export async function vedaTranscribe(audio: Buffer, filename = "audio.webm"): Promise<string> {
-  const base = gatewayBase();
-  if (!base) throw new Error("VEDA_GATEWAY_URL is not configured");
-  const root = base.replace(/\/v1$/i, "");
-  const engine = (process.env.VEDA_STT_ENGINE || "fast-whisper").trim();
+const _chatProtocolCache = new Map<string, { kind: "openai_completions" | "platform_v1_chat"; at: number }>();
+
+function extractNormalizedToolCalls(parsed: any): Array<{ id: string; name: string; arguments: string }> {
+  const rawCalls =
+    (Array.isArray(parsed?.choices?.[0]?.message?.tool_calls) && parsed.choices[0].message.tool_calls) ||
+    (Array.isArray(parsed?.tool_calls) && parsed.tool_calls) ||
+    (Array.isArray(parsed?.message?.tool_calls) && parsed.message.tool_calls) ||
+    [];
+  return rawCalls
+    .map((tc: any, idx: number) => ({
+      id: String(tc?.id || `call_${Date.now()}_${idx}`),
+      name: String(tc?.function?.name || tc?.name || "").trim(),
+      arguments:
+        typeof (tc?.function?.arguments ?? tc?.arguments) === "string"
+          ? String(tc?.function?.arguments ?? tc?.arguments)
+          : JSON.stringify(tc?.function?.arguments ?? tc?.arguments ?? {}),
+    }))
+    .filter((tc: { name: string }) => Boolean(tc.name));
+}
+
+function parseJsonToolResponse(raw: string): { content: string; toolCalls: Array<{ id: string; name: string; arguments: string }> } {
+  let parsed: any = null;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    return { content: textFromGatewayBody(raw), toolCalls: [] };
+  }
+  const content = String(
+    parsed?.choices?.[0]?.message?.content ??
+    parsed?.message?.content ??
+    parsed?.response ??
+    parsed?.content ??
+    parsed?.text ??
+    "",
+  ).trim();
+  const toolCalls = extractNormalizedToolCalls(parsed);
+  return { content, toolCalls };
+}
+
+/**
+ * Stream or execute a chat turn with native tools against the configured AI API.
+ * Supports OpenAI-compatible /v1/chat/completions (streaming + tools) as well as
+ * structured platform endpoints such as /api/v1/chat (native tools + messages).
+ */
+export async function vedaChatWithToolsStream(opts: {
+  messages: Array<Record<string, any>>;
+  tools?: Array<Record<string, any>>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  traceId?: string;
+  think?: boolean;
+  onToken?: (delta: string) => void;
+}): Promise<{
+  content: string;
+  toolCalls: Array<{ id: string; name: string; arguments: string }>;
+  usedGatewayFallback?: boolean;
+  respondingModel?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  ollama?: OllamaNativeMetrics | null;
+  gatewayMs?: number;
+  ttftMs?: number | null;
+}> {
+  const cfg = getAiConfig();
+  if (!cfg.apiUrl) throw new Error("AI_API_URL is not configured");
+  const model = await ensureGatewayModel();
+  if (!model) throw new Error("AI_MODEL is not configured");
+
+  const t0 = performance.now();
+  let ttftMs: number | null = null;
+  const spanId = newSpanId();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? cfg.timeoutMs);
+  const onParentAbort = () => controller.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+
+  try {
+    const cached = _chatProtocolCache.get(cfg.apiUrl);
+    const preferPlatformChat = Boolean(cached && Date.now() - cached.at < 86_400_000 && cached.kind === "platform_v1_chat");
+    const useStreaming = cfg.supportsStreaming && !preferPlatformChat;
+
+    let res: globalThis.Response | null = null;
+    if (!preferPlatformChat) {
+      const payload: Record<string, any> = {
+        model,
+        messages: opts.messages,
+        stream: useStreaming,
+      };
+      if (cfg.maxTokens) payload.max_tokens = cfg.maxTokens;
+      if (cfg.supportsTools && opts.tools && opts.tools.length > 0) {
+        payload.tools = opts.tools;
+        payload.tool_choice = "auto";
+      }
+      res = await fetch(cfg.chatCompletionsUrl, {
+        method: "POST",
+        headers: gatewayHeaders({ traceId: opts.traceId, spanId }),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    }
+
+    if (!res || res.status === 404 || res.status === 405) {
+      _chatProtocolCache.set(cfg.apiUrl, { kind: "platform_v1_chat", at: Date.now() });
+      const platformPayload: Record<string, any> = {
+        model,
+        messages: opts.messages.slice(-80),
+        think: opts.think ?? cfg.think,
+        num_ctx: cfg.llmContextLength,
+        timeout_sec: Math.min(600, Math.max(5, Math.ceil((opts.timeoutMs ?? cfg.timeoutMs) / 1000))),
+      };
+      if (cfg.reasoningEffort) platformPayload.reasoning_effort = cfg.reasoningEffort;
+      if (cfg.maxTokens) platformPayload.max_tokens = Math.min(8192, Math.max(16, cfg.maxTokens));
+      if (cfg.supportsTools && opts.tools && opts.tools.length > 0) {
+        platformPayload.tools = opts.tools.slice(0, 128);
+      }
+
+      const pRes = await fetch(`${cfg.apiRoot}/api/v1/chat`, {
+        method: "POST",
+        headers: gatewayHeaders({ traceId: opts.traceId, spanId }),
+        body: JSON.stringify(platformPayload),
+        signal: controller.signal,
+      });
+      const raw = await pRes.text();
+      const gatewayMs = Number((performance.now() - t0).toFixed(2));
+      if (!pRes.ok) {
+        const err: any = new Error(`AI provider ${pRes.status}: ${raw.slice(0, 200)}`);
+        err.status = pRes.status;
+        throw err;
+      }
+      let parsedJson: any = null;
+      try { parsedJson = raw ? JSON.parse(raw) : null; } catch {}
+      const parsed = parseJsonToolResponse(raw);
+      const ollama = extractOllamaNativeMetrics(parsedJson);
+      if (parsed.content && opts.onToken && parsed.toolCalls.length === 0) {
+        ttftMs = gatewayMs;
+        opts.onToken(parsed.content);
+      }
+      return {
+        content: parsed.content,
+        toolCalls: parsed.toolCalls,
+        usedGatewayFallback: true,
+        respondingModel: typeof parsedJson?.model === "string" ? parsedJson.model : model,
+        promptTokens: typeof parsedJson?.usage?.prompt_tokens === "number" ? parsedJson.usage.prompt_tokens : (ollama?.promptEvalCount ?? null),
+        completionTokens: typeof parsedJson?.usage?.completion_tokens === "number" ? parsedJson.usage.completion_tokens : (ollama?.evalCount ?? null),
+        ollama,
+        gatewayMs,
+        ttftMs,
+      };
+    }
+
+    _chatProtocolCache.set(cfg.apiUrl, { kind: "openai_completions", at: Date.now() });
+
+    if (!res.ok) {
+      const rawErr = await res.text().catch(() => "");
+      const err: any = new Error(`AI provider ${res.status}: ${rawErr.slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
+    }
+
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!useStreaming || !contentType.includes("text/event-stream") || !res.body) {
+      const raw = await res.text();
+      const gatewayMs = Number((performance.now() - t0).toFixed(2));
+      let parsedJson: any = null;
+      try { parsedJson = raw ? JSON.parse(raw) : null; } catch {}
+      const parsed = parseJsonToolResponse(raw);
+      const ollama = extractOllamaNativeMetrics(parsedJson);
+      if (parsed.content && opts.onToken && parsed.toolCalls.length === 0) {
+        ttftMs = gatewayMs;
+        opts.onToken(parsed.content);
+      }
+      return {
+        content: parsed.content,
+        toolCalls: parsed.toolCalls,
+        respondingModel: typeof parsedJson?.model === "string" ? parsedJson.model : model,
+        promptTokens: typeof parsedJson?.usage?.prompt_tokens === "number" ? parsedJson.usage.prompt_tokens : (ollama?.promptEvalCount ?? null),
+        completionTokens: typeof parsedJson?.usage?.completion_tokens === "number" ? parsedJson.usage.completion_tokens : (ollama?.evalCount ?? null),
+        ollama,
+        gatewayMs,
+        ttftMs,
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullContent = "";
+    let respondingModel: string | null = model;
+    let promptTokens: number | null = null;
+    let completionTokens: number | null = null;
+    const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) continue;
+        const dataStr = trimmed.slice(5).trim();
+        if (dataStr === "[DONE]") continue;
+        let chunk: any = null;
+        try {
+          chunk = JSON.parse(dataStr);
+        } catch {
+          continue;
+        }
+        if (typeof chunk?.model === "string") respondingModel = chunk.model;
+        if (typeof chunk?.usage?.prompt_tokens === "number") promptTokens = chunk.usage.prompt_tokens;
+        if (typeof chunk?.usage?.completion_tokens === "number") completionTokens = chunk.usage.completion_tokens;
+        const delta = chunk?.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (typeof delta.content === "string" && delta.content.length > 0) {
+          if (ttftMs == null) ttftMs = Number((performance.now() - t0).toFixed(2));
+          fullContent += delta.content;
+          if (opts.onToken && toolMap.size === 0) {
+            opts.onToken(delta.content);
+          }
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = Number(tc.index ?? 0);
+            const cur = toolMap.get(idx) || {
+              id: String(tc.id || `call_${Date.now()}_${idx}`),
+              name: "",
+              arguments: "",
+            };
+            if (tc.id) cur.id = String(tc.id);
+            if (tc.function?.name) cur.name += String(tc.function.name);
+            if (typeof tc.function?.arguments === "string") cur.arguments += tc.function.arguments;
+            toolMap.set(idx, cur);
+          }
+        }
+      }
+    }
+
+    const gatewayMs = Number((performance.now() - t0).toFixed(2));
+    const toolCalls = Array.from(toolMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v)
+      .filter((tc) => Boolean(tc.name));
+    return {
+      content: fullContent.trim(),
+      toolCalls,
+      respondingModel,
+      promptTokens,
+      completionTokens,
+      ollama: null,
+      gatewayMs,
+      ttftMs,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener("abort", onParentAbort);
+  }
+}
+
+export const ERP_STT_BIAS_PROMPT =
+  "BizOne ERP assistant: payroll, IR8A, CPF, GST F5, fixed assets, project codes, invoices, quotations, purchase orders, sales orders, delivery orders, employees, vendors, customers, active, on hold, resigned, terminated, male, female.";
+
+/** Speech to text on the configured gateway: POST /api/v1/stt/transcribe (or /v1/audio/transcriptions). */
+export async function vedaTranscribe(
+  audio: Buffer,
+  filename = "audio.webm",
+  opts?: { prompt?: string; language?: string; signal?: AbortSignal; traceId?: string },
+): Promise<string> {
+  const cfg = getAiConfig();
+  const base = cfg.apiUrl;
+  if (!base) throw new Error("AI_API_URL is not configured");
+  const root = cfg.apiRoot;
+  const engine = cfg.sttModel;
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(audio)]), filename);
   if (engine) {
     form.append("engine", engine);
     form.append("model", engine);
   }
-  const headers = gatewayHeaders();
+  const biasPrompt = String(opts?.prompt || process.env.AI_STT_PROMPT || ERP_STT_BIAS_PROMPT).trim();
+  if (biasPrompt) {
+    form.append("prompt", biasPrompt);
+  }
+  if (opts?.language) {
+    form.append("language", String(opts.language).split("-")[0]);
+  }
+  const headers = gatewayHeaders({ traceId: opts?.traceId, spanId: newSpanId() });
   delete headers["Content-Type"];
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
+  const timer = setTimeout(() => controller.abort(), Math.min(cfg.timeoutMs, 60_000));
+  const onParentAbort = () => controller.abort();
+  if (opts?.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener("abort", onParentAbort, { once: true });
+  }
   try {
-    const res = await fetch(`${root}/api/v1/stt/transcribe`, {
+    let res = await fetch(`${root}/api/v1/stt/transcribe`, {
       method: "POST",
       headers,
       body: form,
       signal: controller.signal,
     });
+    if (res.status === 404 || res.status === 405) {
+      if (!engine) {
+        throw new Error("AI_STT_MODEL (or VEDA_STT_ENGINE) must be configured for speech transcription.");
+      }
+      res = await fetch(`${root}/v1/audio/transcriptions`, {
+        method: "POST",
+        headers,
+        body: form,
+        signal: controller.signal,
+      });
+    }
     const raw = await res.text();
-    if (!res.ok) throw new Error(publicAiError(new Error(`Veda gateway ${res.status}`)));
+    if (!res.ok) throw new Error(publicAiError(new Error(`AI gateway ${res.status}`)));
     const text = textFromGatewayBody(raw);
     if (!text.trim()) {
       try {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && "text" in parsed) return "";
       } catch { /* fall through */ }
-      throw new Error("Veda gateway returned an empty response");
+      throw new Error("AI gateway returned an empty response");
     }
     return text.trim();
   } finally {
     clearTimeout(timer);
+    if (opts?.signal) opts.signal.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -598,16 +915,22 @@ async function synthesizeOnce(
   payload: TtsPayload,
   timeoutMs: number,
   requestId: string,
+  opts?: { signal?: AbortSignal; traceId?: string },
 ): Promise<VedaSpeakResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  if (opts?.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener("abort", onParentAbort, { once: true });
+  }
   const t0 = Date.now();
   const body: Record<string, string> = { text: payload.text, language: payload.language };
   if (payload.voice) body.voice = payload.voice;
   try {
     const res = await fetch(`${root}/api/v1/tts/synthesize`, {
       method: "POST",
-      headers: gatewayHeaders(),
+      headers: gatewayHeaders({ traceId: opts?.traceId, spanId: newSpanId() }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -690,13 +1013,14 @@ async function synthesizeOnce(
       detail: sanitizeGatewayError(e),
     });
     throw new VedaSpeakError(aborted ? "UPSTREAM_TIMEOUT" : "NETWORK", aborted ? "Gateway TTS timeout" : sanitizeGatewayError(e), {
-      retryable: true,
+      retryable: !opts?.signal?.aborted,
       requestId,
       detail: sanitizeGatewayError(e),
       reason,
     });
   } finally {
     clearTimeout(timer);
+    if (opts?.signal) opts.signal.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -732,12 +1056,12 @@ async function halfOpenProbe(root: string): Promise<boolean> {
  */
 export async function vedaSpeak(
   text: string,
-  opts?: { voice?: string; language?: string; timeoutMs?: number; requestId?: string },
+  opts?: { voice?: string; language?: string; timeoutMs?: number; requestId?: string; signal?: AbortSignal; traceId?: string },
 ): Promise<VedaSpeakResult> {
   const requestId = opts?.requestId || `tts-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const base = gatewayBase();
   if (!base) {
-    throw new VedaSpeakError("NOT_CONFIGURED", "VEDA_GATEWAY_URL is not configured", {
+    throw new VedaSpeakError("NOT_CONFIGURED", "AI_API_URL is not configured", {
       requestId,
       reason: "network",
       retryable: false,
@@ -767,8 +1091,9 @@ export async function vedaSpeak(
 
   if (Date.now() - voicesCacheAt > VOICES_TTL_MS) void refreshTtsVoicesCache();
 
-  const language = mapLanguageCode(opts?.language || "en");
-  const voice = selectAvailableVoice(language, opts?.voice);
+  const cfg = getAiConfig();
+  const language = mapLanguageCode(opts?.language || cfg.language || "en");
+  const voice = selectAvailableVoice(language, opts?.voice || cfg.ttsVoice || undefined);
   const clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2000);
   if (!clean) {
     throw new VedaSpeakError("INVALID_TEXT", "Speak text is empty", {
@@ -780,20 +1105,22 @@ export async function vedaSpeak(
 
   const payload: TtsPayload = { text: clean, language };
   if (voice) payload.voice = voice;
-  const timeoutMs = opts?.timeoutMs ?? 12_000;
+  const timeoutMs = opts?.timeoutMs ?? 6_500;
 
   let retries = 0;
   try {
     try {
-      const result = await synthesizeOnce(root, payload, timeoutMs, requestId);
+      const result = await synthesizeOnce(root, payload, timeoutMs, requestId, { signal: opts?.signal, traceId: opts?.traceId });
       noteTtsSuccess();
       return { ...result, retries };
     } catch (e) {
+      if (opts?.signal?.aborted) throw e;
       const err = e as VedaSpeakError;
       if (err instanceof VedaSpeakError && err.retryable) {
         retries = 1;
         await new Promise((r) => setTimeout(r, 300));
-        const result = await synthesizeOnce(root, payload, timeoutMs, requestId);
+        if (opts?.signal?.aborted) throw e;
+        const result = await synthesizeOnce(root, payload, timeoutMs, requestId, { signal: opts?.signal, traceId: opts?.traceId });
         noteTtsSuccess();
         return { ...result, retries };
       }

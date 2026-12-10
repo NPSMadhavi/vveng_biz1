@@ -16,7 +16,13 @@
     "build:frontend": "npm run build --workspace=@workspace/po-app",
     "migrate:production": "npm run migrate:production --workspace=@workspace/api-server",
     "typecheck:libs": "tsc --build",
-    "typecheck": "npm run typecheck:libs && npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck:libs && npm run typecheck --workspaces --if-present",
+    "bench:ai": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_latency.mjs",
+    "bench:ai:voice": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_voice.mjs",
+    "bench:ai:tools": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_tools.mjs",
+    "bench:ai:accuracy": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_accuracy.mjs",
+    "bench:ai:concurrency": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_concurrency.mjs",
+    "bench:ai:all": "node --import ./artifacts/api-server/src/load-env.ts --import tsx ./scripts/bench/bench_agent_all.mjs"
   },
   "devDependencies": {
     "typescript": "~5.9.2",

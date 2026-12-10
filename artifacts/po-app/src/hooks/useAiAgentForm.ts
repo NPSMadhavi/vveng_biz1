@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { checkFieldValue } from "@/lib/ai-agent-field-value";
+import { validateFieldValue } from "@/lib/ai-agent-field-value";
 
 export type VedaFieldType =
   | "text"
@@ -28,7 +28,7 @@ export interface VedaRegisteredForm {
   formId: string;
   fields: VedaFormFieldMeta[];
   getValues: () => Record<string, unknown>;
-  setValue: (name: string, value: unknown) => Promise<{ ok: boolean; error?: string }>;
+  setValue: (name: string, value: unknown) => Promise<{ ok: boolean; error?: string; expectedType?: string; validOptions?: string[] }>;
   trigger: (name?: string | string[]) => Promise<boolean>;
   getErrors: () => Record<string, string>;
   isDirty: () => boolean;
@@ -85,14 +85,18 @@ export function useAiAgentForm(
       setValue: async (name: string, rawValue: unknown) => {
         const meta = fieldsRef.current.find((f) => f.name === name);
         const inputType = meta?.type === "phone" ? "tel" : meta?.type === "select" || meta?.type === "radio" || meta?.type === "checkbox" || meta?.type === "textarea" ? "" : meta?.type || "";
-        let value = rawValue;
-        if (!meta || !["select", "radio", "checkbox"].includes(meta.type)) {
-          const check = checkFieldValue(name, rawValue, meta?.label || "", inputType);
-          if (!check.ok) return { ok: false, error: check.reason };
-          // Date fields are stored as Date objects (z.date()): a spoken date becomes a real Date.
-          const isoDate = typeof check.value === "string" ? check.value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
-          value = meta?.type === "date" && isoDate ? new Date(+isoDate[1], +isoDate[2] - 1, +isoDate[3]) : check.value;
+        const check = validateFieldValue(name, rawValue, meta?.label || "", inputType, meta?.options);
+        if (!check.ok) {
+          return {
+            ok: false,
+            error: check.reason,
+            expectedType: check.expectedType,
+            validOptions: check.validOptions,
+          };
         }
+        // Date fields are stored as Date objects (z.date()): ISO YYYY-MM-DD becomes a Date.
+        const isoDate = typeof check.value === "string" ? check.value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+        const value = meta?.type === "date" && isoDate ? new Date(+isoDate[1], +isoDate[2] - 1, +isoDate[3]) : check.value;
         form.setValue(name, value, {
           shouldDirty: true,
           shouldTouch: true,

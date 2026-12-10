@@ -1,0 +1,70 @@
+{
+  "generatedAt": "2026-12-10T04:41:10.378Z",
+  "suite": "agent-voice",
+  "environment": {
+    "configuredModel": "qwen3.8:27b",
+    "sttEngine": "fast-whisper",
+    "ttsEngine": "configured_gateway",
+    "numCtx": 32768,
+    "think": false,
+    "concurrency": 2,
+    "iterations": 15,
+    "warmState": "assumed_warm_not_restarted",
+    "hardwareNote": "Host telemetry reported via user/external diagnostics; API keys redacted",
+    "agentEngineReachable": false
+  },
+  "accuracy": null,
+  "results": [
+    {
+      "name": "voice_tts_synthesize",
+      "sampleCount": 15,
+      "okCount": 15,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 454.81,
+      "medianMs": 870.39,
+      "meanMs": 980.73,
+      "p90Ms": 1511.81,
+      "p95Ms": 1700.9,
+      "p99Ms": null,
+      "maxMs": 1725.37,
+      "stdDevMs": 445.09,
+      "avgPromptTokens": null,
+      "avgCompletionTokens": null,
+      "throughputTokPerSec": null,
+      "toolCallCount": 0,
+      "modelRequestCount": 0,
+      "ttsRequestCount": 15,
+      "failures": []
+    },
+    {
+      "name": "voice_stt_transcribe",
+      "sampleCount": 10,
+      "okCount": 10,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 829,
+      "medianMs": 1503.7,
+      "meanMs": 2089.92,
+      "p90Ms": 2594.91,
+      "p95Ms": 2594.91,
+      "p99Ms": null,
+      "maxMs": 6115.89,
+      "stdDevMs": 1412.11,
+      "avgPromptTokens": null,
+      "avgCompletionTokens": null,
+      "throughputTokPerSec": null,
+      "toolCallCount": 0,
+      "modelRequestCount": 0,
+      "ttsRequestCount": 0,
+      "failures": []
+    }
+  ],
+  "limitations": [
+    "Measured gateway STT (fast-whisper) and TTS (synthesize) directly; browser WebAudio playback events are measured live in agent-panel diagnostics."
+  ]
+}

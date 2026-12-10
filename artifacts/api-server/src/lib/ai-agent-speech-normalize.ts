@@ -81,11 +81,59 @@ export function parseGroupedNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+const DIGIT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+const ORDINAL_ONES: Record<string, string> = {
+  one: "first",
+  two: "second",
+  three: "third",
+  five: "fifth",
+  eight: "eighth",
+  nine: "ninth",
+  twelve: "twelfth",
+};
+
+/** Speak ordinal integers in English (e.g. 1 -> "first", 21 -> "twenty-first", 100 -> "one hundredth"). */
+export function ordinalToEnglish(n: number): string {
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) return String(n);
+  if (n === 0) return "zeroth";
+  const base = numberToEnglish(n);
+  const hyphenParts = base.split("-");
+  if (hyphenParts.length > 1) {
+    const tail = hyphenParts[hyphenParts.length - 1];
+    const mapped = ORDINAL_ONES[tail] || (tail.endsWith("y") ? `${tail.slice(0, -1)}ieth` : `${tail}th`);
+    return [...hyphenParts.slice(0, -1), mapped].join("-");
+  }
+  const spaceParts = base.split(" ");
+  const last = spaceParts[spaceParts.length - 1];
+  const mapped = ORDINAL_ONES[last] || (last.endsWith("y") ? `${last.slice(0, -1)}ieth` : `${last}th`);
+  return [...spaceParts.slice(0, -1), mapped].join(" ");
+}
+
+/** Speak decimals cleanly (e.g. "2850.00" -> "two thousand eight hundred fifty", "487,841.50" -> "... point five zero"). */
+export function decimalStringToEnglish(raw: string): string {
+  const cleaned = String(raw || "").replace(/,/g, "").replace(/\s/g, "").trim();
+  const neg = cleaned.startsWith("-");
+  const body = neg ? cleaned.slice(1) : cleaned;
+  const [intPart, decPart] = body.split(".");
+  const whole = Number(intPart || "0");
+  if (!Number.isFinite(whole)) return raw;
+  let out = numberToEnglish(whole);
+  if (decPart !== undefined && decPart.length > 0) {
+    const allZero = /^0+$/.test(decPart);
+    if (!allZero) {
+      const spokenDigits = decPart.split("").map((d) => DIGIT_WORDS[Number(d)] ?? d).join(" ");
+      out += ` point ${spokenDigits}`;
+    }
+  }
+  return neg && whole !== 0 ? `minus ${out}` : neg && decPart && !/^0+$/.test(decPart) ? `minus ${out}` : out;
+}
+
 function moneyToSpeech(raw: string): string {
   let s = unicodeDigitsToAscii(raw).trim();
   const neg = /^-/.test(s);
   if (neg) s = s.replace(/^-/, "");
-  const m = s.match(/^([A-Z]{1,3}\$?|S\$|\$|£|€)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)$/i);
+  const m = s.match(/^([A-Z]{1,3}\$?|S\$|\$|£|€|₹)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)$/i);
   if (!m) return raw;
   const cur = (m[1] || "").toUpperCase();
   const num = parseGroupedNumber(m[2]);
@@ -93,14 +141,17 @@ function moneyToSpeech(raw: string): string {
   const whole = Math.floor(Math.abs(num));
   const cents = Math.round((Math.abs(num) - whole) * 100);
   let out = numberToEnglish(whole);
-  if (/SGD|S\$/i.test(cur) || cur === "S$") out += " Singapore dollars";
-  else if (/USD/i.test(cur) || cur === "$") out += " dollars";
-  else if (/EUR|€/i.test(cur)) out += " euros";
-  else if (/GBP|£/i.test(cur)) out += " pounds";
+  const subUnit = cents === 1
+    ? (/INR|₹/i.test(cur) ? "paisa" : "cent")
+    : (/INR|₹/i.test(cur) ? "paise" : "cents");
+  if (/SGD|S\$/i.test(cur) || cur === "S$") out += whole === 1 ? " Singapore dollar" : " Singapore dollars";
+  else if (/USD/i.test(cur) || cur === "$") out += whole === 1 ? " dollar" : " dollars";
+  else if (/EUR|€/i.test(cur)) out += whole === 1 ? " euro" : " euros";
+  else if (/GBP|£/i.test(cur)) out += whole === 1 ? " pound" : " pounds";
+  else if (/INR|₹/i.test(cur)) out += whole === 1 ? " rupee" : " rupees";
   else if (cur) out += ` ${cur.replace(/\$/g, "")}`;
-  if (cents > 0) out += ` and ${numberToEnglish(cents)} cents`;
+  if (cents > 0) out += ` and ${numberToEnglish(cents)} ${subUnit}`;
   if (neg || num < 0) out = `minus ${out}`;
-  // SGD 0 / S$0
   if (whole === 0 && cents === 0) {
     if (/SGD|S\$/i.test(cur) || cur === "S$") return neg ? "minus zero Singapore dollars" : "zero Singapore dollars";
     if (cur === "$" || /USD/i.test(cur)) return neg ? "minus zero dollars" : "zero dollars";
@@ -191,27 +242,47 @@ export function normalizeForSpeech(input: string): string {
     return spoken || `${d}/${mo}/${y}`;
   });
 
-  // Currency: SGD 120,045.00 / S$788 / S$0 / -$45.50 / £12
-  t = t.replace(/-?\b(?:SGD|USD|EUR|GBP)\s*\$?\s*[0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]+)?\b/gi, (m) => moneyToSpeech(m));
-  t = t.replace(/-?\bS\$\s*[0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]+)?\b/gi, (m) =>
+  // Currency: SGD 120,045.00 / S$788 / S$0 / -$45.50 / £12 / ₹1,05,000
+  t = t.replace(/-?\b(?:SGD|USD|EUR|GBP|INR)\s*\$?\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/gi, (m) => moneyToSpeech(m));
+  t = t.replace(/-?\bS\$\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/gi, (m) =>
     moneyToSpeech(m.replace(/S\$/i, "SGD")));
-  t = t.replace(/-?\$\s*[0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m));
-  t = t.replace(/-?£\s*[0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m.replace("£", "GBP")));
-  t = t.replace(/-?€\s*[0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m.replace("€", "EUR")));
+  t = t.replace(/-?\$\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m));
+  t = t.replace(/-?£\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m.replace("£", "GBP")));
+  t = t.replace(/-?€\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m.replace("€", "EUR")));
+  t = t.replace(/-?₹\s*[0-9][0-9,]*(?:\.[0-9]+)?\b/g, (m) => moneyToSpeech(m.replace("₹", "INR")));
 
-  // Grouped numbers (Western 186,000.00 and Indian lakh 1,86,000.00) + plain decimals with commas
-  t = t.replace(/-?\b[0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]+)?\b/g, (m) => {
-    const n = parseGroupedNumber(m);
-    if (n == null) return m;
-    const whole = Math.trunc(n);
-    const frac = Math.round((Math.abs(n) - Math.abs(whole)) * 100);
-    let out = numberToEnglish(whole);
-    if (frac > 0) out += ` point ${numberToEnglish(frac)}`;
-    return out;
+  // Ordinals: 1st, 2nd, 3rd, 4th, 21st, 100th
+  t = t.replace(/(?<![A-Za-z0-9-])(\d+)(?:st|nd|rd|th)\b/gi, (m, digits) => {
+    const n = Number(digits);
+    return Number.isInteger(n) && n >= 0 ? ordinalToEnglish(n) : m;
   });
 
-  // Bare negatives like -42
-  t = t.replace(/(?<![A-Za-z0-9])-([0-9]+(?:\.[0-9]+)?)\b/g, (_, n) => `minus ${numberToEnglish(Number(n))}`);
+  // Explicit 3+ digit identifier/code contexts (e.g. "code 3056", "ID 3056", "#3056") -> digit-by-digit ("three zero five six")
+  t = t.replace(/\b(code|id|pin|serial|ext|extension|tag|ref|reference|number|no\.?)\s+#?([0-9]{3,15})\b/gi, (_, label, digits) =>
+    `${label} ${digits.split("").map((d: string) => DIGIT_WORDS[Number(d)] ?? d).join(" ")}`,
+  );
+
+  // Hash-prefixed record identifiers: #3056 (3+ digits) -> "number three zero five six"; #11 (1-2 digits) -> "number 11"
+  t = t.replace(/(?<![A-Za-z0-9-])#([0-9]{1,6})\b/g, (_, digits) =>
+    digits.length >= 3
+      ? `number ${digits.split("").map((d: string) => DIGIT_WORDS[Number(d)] ?? d).join(" ")}`
+      : `number ${digits}`,
+  );
+
+  // Long ungrouped 8-15 digit phone/account numbers (skip round powers like 1000000) -> digit-by-digit
+  t = t.replace(/(?<![A-Za-z0-9.,-])([0-9]{8,15})(?![A-Za-z0-9.,%-])/g, (digits) =>
+    /^[1-9]0+$/.test(digits) ? digits : digits.split("").map((d) => DIGIT_WORDS[Number(d)] ?? d).join(" "),
+  );
+
+  // Grouped numbers (Western 487,841.50 and Indian lakh 1,05,000 / 1,86,000.00)
+  t = t.replace(/(?<![A-Za-z0-9])-?\b[0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]+)?\b(?!\s*%)/g, (m) =>
+    decimalStringToEnglish(m),
+  );
+
+  // Standalone ungrouped integers & decimals (e.g. 3056, 2850.00, 12.05) — skip code prefixes like PO26 / INV-0042 and percents
+  t = t.replace(/(?<![A-Za-z0-9-])(-?[0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9.%-]|(?:\s*%))/g, (m) =>
+    decimalStringToEnglish(m),
+  );
 
   // Percents
   t = t.replace(/\b([0-9]+(?:\.[0-9]+)?)\s*%/g, (_, n) => `${n} percent`);

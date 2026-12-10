@@ -5,8 +5,12 @@
 import { getAssistantName, matchAssistantWake } from "@/lib/assistant-identity";
 import { startVoiceRing, stopVoiceRing } from "@/lib/voice-sample";
 import { getSpeechVoicePrefs, speakingGender } from "@/lib/ai-agent-voice";
-import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
-import { voiceTimelineMark } from "@/lib/ai-agent-voice-timeline";
+import { cleanForSpeech } from "@/lib/ai-agent-speak-style";
+import {
+  getActiveVoiceTraceId,
+  markVoicePerfEvent,
+  voiceTimelineMark,
+} from "@/lib/ai-agent-voice-timeline";
 import {
   classifyEchoDrop,
   ECHO_TAIL_MS as ECHO_TAIL_MS_SHARED,
@@ -21,10 +25,87 @@ export type VoiceRuntimeCallbacks = {
   onPhase?: (phase: MicPhase, detail?: string) => void;
   onWake?: (followOn?: string) => void;
   onUtterance?: (text: string) => void;
+  onInterim?: (text: string) => void;
   onError?: (code: string, message: string) => void;
   onNeedUnlock?: (needed: boolean) => void;
   matchWake?: (raw: string) => { hit: boolean; followOn?: string };
+  checkUtteranceComplete?: (text: string) => Promise<boolean>;
 };
+
+let _configuredSilenceMs = 550;
+export function getSilenceTimeoutMs(): number {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("ai_agent_silence_ms") : null;
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 3000) return parsed;
+  } catch { /* ignore */ }
+  return _configuredSilenceMs;
+}
+export function setSilenceTimeoutMs(ms: number): void {
+  const clamped = Math.min(3000, Math.max(300, Math.round(ms)));
+  _configuredSilenceMs = clamped;
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem("ai_agent_silence_ms", String(clamped));
+  } catch { /* ignore */ }
+}
+
+let _pendingCompletenessAbort: AbortController | null = null;
+export function cancelPendingCompletenessCheck(): void {
+  if (_pendingCompletenessAbort) {
+    try { _pendingCompletenessAbort.abort(); } catch { /* ignore */ }
+    _pendingCompletenessAbort = null;
+  }
+}
+
+export async function defaultCheckUtteranceComplete(
+  text: string,
+  externalSignal?: AbortSignal,
+): Promise<boolean> {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  cancelPendingCompletenessCheck();
+  const ctrl = new AbortController();
+  _pendingCompletenessAbort = ctrl;
+  const onExt = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) ctrl.abort();
+    else externalSignal.addEventListener("abort", onExt, { once: true });
+  }
+  const timer = setTimeout(() => ctrl.abort(), 1000);
+  markVoicePerfEvent("completeness_start");
+  try {
+    const r = await fetch(`${BASE}/api/agent/check-utterance-complete`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Trace-Id": getActiveVoiceTraceId(),
+      },
+      credentials: "include",
+      body: JSON.stringify({ text: t }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return true;
+    const d = await r.json().catch(() => null);
+    return typeof d?.complete === "boolean" ? d.complete : true;
+  } catch {
+    return true;
+  } finally {
+    markVoicePerfEvent("completeness_end");
+    clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExt);
+    if (_pendingCompletenessAbort === ctrl) _pendingCompletenessAbort = null;
+  }
+}
+
+export function mergeTranscriptFragments(prev: string, next: string): string {
+  const a = String(prev || "").trim();
+  const b = String(next || "").trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.toLowerCase() === b.toLowerCase() || a.toLowerCase().endsWith(b.toLowerCase())) return a;
+  if (b.toLowerCase().startsWith(a.toLowerCase())) return b;
+  return `${a} ${b}`.replace(/\s+/g, " ").trim();
+}
 
 const ECHO_TAIL_MS = ECHO_TAIL_MS_SHARED;
 const BASE = typeof import.meta !== "undefined"
@@ -323,21 +404,25 @@ export function getEchoGuardState() {
 
 let _degradedNoticeShown = false;
 
-/** Only fixed UI phrases — never cache amounts or personal data. */
-const TTS_CACHEABLE_RE =
-  /^(opening\s+vendors|opening\s+customers|ready|listening|i'?m\s+here|hi(?:\s+[\p{L}][\p{L}\p{M}'’-]{0,39})?[, ]+i'?m\s+(?:here|listening)|hi[, ]+[\p{L}][\p{L}\p{M}'’ -]{0,39}\s+here\.?|i'?m\s+here\.\s+what\s+should\s+i\s+do\??|i'?m\s+listening\.?|no\s+command\s+received\.\s+shutting\s+down\s+myself\.?|okay[,.]?\s*stopped|done|went\s+back|please\s+try\s+again|i\s+didn'?t\s+quite\s+get\s+that.*)$/iu;
+/** Only the immediate wake acknowledgement "Ready" is cached — never cache answers or personal data. */
+const TTS_CACHEABLE_RE = /^(?:ready)$/i;
 
-/** Fixed wake greeting phrase (pre-synthesized at warm-up). */
-let _wakeGreetingPhrase = "Hi, I'm here.";
+/** Configured wake greeting phrase. */
+let _wakeGreetingPhrase = "Ready";
 
 export function getWakeGreetingPhrase(): string {
   return _wakeGreetingPhrase;
 }
 
-/** Set the fixed wake phrase and pre-fetch TTS into the in-memory cache (no play). */
-export async function prepareWakeGreeting(phrase: string): Promise<boolean> {
-  const clean = String(phrase || "").trim() || "Hi, I'm here.";
+/** Pre-fetch and cache the immediate wake acknowledgement if configured (no play). */
+export async function prepareWakeGreeting(phrase = "Ready"): Promise<boolean> {
+  const clean = String(phrase || "").trim();
   _wakeGreetingPhrase = clean;
+  if (!clean) return false;
+  if (_preferBrowserTts) {
+    try { window.speechSynthesis?.getVoices(); } catch { /* ignore */ }
+    return typeof window !== "undefined" && Boolean(window.speechSynthesis);
+  }
   if (!_unlocked) {
     // Still cache via fetch so first unlock play is instant
   }
@@ -374,6 +459,11 @@ function mayCacheTtsPhrase(text: string): boolean {
 
 const _gatewayPlayedMessageIds = new Set<string>();
 const _pinnedVoiceByMessageId = new Map<string, SpeechSynthesisVoice | null>();
+let _preferBrowserTts = false;
+
+export function setPreferBrowserTts(prefer: boolean): void {
+  _preferBrowserTts = prefer;
+}
 
 export function hasGatewayAudioPlayedForMessage(messageId?: string): boolean {
   return Boolean(messageId && _gatewayPlayedMessageIds.has(messageId));
@@ -392,30 +482,20 @@ export function resetVoiceRuntimeForTests(): void {
  */
 export function splitForSpeech(text: string): string[] {
   const t = String(text || "").replace(/\s+/g, " ").trim();
-  // Voice is made per clip, and a clip can't play until it is fully made: keep the FIRST clip
-  // short (one short sentence or clause) so Veda starts talking quickly; the rest is prepared
-  // while she speaks.
-  if (t.length <= 60) return t ? [t] : [];
-  const sentences = t.split(/(?<=[.!?;:])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
-  const first = sentences[0] || t;
-  if (first.length > 80) {
-    const cut = first.slice(25, 80).search(/[,—–]\s|\s(?:and|but|so|which|because)\s/);
-    if (cut >= 0) {
-      const at = 25 + cut + 1;
-      sentences.splice(0, 1, first.slice(0, at).trim(), first.slice(at).trim());
-    }
-  }
+  if (!t) return [];
+  // Short/medium replies stay a single TTS request (backend synthesizes chunks in parallel).
+  if (t.length <= 220) return [t];
+  const sentences = t.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
   if (sentences.length < 2) return [t];
-  const out: string[] = [];
-  let cur = "";
-  for (const s of sentences) {
-    const limit = out.length === 0 ? 60 : 220;
-    if (!cur) cur = s;
-    else if ((cur + " " + s).length <= limit) cur = `${cur} ${s}`;
-    else { out.push(cur); cur = s; }
+  // First natural sentence (>= 35 chars) plays ASAP; remaining sentences coalesce into one tail clip.
+  let first = sentences[0];
+  let idx = 1;
+  while (first.length < 35 && idx < sentences.length - 1) {
+    first = `${first} ${sentences[idx]}`.trim();
+    idx += 1;
   }
-  if (cur) out.push(cur);
-  return out;
+  const rest = sentences.slice(idx).join(" ").trim();
+  return rest ? [first, rest] : [first];
 }
 
 async function speakViaGateway(text: string, signal: AbortSignal, messageId?: string): Promise<boolean> {
@@ -441,29 +521,70 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       }
       const audio = new Audio(src);
       _gatewayAudio = audio;
+      let done = false;
+      let startWatchdog: ReturnType<typeof setTimeout> | null = null;
+      let playWatchdog: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
+        if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
+        if (playWatchdog) { clearTimeout(playWatchdog); playWatchdog = null; }
+        setSpeakingFlag(false);
         if (_gatewayAudio === audio) _gatewayAudio = null;
       };
+      const finishOk = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve();
+      };
+      const finishErr = (err: Error) => {
+        if (done) return;
+        done = true;
+        try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
+        cleanup();
+        reject(err);
+      };
+      // If browser never fires play/ended/error within bounds, reset state cleanly instead of hanging Speaking
+      startWatchdog = setTimeout(() => {
+        if (!done) {
+          voiceTimelineMark("tts_play_watchdog_timeout");
+          finishErr(new Error("audio play timeout"));
+        }
+      }, 6000);
       audio.onplay = () => {
         if (signal.aborted) {
           try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
-          cleanup();
-          resolve();
+          finishOk();
           return;
         }
+        if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
+        if (playWatchdog) clearTimeout(playWatchdog);
+        playWatchdog = setTimeout(() => {
+          if (!done) {
+            voiceTimelineMark("tts_ended_watchdog_reset");
+            finishOk();
+          }
+        }, 25_000);
+        setSpeakingFlag(true);
         if (messageId) {
           if (_gatewayPlayedMessageIds.size > 200) _gatewayPlayedMessageIds.clear();
           _gatewayPlayedMessageIds.add(messageId);
         }
         voiceTimelineMark("tts_gateway_audio_play");
       };
-      audio.onplaying = () => voiceTimelineMark("tts_gateway_audio_playing");
-      audio.onended = () => { cleanup(); voiceTimelineMark("tts_gateway_audio_ended"); resolve(); };
-      audio.onerror = () => { cleanup(); reject(new Error("audio error")); };
+      audio.onplaying = () => {
+        setSpeakingFlag(true);
+        markVoicePerfEvent("audio_play_start");
+        voiceTimelineMark("tts_gateway_audio_playing");
+      };
+      audio.onended = () => {
+        markVoicePerfEvent("audio_chunk_end");
+        voiceTimelineMark("tts_gateway_audio_ended");
+        finishOk();
+      };
+      audio.onerror = () => { finishErr(new Error("audio error")); };
       signal.addEventListener("abort", () => {
         try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
-        cleanup();
-        resolve();
+        finishOk();
       }, { once: true });
       void audio.play().catch((err) => {
         voiceTimelineMark("tts_gateway_play_reject", { name: err?.name, message: err?.message });
@@ -471,8 +592,7 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
           _needUnlockUi = true;
           _callbacks.onNeedUnlock?.(true);
         }
-        cleanup();
-        reject(err);
+        finishErr(err instanceof Error ? err : new Error(String(err)));
       });
     });
   };
@@ -494,16 +614,23 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       signal.addEventListener("abort", onAbortClips, { once: true });
       const clip = async (part: string): Promise<string> => {
         const timer = setTimeout(() => clipAbort.abort(), 20_000);
+        markVoicePerfEvent("tts_req");
         try {
           const res = await fetch(`${BASE}/api/agent/speak`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Trace-Id": getActiveVoiceTraceId(),
+            },
             credentials: "include",
             body: JSON.stringify({ text: part, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
             signal: clipAbort.signal,
           });
           const d = await res.json().catch(() => ({} as any));
-          if (res.ok && d?.audio) return `data:${d.mimeType || "audio/wav"};base64,${d.audio}`;
+          if (res.ok && d?.audio) {
+            markVoicePerfEvent("tts_first_audio");
+            return `data:${d.mimeType || "audio/wav"};base64,${d.audio}`;
+          }
           if ((res.ok && d?.silent) || res.status === 400 || res.status === 422) return "";
           throw Object.assign(new Error(d?.reason || d?.code || `http ${res.status}`), { reason: d?.reason, status: res.status });
         } finally {
@@ -538,10 +665,14 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
     const onSigAbort = () => gwAbort.abort();
     signal.addEventListener("abort", onSigAbort, { once: true });
     let r: Response;
+    markVoicePerfEvent("tts_req");
     try {
       r = await fetch(`${BASE}/api/agent/speak`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Trace-Id": getActiveVoiceTraceId(),
+        },
         credentials: "include",
         body: JSON.stringify({ text, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
         signal: gwAbort.signal,
@@ -551,6 +682,11 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       signal.removeEventListener("abort", onSigAbort);
     }
     const data = await r.json().catch(() => ({} as any));
+    if (r.ok && data?.provider === "browser") {
+      setPreferBrowserTts(true);
+      return false;
+    }
+    if (r.ok && data?.audio) markVoicePerfEvent("tts_first_audio");
     // Silent success or 400/422 non-playable chunk — never fall back to browser
     if ((r.ok && data?.silent) || r.status === 400 || r.status === 422) {
       voiceTimelineMark(r.ok ? "tts_gateway_silent" : "tts_gateway_skip_4xx", {
@@ -690,11 +826,15 @@ function speakViaBrowser(text: string, signal: AbortSignal, messageId?: string):
         if (pinnedVoice) utt.voice = pinnedVoice;
         utt.rate = 1.0;
         utt.pitch = 1.05;
-        utt.onstart = () => voiceTimelineMark("tts_browser_onstart", { voice: _cachedVoice?.name || "default" });
+        utt.onstart = () => {
+          setSpeakingFlag(true);
+          voiceTimelineMark("tts_browser_onstart", { voice: _cachedVoice?.name || "default" });
+        };
         utt.onend = () => speakNext();
         utt.onerror = (ev) => {
           if (settled) return;
           settled = true;
+          setSpeakingFlag(false);
           clearTimeout(watchdog);
           signal.removeEventListener("abort", onAbort);
           voiceTimelineMark("tts_browser_onerror", { error: String((ev as any)?.error || "unknown") });
@@ -711,11 +851,40 @@ function speakViaBrowser(text: string, signal: AbortSignal, messageId?: string):
   });
 }
 
+/** Pre-synthesize a speech phrase into the TTS cache so playback starts without HTTP wait. */
+export function prefetchSpeech(rawText: string): void {
+  if (_preferBrowserTts) return;
+  const clean = cleanForSpeech(rawText).slice(0, 600);
+  if (!clean || Date.now() < _gatewayCooldownUntil || typeof fetch === "undefined") return;
+  const prefs = getSpeechVoicePrefs(
+    typeof navigator !== "undefined" ? navigator.language : "en",
+    (() => { try { return localStorage.getItem("vedaSpeechLang"); } catch { return null; } })(),
+  );
+  const cacheKey = `${prefs.ttsVoice}:${clean}`;
+  if (_ttsAudioCache.has(cacheKey)) return;
+  void fetch(`${BASE}/api/agent/speak`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Trace-Id": getActiveVoiceTraceId(),
+    },
+    credentials: "include",
+    body: JSON.stringify({ text: clean, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
+  })
+    .then((r) => (r.ok ? r.json().catch(() => null) : null))
+    .then((data) => {
+      if (data?.audio && mayCacheTtsPhrase(clean) && _ttsAudioCache.size < 40) {
+        _ttsAudioCache.set(cacheKey, `data:${data.mimeType || "audio/wav"};base64,${data.audio}`);
+      }
+    })
+    .catch(() => undefined);
+}
+
 /**
  * Singleton speak — promise resolves on real end; always resets speaking flags in finally.
  */
 export async function speakText(text: string, opts?: { signal?: AbortSignal; messageId?: string }): Promise<void> {
-  const clean = humanizeForSpeech(text).slice(0, 600);
+  const clean = cleanForSpeech(text).slice(0, 600);
   if (!clean) return;
   if (opts?.signal?.aborted) return;
 
@@ -739,7 +908,7 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
 
   const prevPhase = _phase;
   setPhase("SPEAKING");
-  setSpeakingFlag(true);
+  // Do NOT setSpeakingFlag(true) prematurely — real audio play/playing events drive the Speaking UI indicator.
   _lastSpoken = clean;
   _lastSpokenAt = Date.now();
   voiceTimelineMark("tts_speak_start", { textPreview: clean.slice(0, 60) });
@@ -750,14 +919,28 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
       await unlockVoiceAudio("speak_attempt").catch(() => false);
       if (myGen !== _speakGen || localAbort.signal.aborted) return;
     }
+    if (_preferBrowserTts) {
+      voiceTimelineMark("tts_speak_used_browser_configured", { messageId: opts?.messageId });
+      await speakViaBrowser(clean, localAbort.signal, opts?.messageId);
+      return;
+    }
     const gatewayOk = await speakViaGateway(clean, localAbort.signal, opts?.messageId);
     if (myGen !== _speakGen || localAbort.signal.aborted) return;
     if (gatewayOk) {
       voiceTimelineMark("tts_speak_used_gateway");
       return;
     }
-    // One voice only: never fall back to the browser's (different) speech voice.
-    // If Veda's voice is unavailable, the reply is shown as text.
+    // Gateway TTS unavailable or browser provider configured -> speak via device speechSynthesis
+    if (_preferBrowserTts || !hasGatewayAudioPlayedForMessage(opts?.messageId)) {
+      voiceTimelineMark(_preferBrowserTts ? "tts_speak_used_browser_configured" : "tts_gateway_fallback_browser", { messageId: opts?.messageId });
+      if (!_preferBrowserTts) markTtsDegraded(true);
+      try {
+        await speakViaBrowser(clean, localAbort.signal, opts?.messageId);
+        return;
+      } catch {
+        // Fall through to text notice if browser TTS also blocked/unavailable
+      }
+    }
     voiceTimelineMark("tts_gateway_unavailable_text_only", { messageId: opts?.messageId });
     if (!_unlocked) {
       _pendingSpeak = clean;
@@ -776,12 +959,11 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
       setSpeakingFlag(false);
       voiceTimelineMark("flag_isSpeakingTts", { value: false, via: "speak_finally" });
       voiceTimelineMark("tts_speak_end");
-      // Resume mic after echo tail. Never restore THINKING — that freezes the UI as
-      // "Processing…" and blocks SpeechRecognition restarts (mic network error loops).
+      // Resume mic after echo tail — always recover mic on error when runtime/session was desired.
       setTimeout(() => {
         if (_isSpeaking || _ttsAbort || myGen !== _speakGen) return;
         void prevPhase;
-        if (wantRec || _sessionActive) {
+        if (wantRec || _sessionActive || _recDesired) {
           _recDesired = true;
           setPhase(_sessionActive ? "LISTENING" : "IDLE", "after_tts");
           ensureRecognition();
@@ -846,32 +1028,57 @@ function ensureRecognition() {
     startVoiceRing();
     let buf = "";
     let lastFinalAt = 0;
+    let extendedOnce = false;
+    let lastCheckedText = "";
+    let speculativeCheck: { text: string; promise: Promise<boolean> } | null = null;
 
-    const flushUtterance = () => {
+    const flushUtterance = async () => {
       const text = buf.trim();
-      buf = "";
-      const dropReason = text ? classifyTranscriptEcho(text) : null;
-      if (!text || dropReason) {
-        if (text && dropReason) {
-          voiceTimelineMark("transcript_dropped", { reason: dropReason, text: text.slice(0, 80) });
-        }
+      if (!text) return;
+      const dropReason = classifyTranscriptEcho(text);
+      if (dropReason) {
+        buf = "";
+        extendedOnce = false;
+        lastCheckedText = "";
+        speculativeCheck = null;
+        voiceTimelineMark("transcript_dropped", { reason: dropReason, text: text.slice(0, 80) });
         return;
       }
       const match = (_callbacks.matchWake || defaultMatchWake)(text);
+      if (_sessionActive && !extendedOnce && !match.hit && lastCheckedText !== text) {
+        lastCheckedText = text;
+        const checker = _callbacks.checkUtteranceComplete || defaultCheckUtteranceComplete;
+        const complete = speculativeCheck && speculativeCheck.text === text
+          ? await speculativeCheck.promise
+          : await checker(text);
+        speculativeCheck = null;
+        // Only extend if speaker hasn't added new text and timer expired once
+        if (!complete && buf.trim() === text) {
+          extendedOnce = true;
+          _silenceTimer = setTimeout(() => {
+            _silenceTimer = null;
+            void flushUtterance();
+          }, 750);
+          return;
+        }
+      }
+      buf = "";
+      extendedOnce = false;
+      lastCheckedText = "";
+      speculativeCheck = null;
       if (!_sessionActive) {
         if (!match.hit) return;
         voiceTimelineMark("wake_match", { transcript: text.slice(0, 80), followOn: match.followOn || null });
         _sessionActive = true;
         playWakeChime();
-        setPhase("LISTENING", "wake");
-        _callbacks.onWake?.(match.followOn);
-        if (match.followOn) {
-          setPhase("THINKING", "wake_with_command");
+        setPhase(match.followOn ? "THINKING" : "LISTENING", match.followOn ? "wake_with_command" : "wake");
+        if (_callbacks.onWake) {
+          _callbacks.onWake(match.followOn);
+        } else if (match.followOn) {
           _callbacks.onUtterance?.(match.followOn);
         }
         return;
       }
-      // Session: wake again with follow-on, or bare wake = re-ack, or plain command
       if (match.hit && match.followOn) {
         playWakeChime();
         setPhase("THINKING", "wake_command");
@@ -930,24 +1137,32 @@ function ensureRecognition() {
         }
         voiceTimelineMark("sr_result", { text: text.slice(0, 80), isFinal: Boolean(res.isFinal), phase: _phase, wakeOnly });
         _lastHeardAt = Date.now();
+        extendedOnce = false;
+        cancelPendingCompletenessCheck();
+        if (_silenceTimer) { clearTimeout(_silenceTimer); _silenceTimer = null; }
+        const livePreview = mergeTranscriptFragments(buf, text);
+        if (livePreview && _sessionActive) _callbacks.onInterim?.(livePreview);
         if (res.isFinal || (wakeOnly && text.length <= 32)) {
-          // Wake-only: accept strong interim so short "veda" is not lost waiting for final
           if (res.isFinal) {
-            buf = `${buf} ${text}`.replace(/\s+/g, " ").trim();
+            buf = mergeTranscriptFragments(buf, text);
           } else if (wakeOnly) {
             buf = text;
           } else {
             continue;
           }
           lastFinalAt = Date.now();
-          if (_silenceTimer) clearTimeout(_silenceTimer);
-          // Faster flush for bare wake so "veda" alone feels as snappy as "hey veda"
-          // The browser only marks a result final after its own end-of-speech pause, so a short
-          // extra wait (to join a split sentence) is enough; 500 ms made every turn feel slow.
-          const delay = wakeOnly ? 180 : 250;
+          const delay = wakeOnly ? 160 : (_sessionActive ? getSilenceTimeoutMs() : 320);
+          const snapText = buf.trim();
+          const snapMatch = (_callbacks.matchWake || defaultMatchWake)(snapText);
+          if (_sessionActive && res.isFinal && !wakeOnly && !snapMatch.hit && snapText) {
+            const checker = _callbacks.checkUtteranceComplete || defaultCheckUtteranceComplete;
+            speculativeCheck = { text: snapText, promise: checker(snapText) };
+          } else {
+            speculativeCheck = null;
+          }
           _silenceTimer = setTimeout(() => {
             _silenceTimer = null;
-            if (Date.now() - lastFinalAt >= (wakeOnly ? 120 : 220)) flushUtterance();
+            if (Date.now() - lastFinalAt >= Math.max(120, delay - 50)) void flushUtterance();
           }, delay);
         }
       }
@@ -1074,16 +1289,20 @@ export function isSpeakingNow(): boolean {
   return _isSpeaking;
 }
 
-/** Warm agent + TTS endpoints; returns ready flag. */
-export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promise<{ agent: boolean; tts: boolean; wakeGreeting: boolean }> {
+/** Warm application connectivity & wake-greeting audio cache (distinguished from model inference warm check). */
+export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promise<{
+  agent: boolean;
+  tts: boolean;
+  wakeGreeting: boolean;
+  appWarmOnly: boolean;
+}> {
   voiceTimelineMark("warmup_start");
-  const out = { agent: false, tts: false, wakeGreeting: false };
+  const out = { agent: false, tts: false, wakeGreeting: false, appWarmOnly: true };
   try {
     const h = await fetch(`${BASE}/healthz`, { credentials: "include" });
     out.agent = h.ok;
   } catch { /* ignore */ }
   try {
-    // Warm probe only — real word, never play audio, never punctuation-only
     const r = await fetch(`${BASE}/api/agent/speak`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1091,20 +1310,22 @@ export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promi
       body: JSON.stringify({ text: "Ready", language: "en" }),
     });
     const data = await r.json().catch(() => ({} as any));
-    out.tts = r.ok && (Boolean(data?.audio) || data?.silent === true);
+    if (data?.provider === "browser") {
+      setPreferBrowserTts(true);
+      out.tts = typeof window !== "undefined" && Boolean(window.speechSynthesis);
+    } else {
+      out.tts = r.ok && (Boolean(data?.audio) || data?.silent === true);
+    }
     if (!r.ok && (data?.reason === "circuit_open" || r.status === 502 || r.status === 503)) {
       markTtsDegraded(true);
     }
-    // Intentionally do not play the warm audio
   } catch { /* ignore */ }
-  // Pre-synthesize fixed wake greeting into memory (play later via speakText)
   try {
     out.wakeGreeting = await prepareWakeGreeting(opts?.wakeGreeting || _wakeGreetingPhrase);
   } catch { /* ignore */ }
-  // Tiny LLM warm (non-streaming short chat) — soft fail
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
+    const t = setTimeout(() => ctrl.abort(), 3000);
     await fetch(`${BASE}/api/agent/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

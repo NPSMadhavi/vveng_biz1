@@ -31,11 +31,39 @@ function termsDays(pt: string | null): number {
   return 30;
 }
 
+export async function resolveCompanyCurrency(companyId: number): Promise<string | undefined> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT UPPER(COALESCE(to_jsonb(c)->>'base_currency', '')) AS currency, UPPER(COALESCE(country, '')) AS country
+       FROM companies c WHERE c.id = $1 LIMIT 1`,
+      [companyId],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    if (row.currency && /^[A-Z]{3}$/.test(row.currency)) return row.currency;
+    const map: Record<string, string> = {
+      SG: "SGD",
+      SINGAPORE: "SGD",
+      IN: "INR",
+      INDIA: "INR",
+      MY: "MYR",
+      MALAYSIA: "MYR",
+      US: "USD",
+      GB: "GBP",
+      AU: "AUD",
+    };
+    return map[row.country] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Shared AR aging by customer for a company (optional name filter). */
 export async function computeCustomerReceivables(
   companyId: number,
   opts?: { asOf?: string; customerName?: string },
-): Promise<{ asOf: string; customers: CustomerArBucket[]; totals: Omit<CustomerArBucket, "customerName" | "salesPerson" | "invoices"> }> {
+): Promise<{ asOf: string; currency?: string; customers: CustomerArBucket[]; totals: Omit<CustomerArBucket, "customerName" | "salesPerson" | "invoices"> }> {
+  const currency = await resolveCompanyCurrency(companyId);
   const asOf = opts?.asOf || new Date().toISOString().split("T")[0];
   const asOfMs = new Date(asOf + "T00:00:00").getTime();
 
@@ -110,6 +138,7 @@ export async function computeCustomerReceivables(
 
   return {
     asOf,
+    currency,
     customers,
     totals: {
       current: +totals.current.toFixed(2),
@@ -131,6 +160,9 @@ export async function customerReceivablesForName(companyId: number, customerName
   // Prefer exact (case-insensitive) then first ranked
   const exact = report.customers.find((c) => c.customerName.toLowerCase() === customerName.trim().toLowerCase());
   const hit = exact || report.customers[0];
-  const spoken = `${hit.customerName} owes SGD ${hit.total.toFixed(2)}`;
-  return { found: true as const, asOf: report.asOf, query: customerName, customer: hit, spoken };
+  const currency = report.currency || "";
+  const spoken = currency
+    ? `${hit.customerName} owes ${currency} ${hit.total.toFixed(2)}`
+    : `${hit.customerName} owes ${hit.total.toFixed(2)}`;
+  return { found: true as const, asOf: report.asOf, currency: currency || undefined, query: customerName, customer: hit, spoken };
 }

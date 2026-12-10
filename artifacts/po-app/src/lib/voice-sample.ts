@@ -135,18 +135,57 @@ function speechLevel(x: Float32Array): number {
 
 let ringChunks: Float32Array[] = [];
 let ringSamples = 0;
-let ringProcessor: ScriptProcessorNode | null = null;
+let ringProcessor: AudioNode | null = null;
 let ringSource: MediaStreamAudioSourceNode | null = null;
 let ringCtx: AudioContext | null = null;
 let ringStream: MediaStream | null = null;
 let ringRate = 16000;
+let ringActive = false;
+let ringPollTimer: ReturnType<typeof setInterval> | null = null;
 const RING_SECONDS = 4;
 
-/** Keep the last few seconds of microphone audio while voice listening is on. */
+function pushRingSamples(data: Float32Array): void {
+  ringChunks.push(data);
+  ringSamples += data.length;
+  while (ringSamples > ringRate * RING_SECONDS && ringChunks.length > 1) {
+    ringSamples -= ringChunks[0].length;
+    ringChunks.shift();
+  }
+}
+
+const WORKLET_CODE = `
+class VedaRingProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buf = new Float32Array(2048);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const ch = inputs && inputs[0] && inputs[0][0];
+    if (!ch || !ch.length) return true;
+    let idx = 0;
+    while (idx < ch.length) {
+      const take = Math.min(this._buf.length - this._offset, ch.length - idx);
+      this._buf.set(ch.subarray(idx, idx + take), this._offset);
+      this._offset += take;
+      idx += take;
+      if (this._offset >= this._buf.length) {
+        this.port.postMessage(this._buf.slice());
+        this._offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("veda-ring-processor", VedaRingProcessor);
+`;
+
+/** Keep the last few seconds of microphone audio via AudioWorklet (with AnalyserNode fallback). */
 export function startVoiceRing(): void {
-  if (ringProcessor || typeof navigator === "undefined" || !navigator.mediaDevices) return;
-  void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-    if (ringProcessor) {
+  if (ringActive || typeof navigator === "undefined" || !navigator.mediaDevices) return;
+  ringActive = true;
+  void navigator.mediaDevices.getUserMedia({ audio: true }).then(async (stream) => {
+    if (!ringActive) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -155,25 +194,52 @@ export function startVoiceRing(): void {
     ringRate = ringCtx.sampleRate || 16000;
     if (ringCtx.state === "suspended") void ringCtx.resume().catch(() => undefined);
     ringSource = ringCtx.createMediaStreamSource(stream);
-    ringProcessor = ringCtx.createScriptProcessor(4096, 1, 1);
-    ringProcessor.onaudioprocess = (event) => {
-      const data = new Float32Array(event.inputBuffer.getChannelData(0));
-      ringChunks.push(data);
-      ringSamples += data.length;
-      while (ringSamples > ringRate * RING_SECONDS && ringChunks.length > 1) {
-        ringSamples -= ringChunks[0].length;
-        ringChunks.shift();
-      }
-    };
     const mute = ringCtx.createGain();
     mute.gain.value = 0;
-    ringSource.connect(ringProcessor);
-    ringProcessor.connect(mute);
+
+    if (typeof AudioWorkletNode !== "undefined" && ringCtx.audioWorklet) {
+      try {
+        const blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+        try {
+          await ringCtx.audioWorklet.addModule(blobUrl);
+        } finally {
+          URL.revokeObjectURL(blobUrl);
+        }
+        if (!ringActive || !ringCtx || !ringSource) return;
+        const worklet = new AudioWorkletNode(ringCtx, "veda-ring-processor");
+        worklet.port.onmessage = (event) => {
+          if (event.data instanceof Float32Array) pushRingSamples(event.data);
+        };
+        ringProcessor = worklet;
+        ringSource.connect(worklet);
+        worklet.connect(mute);
+        mute.connect(ringCtx.destination);
+        return;
+      } catch {
+        // Fall through to AnalyserNode polling if CSP blocks blob: worklet module
+      }
+    }
+
+    const analyser = ringCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    const frame = new Float32Array(analyser.fftSize);
+    ringProcessor = analyser;
+    ringSource.connect(analyser);
+    analyser.connect(mute);
     mute.connect(ringCtx.destination);
-  }).catch(() => undefined);
+    ringPollTimer = setInterval(() => {
+      if (!ringActive) return;
+      analyser.getFloatTimeDomainData(frame);
+      pushRingSamples(new Float32Array(frame));
+    }, Math.round((analyser.fftSize / ringRate) * 1000));
+  }).catch(() => {
+    ringActive = false;
+  });
 }
 
 export function stopVoiceRing(): void {
+  ringActive = false;
+  if (ringPollTimer) { clearInterval(ringPollTimer); ringPollTimer = null; }
   try { ringProcessor?.disconnect(); } catch { /* ignore */ }
   try { ringSource?.disconnect(); } catch { /* ignore */ }
   ringStream?.getTracks().forEach((track) => track.stop());

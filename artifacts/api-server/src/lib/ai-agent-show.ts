@@ -10,29 +10,11 @@ const ENTITY_PAGES: Record<string, [string, string]> = {
   sales_orders: ["/sales-orders", "Sales Orders"],
   purchase_orders: ["/purchase-orders", "Purchase Orders"],
   delivery_orders: ["/delivery-orders", "Delivery Orders"],
-  projects: ["/projects", "Projects"],
+  projects: ["/projects/organizations-sites", "Projects"],
   assets: ["/assets", "Fixed Assets"],
   licenses: ["/licenses", "Licenses"],
   stock_items: ["/stock", "Stock"],
   payroll_records: ["/payroll", "Payroll"],
-};
-
-const METRIC_PAGES: Record<string, [string, string]> = {
-  total_income: ["/dashboard", "Dashboard"],
-  total_expenses: ["/dashboard", "Dashboard"],
-  profit_loss: ["/dashboard", "Dashboard"],
-  receivables_outstanding: ["/dashboard", "Dashboard"],
-  payables_outstanding: ["/dashboard", "Dashboard"],
-  overdue_invoices: ["/invoices", "Invoices"],
-  gst_payable: ["/accounting/gst-f5", "GST F5"],
-  cash_balance: ["/accounting/bank-reconciliation", "Bank Reconciliation"],
-  payroll_total: ["/payroll", "Payroll"],
-};
-
-const SEARCH_TOOL_ENTITIES: Record<string, string> = {
-  searchCustomers: "customers", searchVendors: "vendors", searchInvoices: "invoices",
-  searchQuotations: "quotations", searchPurchaseOrders: "purchase_orders",
-  searchDeliveryOrders: "delivery_orders", searchStockItems: "stock_items", searchAssets: "assets",
 };
 
 const RECORD_ENTITIES = new Set(["employees", "customers", "vendors"]);
@@ -42,22 +24,17 @@ export function entityPage(entity: string): ShowTarget | null {
   return page ? { path: page[0], label: page[1] } : null;
 }
 
-export function metricPage(metric: string): ShowTarget | null {
-  const page = METRIC_PAGES[String(metric || "").trim().toLowerCase().replace(/[\s-]+/g, "_")];
-  return page ? { path: page[0], label: page[1] } : null;
-}
-
 /**
  * Target for one executed tool. "moved" means the tool already changed the screen itself,
  * so nothing more should be shown this turn.
+ *
+ * Financial metrics (queryMetric, getFinancialStats) and list/count tools never trigger
+ * automatic page navigation; navigation is controlled strictly by explicit model tool calls.
  */
-export function showForTool(name: string, args: any, result: any): ShowTarget | "moved" | null {
+export function showForTool(name: string, _args: any, result: any): ShowTarget | "moved" | null {
   if (!result || result.error || result.denied) return null;
   if (result._navigate || result._openRecord || result._openForm || result._openDirectoryForm
       || result._goBack || result._triggerEmail || result._closePanel) return "moved";
-  if (name === "queryMetric") return metricPage(args?.metric);
-  if (name === "getFinancialStats") return metricPage("profit_loss");
-  if (name === "countRecords" || name === "listRecords") return entityPage(String(result.entity || ""));
   if (name === "getRecord" || name === "searchRecords" || name === "searchEmployees") {
     const entity = String(result.entity || (name === "searchEmployees" ? "employees" : ""));
     const matches = Array.isArray(result.matches) ? result.matches : [];
@@ -67,8 +44,7 @@ export function showForTool(name: string, args: any, result: any): ShowTarget | 
     if (match && page && RECORD_ENTITIES.has(matchEntity) && Number.isInteger(Number(match.id))) {
       return { ...page, entity: matchEntity, id: Number(match.id), name: String(match.name || ""), label: String(match.name || page.label) };
     }
-    return matches.length > 1 ? page : null;
+    return null;
   }
-  const searched = SEARCH_TOOL_ENTITIES[name];
-  return searched ? entityPage(searched) : null;
+  return null;
 }

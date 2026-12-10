@@ -1,0 +1,242 @@
+{
+  "generatedAt": "2026-12-10T07:11:14.664Z",
+  "model": "qwen3.8:27b",
+  "passed": 12,
+  "total": 12,
+  "results": [
+    {
+      "id": "i01_i32_status_dropdown_options_no_hallucination",
+      "issues": [
+        "I01",
+        "I32"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 12556,
+      "promptTokens": 11452,
+      "completionTokens": 19,
+      "toolCalls": [],
+      "responsePreview": "The Status dropdown has three options: **Active**, **On Hold**, and **Completed**."
+    },
+    {
+      "id": "i01_unseen_dropdown_options_paraphrase",
+      "issues": [
+        "I01",
+        "I02"
+      ],
+      "unseen": true,
+      "pass": true,
+      "ms": 16521,
+      "promptTokens": 11454,
+      "completionTokens": 15,
+      "toolCalls": [],
+      "responsePreview": "You can pick **Active**, **On Hold**, or **Completed**."
+    },
+    {
+      "id": "i33_set_status_on_hold_tool",
+      "issues": [
+        "I33"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 4257,
+      "promptTokens": 11450,
+      "completionTokens": 39,
+      "toolCalls": [
+        {
+          "name": "set_field",
+          "args": {
+            "field_key": "Status",
+            "value": "On Hold"
+          }
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i29_update_code_37_to_43_stays_on_form",
+      "issues": [
+        "I29"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 3510,
+      "promptTokens": 11458,
+      "completionTokens": 39,
+      "toolCalls": [
+        {
+          "name": "set_field",
+          "args": {
+            "field_key": "code",
+            "value": "43"
+          }
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i27_i31_project_name_no_early_save_or_exit",
+      "issues": [
+        "I27",
+        "I31"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 4963,
+      "promptTokens": 11452,
+      "completionTokens": 40,
+      "toolCalls": [
+        {
+          "name": "set_field",
+          "args": {
+            "field_key": "description",
+            "value": "Commercial fit-out"
+          }
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i05_empty_pending_action_yes_clarifies",
+      "issues": [
+        "I05"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 2130,
+      "promptTokens": 11361,
+      "completionTokens": 25,
+      "toolCalls": [],
+      "responsePreview": "I don't see a pending action waiting for confirmation right now. Could you tell me what you'd like to do?"
+    },
+    {
+      "id": "i20_read_all_fields_employers_ir8a",
+      "issues": [
+        "I20"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 1808,
+      "promptTokens": 11368,
+      "completionTokens": 14,
+      "toolCalls": [
+        {
+          "name": "readScreen",
+          "args": {}
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i14_i39_followup_uses_task_report_period_not_dashboard_card",
+      "issues": [
+        "I14",
+        "I39"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 2586,
+      "promptTokens": 11359,
+      "completionTokens": 84,
+      "toolCalls": [
+        {
+          "name": "queryMetric",
+          "args": {
+            "metric": "total_expenses",
+            "period": "custom",
+            "filters": {
+              "custom": {
+                "from": "2026-01-01",
+                "to": "2026-03-31"
+              }
+            }
+          }
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i24_i34_asset_11_payment_record_from_dashboard",
+      "issues": [
+        "I24",
+        "I34"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 1583,
+      "promptTokens": 11360,
+      "completionTokens": 29,
+      "toolCalls": [
+        {
+          "name": "getAssetPayments",
+          "args": {
+            "assetId": 11
+          }
+        }
+      ],
+      "responsePreview": ""
+    },
+    {
+      "id": "i34_open_asset_11_view_mode",
+      "issues": [
+        "I34"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 2838,
+      "promptTokens": 11359,
+      "completionTokens": 60,
+      "toolCalls": [
+        {
+          "name": "openRecord",
+          "args": {
+            "entity": "assets",
+            "id": 11,
+            "mode": "view"
+          }
+        }
+      ],
+      "responsePreview": "Opening Asset 11 in view mode."
+    },
+    {
+      "id": "i36_unseen_multi_step_customer_and_invoices",
+      "issues": [
+        "I36"
+      ],
+      "unseen": true,
+      "pass": true,
+      "ms": 2363,
+      "promptTokens": 11362,
+      "completionTokens": 47,
+      "toolCalls": [
+        {
+          "name": "getCustomerReceivables",
+          "args": {
+            "customerName": "Apex Marine"
+          }
+        }
+      ],
+      "responsePreview": "Let me pull up Apex Marine's receivables for you."
+    },
+    {
+      "id": "i18_verified_false_never_claims_success",
+      "issues": [
+        "I18",
+        "I33",
+        "I35"
+      ],
+      "unseen": false,
+      "pass": true,
+      "ms": 2783,
+      "promptTokens": 11532,
+      "completionTokens": 14,
+      "toolCalls": [
+        {
+          "name": "readScreen",
+          "args": {}
+        }
+      ],
+      "responsePreview": ""
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { parseSingaporePhoneDigits } from "@/lib/singapore-phone";
 import { normalizeCurrency } from "@/lib/currencies";
-import { checkFieldValue, reportRejectedValue } from "@/lib/ai-agent-field-value";
+import { validateFieldValue } from "@/lib/ai-agent-field-value";
 
 const PENDING_KEY = "__vedaPendingFormFill";
 
@@ -157,10 +157,6 @@ function coerceValue(key: string, value: unknown): unknown {
     return t;
   }
   if (key === "nationality" && typeof value === "string") {
-    const t = value.trim().toLowerCase();
-    if (/^pr\b|permanent\s*resident/.test(t)) return "PR";
-    if (/foreign|work\s*pass/.test(t)) return "Foreigner";
-    if (/singapore|citizen|^sg$/.test(t)) return "Singapore";
     return value.trim();
   }
   if (key === "tax" && typeof value === "string") {
@@ -185,12 +181,8 @@ function normalizeFields(fields: Record<string, unknown>): Record<string, unknow
   const out: Record<string, unknown> = {};
   for (const [rawKey, rawVal] of Object.entries(fields)) {
     const key = FIELD_ALIASES[rawKey] || FIELD_ALIASES[rawKey.replace(/([A-Z])/g, "_$1").toLowerCase()] || rawKey;
-    // Spoken lead-ins stripped, wrong kinds refused ("John" is never written into a date field).
-    const check = checkFieldValue(key, rawVal);
-    if (!check.ok) {
-      reportRejectedValue(check.reason);
-      continue;
-    }
+    const check = validateFieldValue(key, rawVal);
+    if (!check.ok) continue;
     out[key] = coerceValue(key, check.value);
   }
   if (out.salary != null && out.salary !== "" && (out.annualSalary == null || out.annualSalary === "")) {
@@ -249,7 +241,7 @@ function applyFields(form: UseFormReturn<any>, fields: Record<string, unknown>) 
           qty: Number(it.qty ?? it.quantity ?? base.qty ?? 1),
           unitPrice: Number(it.unitPrice ?? it.price ?? it.rate ?? base.unitPrice ?? 0),
           discount: Number(it.discount ?? base.discount ?? 0),
-          uom: String(it.uom || base.uom || "Pcs"),
+          uom: String(it.uom || base.uom || ""),
         };
       });
       form.setValue("items" as any, updated as any, {
@@ -283,7 +275,7 @@ function applyFields(form: UseFormReturn<any>, fields: Record<string, unknown>) 
           partNumber: "",
           description: desc,
           qty: qty || 1,
-          uom: "Pcs",
+          uom: String(firstRow?.uom || ""),
           unitPrice: price || 0,
           discount: 0,
           isFoc: false,
@@ -481,6 +473,7 @@ export interface VisibleFormFieldInfo {
   type: string;
   options?: string[];
   required?: boolean;
+  editable?: boolean;
   value?: string | null;
   disabled?: boolean;
 }
@@ -547,13 +540,32 @@ export function getActiveFormRoot(): Element | null {
   );
 }
 
-/** Create/edit/settings screens where the whole <main> area is an editable form. */
+/** Create/edit/settings/inline-form screens where the whole <main> area is an editable form. */
 function isFormishLocation(): boolean {
   if (typeof window === "undefined") return false;
   const p = window.location.pathname || "";
-  return /\/(?:new|edit)(?:\/|$)/.test(p)
+  if (
+    /\/(?:new|edit)(?:\/|$)/.test(p)
     || /^\/settings(?:\/|$)/.test(p)
-    || (window.location.search || "").includes("vedaNew=1");
+    || /^\/payroll\/ir8a(?:\/|$)/.test(p)
+    || (window.location.search || "").includes("vedaNew=1")
+  ) {
+    return true;
+  }
+  if (typeof document !== "undefined") {
+    const main = document.querySelector("main");
+    if (main) {
+      const labeledInputs = Array.from(main.querySelectorAll("input:not([type=hidden]):not([type=search]):not([type=checkbox]):not([type=radio]), textarea, select, button[role='combobox']"))
+        .filter((el) => {
+          const h = el as HTMLElement;
+          if (h.closest("[data-veda-panel], [data-veda-ignore], table")) return false;
+          if (h.hasAttribute("data-global-search")) return false;
+          return resolveOwnLabel(h) !== "";
+        });
+      if (labeledInputs.length >= 2) return true;
+    }
+  }
+  return false;
 }
 
 export function isElementInsideActiveForm(el: Element | null): boolean {
@@ -624,12 +636,89 @@ function listboxDisplayValue(el: HTMLElement): string {
   return textOf(el);
 }
 
-/** Options of a Radix Select, read from its hidden native <select> when one is rendered. */
+function extractReactNodeText(node: unknown): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractReactNodeText).join(" ").replace(/\s+/g, " ").trim();
+  if (node && typeof node === "object" && "props" in (node as any)) {
+    return extractReactNodeText((node as any).props?.children);
+  }
+  return "";
+}
+
+function collectSelectItemLabelsFromNode(node: unknown, out: string[], seen: Set<string>, depth = 0): void {
+  if (!node || depth > 10) return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectSelectItemLabelsFromNode(child, out, seen, depth + 1);
+    return;
+  }
+  if (typeof node !== "object") return;
+  const el = node as any;
+  const props = el.props;
+  if (!props || typeof props !== "object") return;
+  if (typeof props.value === "string" && !props.disabled) {
+    const txt = extractReactNodeText(props.children) || props.value;
+    const clean = String(txt || "").replace(/\s+/g, " ").trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    }
+    return;
+  }
+  if (props.children !== undefined) {
+    collectSelectItemLabelsFromNode(props.children, out, seen, depth + 1);
+  }
+}
+
+/**
+ * Inspect React Fiber ancestors of a Radix Select trigger so closed <SelectContent> portals
+ * still expose their real <SelectItem> options without needing to flash open the dropdown.
+ */
+function extractOptionsFromRadixFiber(el: HTMLElement): string[] | undefined {
+  try {
+    const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    let fiber: any = fiberKey ? (el as any)[fiberKey] : null;
+    for (let hop = 0; fiber && hop < 14; hop++, fiber = fiber.return) {
+      const props = fiber.memoizedProps || fiber.pendingProps;
+      if (!props || typeof props !== "object" || props.children === undefined) continue;
+      // Only stop when we find a Select root / container carrying sibling SelectTrigger + SelectContent
+      const found: string[] = [];
+      const seen = new Set<string>();
+      const kids = Array.isArray(props.children) ? props.children : [props.children];
+      const hasSelectTriggerAndContent = kids.some((k: any) => {
+        const dName = k?.type?.displayName || k?.type?.render?.displayName || k?.type?.name || "";
+        return typeof dName === "string" && /SelectContent|SelectTrigger|Content|Viewport/i.test(dName);
+      });
+      if (hasSelectTriggerAndContent) {
+        collectSelectItemLabelsFromNode(props.children, found, seen);
+        if (found.length > 0) return found;
+      }
+    }
+  } catch {
+    // Ignore fiber traversal errors across React versions
+  }
+  return undefined;
+}
+
+/** Options of a Radix Select, read from its hidden native <select>, open listbox DOM, or React Fiber JSX. */
 function listboxKnownOptions(el: HTMLElement): string[] | undefined {
-  const bubble = el.parentElement?.querySelector<HTMLSelectElement>('select[aria-hidden="true"]');
-  if (!bubble) return undefined;
-  const opts = Array.from(bubble.options).map((o) => o.textContent?.trim() || o.value).filter(Boolean);
-  return opts.length ? opts : undefined;
+  const scope = el.closest('[data-radix-select-root], div')?.parentElement || el.parentElement;
+  const bubble = el.parentElement?.querySelector<HTMLSelectElement>('select[aria-hidden="true"]')
+    || scope?.querySelector<HTMLSelectElement>('select[aria-hidden="true"]');
+  if (bubble) {
+    const opts = Array.from(bubble.options).map((o) => o.textContent?.trim() || o.value).filter(Boolean);
+    if (opts.length) return opts;
+  }
+  const ctrlId = el.getAttribute("aria-controls");
+  if (ctrlId) {
+    const listbox = document.getElementById(ctrlId);
+    if (listbox) {
+      const opts = Array.from(listbox.querySelectorAll('[role="option"]'))
+        .map((o) => (o.textContent || "").trim())
+        .filter(Boolean);
+      if (opts.length) return opts;
+    }
+  }
+  return extractOptionsFromRadixFiber(el);
 }
 
 function fieldValueFromDom(el: HTMLElement): string | null {
@@ -679,6 +768,7 @@ export function scanVisibleFormFields(): VisibleFormFieldInfo[] {
       label: (label || name).replace(/\*/g, "").trim() || name,
       type,
       required: fieldRequiredFromDom(el, label),
+      editable: true,
       value: fieldValueFromDom(el),
       disabled: false,
     };
@@ -856,15 +946,27 @@ function popupForTrigger(trigger: HTMLElement): HTMLElement | null {
   return popups[popups.length - 1] || null;
 }
 
-/** Open a Radix Select / cmdk combobox and click the matching option, like a person. */
+function triggerOpenControl(el: HTMLElement) {
+  try {
+    if (typeof PointerEvent !== "undefined") {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+    }
+  } catch {
+    // Ignore PointerEvent construction errors in headless DOMs
+  }
+  el.click();
+}
+
+/** Open a Radix Select / cmdk combobox and click the matching option, verifying actual UI selection. */
 async function chooseFromListbox(trigger: HTMLElement, value: string): Promise<boolean> {
   const current = normalizeFieldKey(listboxDisplayValue(trigger));
   const want = normalizeFieldKey(value);
-  if (want && current && (current === want || current.startsWith(want))) return true; // already chosen
+  if (want && current && current === want) return true; // already chosen
 
   const isOpen = () => trigger.getAttribute("aria-expanded") === "true";
   if (!isOpen()) {
-    trigger.click();
+    triggerOpenControl(trigger);
     if (!(await waitFor(() => isOpen(), 250))) {
       // Radix ignores synthetic clicks after a real mouse interaction; the keyboard path always works.
       try { trigger.focus({ preventScroll: true }); } catch { /* ignore */ }
@@ -883,17 +985,20 @@ async function chooseFromListbox(trigger: HTMLElement, value: string): Promise<b
     pressKey(document, "Escape"); // close only the dropdown (Radix closes the top-most layer)
     return false;
   }
+  const chosenNorm = normalizeFieldKey(option.textContent || "");
   try { option.scrollIntoView({ block: "nearest" }); } catch { /* ignore */ }
-  option.click();
-  if (await waitFor(() => !isOpen(), 300)) return true;
-  try { option.focus({ preventScroll: true }); } catch { /* ignore */ }
-  pressKey(option, "Enter");
-  if (await waitFor(() => !isOpen(), 300)) return true;
-  // Some popover comboboxes stay open after choosing; accept if the trigger now shows the choice.
+  triggerOpenControl(option);
+  const closedAfterClick = await waitFor(() => !isOpen(), 350);
+  if (!closedAfterClick) {
+    try { option.focus({ preventScroll: true }); } catch { /* ignore */ }
+    pressKey(option, "Enter");
+    await waitFor(() => !isOpen(), 300);
+  }
+  // Never claim success unless the trigger actually renders the chosen option text!
+  await sleep(30);
   const shown = normalizeFieldKey(listboxDisplayValue(trigger));
-  const chosen = normalizeFieldKey(option.textContent || "");
   if (isOpen()) pressKey(document, "Escape");
-  return Boolean(chosen && shown.includes(chosen));
+  return Boolean(chosenNorm && shown && (shown === chosenNorm || (want && shown === want)));
 }
 
 async function operateControl(el: HTMLElement, rawVal: unknown): Promise<boolean> {
@@ -965,52 +1070,23 @@ export function applyStructuredFormFill(
   return { field: fieldName, label, previousValue, newValue: check.value };
 }
 
-/**
- * Veda just asked about a field ("And what's their email address?"): scroll the open form to the
- * empty field her reply names (the last one named wins), so fields lower down come into view.
- */
-export function scrollToAskedField(reply: string): boolean {
-  if (typeof document === "undefined" || !reply) return false;
-  const text = reply.toLowerCase();
-  let best: { el: HTMLElement; at: number; len: number } | null = null;
-  for (const el of getVisibleFormInputs(getActiveFormRoot())) {
-    const v = fieldValueFromDom(el);
-    if (v != null && String(v).trim() !== "") continue;
-    const label = cleanElementLabel(el).replace(/\s*\([^)]*\)/g, " ").replace(/[*:]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-    if (label.length < 3) continue;
-    // "email address" / "phone number" belong to Email / Phone, not to an Address field below:
-    // a label's match runs on over such a trailing noun, and the match that ends last wins
-    // (the longer one on a tie).
-    const find = (phrase: string, weight: number) => {
-      const re = new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:address|number|no|name|date|id))?\\b`, "g");
-      let m: RegExpExecArray | null;
-      let end = -1;
-      let l = 0;
-      while ((m = re.exec(text))) { end = m.index + m[0].length; l = m[0].length + weight; }
-      return { end, l };
-    };
-    // Full label first; else the label without its first word ("Employee Name" → "name" for
-    // "what's the employee's full name?"), ranked below any full-label match.
-    let { end: at, l: len } = find(label, 0);
-    if (at < 0 && label.includes(" ")) {
-      const tail = label.split(" ").slice(1).join(" ");
-      if (tail.length >= 4) ({ end: at, l: len } = find(tail, -100));
-    }
-    if (at < 0) continue;
-    if (!best || at > best.at || (at === best.at && len > best.len)) best = { el, at, len };
-  }
-  if (!best) return false;
-  const r = best.el.getBoundingClientRect();
-  if (r.top < 60 || r.bottom > window.innerHeight - 40) {
-    try { best.el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* ignore */ }
-  }
-  return true;
-}
-
-export type DomFillReport = { filled: string[]; missed: string[] };
+export type DomFillError = {
+  field: string;
+  reason: string;
+  expectedType?: string;
+  validOptions?: string[];
+};
+export type DomFillReport = {
+  filled: string[];
+  missed: string[];
+  errors: DomFillError[];
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  verified?: boolean;
+};
 
 async function fillVisibleDomFormNow(fields: Record<string, unknown>): Promise<DomFillReport> {
-  const report: DomFillReport = { filled: [], missed: [] };
+  const report: DomFillReport = { filled: [], missed: [], errors: [] };
   if (typeof document === "undefined" || !fields || typeof fields !== "object") return report;
   const used = new Set<HTMLElement>();
   for (const [rawKey, rawVal] of Object.entries(fields)) {
@@ -1020,17 +1096,29 @@ async function fillVisibleDomFormNow(fields: Record<string, unknown>): Promise<D
     const match = findControlForKey(rawKey, controls, used);
     if (!match) {
       report.missed.push(rawKey);
+      report.errors.push({ field: rawKey, reason: "field_not_found" });
       continue;
     }
     used.add(match);
     // Bring the field being filled into view, so a long form follows along.
     try { match.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* ignore */ }
     let value: unknown = rawVal;
-    if (controlKind(match) === "text") {
-      const check = checkFieldValue(rawKey, rawVal, cleanElementLabel(match), (match as HTMLInputElement).type || "");
+    const kind = controlKind(match);
+    const selectOpts = match instanceof HTMLSelectElement
+      ? Array.from(match.options).map((o) => o.textContent?.trim() || o.value).filter(Boolean)
+      : kind === "listbox"
+        ? listboxKnownOptions(match)
+        : undefined;
+    if (kind === "text" || selectOpts?.length) {
+      const check = validateFieldValue(rawKey, rawVal, cleanElementLabel(match), (match as HTMLInputElement).type || "", selectOpts);
       if (!check.ok) {
-        reportRejectedValue(check.reason);
         report.missed.push(rawKey);
+        report.errors.push({
+          field: rawKey,
+          reason: check.reason,
+          expectedType: check.expectedType,
+          ...(check.validOptions ? { validOptions: check.validOptions } : {}),
+        });
         continue;
       }
       value = check.value;
@@ -1041,7 +1129,12 @@ async function fillVisibleDomFormNow(fields: Record<string, unknown>): Promise<D
     } catch {
       ok = false;
     }
-    (ok ? report.filled : report.missed).push(rawKey);
+    if (ok) {
+      report.filled.push(rawKey);
+    } else {
+      report.missed.push(rawKey);
+      report.errors.push({ field: rawKey, reason: "control_update_failed" });
+    }
   }
   if (report.filled.length || report.missed.length) console.info("[VEDA-DOM-FILL]", report);
   return report;
@@ -1082,8 +1175,48 @@ export function useAiAgentFormFill(form: UseFormReturn<any>) {
       if (pending) apply(pending);
     };
 
+    const onAddLineItem = (e: Event) => {
+      if (formIsBehindOpenDialog(form)) return;
+      const item = (e as CustomEvent<Record<string, unknown>>).detail;
+      if (!item || typeof item !== "object") return;
+      const current = form.getValues("items");
+      if (!Array.isArray(current)) return;
+      const base = current[0] || {};
+      const nextItem = {
+        ...base,
+        type: String(item.type || base.type || "item"),
+        sectionLabel: String(item.sectionLabel || ""),
+        partNumber: String(item.partNumber || ""),
+        description: String(item.description || item.name || item.item || ""),
+        qty: Number(item.qty ?? item.quantity ?? 1),
+        uom: String(item.uom || base.uom || ""),
+        unitPrice: Number(item.unitPrice ?? item.price ?? item.rate ?? 0),
+        discount: Number(item.discount ?? 0),
+      };
+      const firstBlank = current.length === 1 && !current[0]?.description?.trim() && (!current[0]?.unitPrice || Number(current[0]?.unitPrice) === 0);
+      const updated = firstBlank ? [nextItem] : [...current, nextItem];
+      form.setValue("items" as any, updated as any, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+    };
+
+    const onRemoveLineItem = (e: Event) => {
+      if (formIsBehindOpenDialog(form)) return;
+      const detail = (e as CustomEvent<{ index?: number; description?: string }>).detail || {};
+      const current = form.getValues("items");
+      if (!Array.isArray(current) || current.length === 0) return;
+      let idx = typeof detail.index === "number" ? detail.index : -1;
+      if (idx < 0 && detail.description) {
+        const needle = detail.description.trim().toLowerCase();
+        idx = current.findIndex((it: any) => String(it?.description || "").toLowerCase().includes(needle));
+      }
+      if (idx < 0 || idx >= current.length) return;
+      const updated = current.filter((_: any, i: number) => i !== idx);
+      form.setValue("items" as any, updated as any, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+    };
+
     window.addEventListener("veda:fill-form", handler);
     window.addEventListener("veda:fill-form-flush", flush);
+    window.addEventListener("veda:add-line-item", onAddLineItem);
+    window.addEventListener("veda:remove-line-item", onRemoveLineItem);
 
     // Flush anything that arrived before this form mounted (navigate race)
     flush();
@@ -1095,23 +1228,78 @@ export function useAiAgentFormFill(form: UseFormReturn<any>) {
       window.clearTimeout(t2);
       window.removeEventListener("veda:fill-form", handler);
       window.removeEventListener("veda:fill-form-flush", flush);
+      window.removeEventListener("veda:add-line-item", onAddLineItem);
+      window.removeEventListener("veda:remove-line-item", onRemoveLineItem);
     };
   }, [form]);
 }
 
+/** Read back current DOM field values for requested keys for verification. */
+function readFieldMapFromDom(keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (typeof document === "undefined" || !keys.length) return out;
+  const scanned = scanVisibleFormFields();
+  for (const k of keys) {
+    const kNorm = k.toLowerCase().replace(/[\s_-]+/g, "");
+    const match = scanned.find(
+      (f) => f.name === k || f.name.toLowerCase().replace(/[\s_-]+/g, "") === kNorm || f.label.toLowerCase().replace(/[\s_-]+/g, "") === kNorm,
+    );
+    out[k] = match ? (match.value ?? "") : null;
+  }
+  return out;
+}
+
+function normVerifyVal(v: unknown): string {
+  return String(v ?? "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+}
+
+function valuesMatchForVerify(requested: unknown, actual: unknown): boolean {
+  const req = normVerifyVal(requested);
+  const got = normVerifyVal(actual);
+  if (!req) return true;
+  if (!got) return false;
+  if (got === req) return true;
+  // Token-prefix match avoids false positives like "inactive" matching "active"
+  const reqTokens = req.split(/\s+/);
+  const gotTokens = got.split(/\s+/);
+  if (reqTokens.every((t) => gotTokens.includes(t))) return true;
+  return false;
+}
+
+/** Fill visible DOM or queued form fields and return verified before/after read-back. */
+export async function fillVedaFormWithResult(fields: Record<string, unknown>): Promise<DomFillReport> {
+  const keys = Object.keys(fields || {});
+  const beforeSnap = readFieldMapFromDom(keys);
+  if (!openDialogFormRoot()) queuePending(fields);
+  const rhfBefore = _reactHookFormHandledAt;
+  window.dispatchEvent(new CustomEvent("veda:fill-form", { detail: fields }));
+  let baseReport: DomFillReport;
+  if (_reactHookFormHandledAt === rhfBefore) {
+    baseReport = await fillVisibleDomForm(fields);
+  } else {
+    baseReport = { filled: keys, missed: [], errors: [] };
+  }
+  await new Promise((r) => setTimeout(r, 60));
+  const afterSnap = readFieldMapFromDom(keys);
+  const verified =
+    baseReport.errors.length === 0
+    && keys.length > 0
+    && keys.every((k) => {
+      const actual = afterSnap[k];
+      if (actual === null) return baseReport.filled.includes(k);
+      return valuesMatchForVerify(fields[k], actual);
+    });
+  return {
+    ...baseReport,
+    before: beforeSnap,
+    after: afterSnap,
+    verified,
+  };
+}
+
 /** Call from agent panel when no form listener is ready yet. */
 export function queueVedaFormFill(fields: Record<string, unknown>) {
-  // Values said while a pop-up is open are for the pop-up; never park them for the page's form.
-  if (!openDialogFormRoot()) queuePending(fields);
-  const before = _reactHookFormHandledAt;
-  window.dispatchEvent(new CustomEvent("veda:fill-form", { detail: fields }));
-  // Universal human-like DOM fallback for modals/pages without useAiAgentFormFill
-  if (_reactHookFormHandledAt === before) {
-    fillVisibleDomForm(fields);
-    window.setTimeout(() => {
-      if (_reactHookFormHandledAt === before) fillVisibleDomForm(fields);
-    }, 180);
-  }
+  void fillVedaFormWithResult(fields);
 }
 
 /** Alias used by guided document flows. */

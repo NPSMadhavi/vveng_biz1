@@ -2,7 +2,7 @@
  * Single path for assistant chat + optional TTS (half-duplex).
  * Call sites must not invoke speechSynthesis / speakText / restart recognition directly.
  */
-import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
+import { cleanForSpeech } from "@/lib/ai-agent-speak-style";
 import { voiceTimelineMark } from "@/lib/ai-agent-voice-timeline";
 import { ECHO_TAIL_MS } from "@/lib/ai-agent-echo-guard";
 import {
@@ -100,7 +100,7 @@ export async function emitAssistantMessage(opts: EmitAssistantMessageOpts): Prom
     return { spoken: false, text: raw };
   }
 
-  const clean = humanizeForSpeech(raw).slice(0, 600);
+  const clean = cleanForSpeech(raw).slice(0, 600);
   if (!clean) return { spoken: false, text: raw };
 
   // Half-duplex: UI + flags before synthesis (runtime also pauseRecognition)

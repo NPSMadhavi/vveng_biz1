@@ -33,7 +33,8 @@ async function audit(entry: Record<string, unknown>) {
 async function loadPlaywright(): Promise<any | null> {
   try {
     // Dynamic import — package may not be installed yet.
-    return await import("playwright");
+    const pkg = "playwright";
+    return await import(pkg);
   } catch {
     return null;
   }

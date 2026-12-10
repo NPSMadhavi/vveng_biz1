@@ -9,6 +9,11 @@ export type UiAck = {
   label?: string;
   selector?: string;
   fields?: string[];
+  before?: unknown;
+  after?: unknown;
+  verified?: boolean;
+  alreadyThere?: boolean;
+  errors?: Array<{ field?: string; reason: string; expectedType?: string; validOptions?: string[] }>;
   at: number;
   sessionId?: string;
   companyId?: number | string;

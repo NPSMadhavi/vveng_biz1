@@ -1,0 +1,73 @@
+{
+  "generatedAt": "2026-12-10T04:42:17.658Z",
+  "suite": "agent-concurrency",
+  "environment": {
+    "configuredModel": "qwen3.8:27b",
+    "sttEngine": "fast-whisper",
+    "ttsEngine": "configured_gateway",
+    "numCtx": 32768,
+    "think": false,
+    "concurrency": 2,
+    "iterations": 15,
+    "warmState": "assumed_warm_not_restarted",
+    "hardwareNote": "Host telemetry reported via user/external diagnostics; API keys redacted",
+    "agentEngineReachable": false
+  },
+  "accuracy": {
+    "clientAbortPropagatedInMs": 86.34,
+    "abortErrorObserved": true
+  },
+  "results": [
+    {
+      "name": "concurrency_1",
+      "sampleCount": 1,
+      "okCount": 1,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 6241.4,
+      "medianMs": 6241.4,
+      "meanMs": 6241.4,
+      "p90Ms": 6241.4,
+      "p95Ms": 6241.4,
+      "p99Ms": null,
+      "maxMs": 6241.4,
+      "stdDevMs": 0,
+      "avgPromptTokens": 21,
+      "avgCompletionTokens": 10,
+      "throughputTokPerSec": 1.6,
+      "toolCallCount": 0,
+      "modelRequestCount": 1,
+      "ttsRequestCount": 0,
+      "failures": [],
+      "wallMs": 6241.76
+    },
+    {
+      "name": "concurrency_2",
+      "sampleCount": 2,
+      "okCount": 2,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 1499.08,
+      "medianMs": 1499.08,
+      "meanMs": 1653.32,
+      "p90Ms": 1499.08,
+      "p95Ms": 1499.08,
+      "p99Ms": null,
+      "maxMs": 1807.57,
+      "stdDevMs": 154.24,
+      "avgPromptTokens": 21,
+      "avgCompletionTokens": 12,
+      "throughputTokPerSec": 6.96,
+      "toolCallCount": 0,
+      "modelRequestCount": 2,
+      "ttsRequestCount": 0,
+      "failures": [],
+      "wallMs": 1808.16
+    }
+  ],
+  "limitations": []
+}

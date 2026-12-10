@@ -1,0 +1,72 @@
+{
+  "generatedAt": "2026-12-10T04:40:34.753Z",
+  "suite": "agent-latency",
+  "environment": {
+    "configuredModel": "qwen3.8:27b",
+    "sttEngine": "fast-whisper",
+    "ttsEngine": "configured_gateway",
+    "numCtx": 32768,
+    "think": false,
+    "concurrency": 2,
+    "iterations": 15,
+    "warmState": "assumed_warm_not_restarted",
+    "hardwareNote": "Host telemetry reported via user/external diagnostics; API keys redacted",
+    "agentEngineReachable": false
+  },
+  "accuracy": null,
+  "results": [
+    {
+      "name": "gateway_simple_chat_think_false_ctx_32768",
+      "sampleCount": 15,
+      "okCount": 15,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 386,
+      "medianMs": 467.67,
+      "meanMs": 3764.35,
+      "p90Ms": 1531.45,
+      "p95Ms": 17366.09,
+      "p99Ms": null,
+      "maxMs": 31128.48,
+      "stdDevMs": 8423.49,
+      "avgPromptTokens": 19,
+      "avgCompletionTokens": 5,
+      "throughputTokPerSec": 1.31,
+      "toolCallCount": 0,
+      "modelRequestCount": 15,
+      "ttsRequestCount": 0,
+      "failures": []
+    },
+    {
+      "name": "gateway_completeness_think_false_ctx_32768",
+      "sampleCount": 15,
+      "okCount": 15,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 464.45,
+      "medianMs": 474.89,
+      "meanMs": 500.67,
+      "p90Ms": 551.23,
+      "p95Ms": 551.5,
+      "p99Ms": null,
+      "maxMs": 551.76,
+      "stdDevMs": 36.74,
+      "avgPromptTokens": 43,
+      "avgCompletionTokens": 6,
+      "throughputTokPerSec": 11.98,
+      "toolCallCount": 0,
+      "modelRequestCount": 15,
+      "ttsRequestCount": 0,
+      "failures": []
+    }
+  ],
+  "limitations": [
+    "AGENT_ENGINE_URL unreachable; benchmarked active VEDA_GATEWAY_URL execution path.",
+    "BIZONE_BENCH_URL + VEDA_EVAL_COOKIE not set; skipped HTTP /api/agent/chat layer.",
+    "Gateway /api/v1/chat does not return Ollama internal nanosecond fields (load_duration/eval_duration)."
+  ]
+}

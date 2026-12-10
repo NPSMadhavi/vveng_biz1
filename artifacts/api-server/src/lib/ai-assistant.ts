@@ -14,8 +14,8 @@ export type AssistantConfig = {
 };
 
 const DEFAULTS: AssistantConfig = {
-  agentName: "Veda",
-  aliases: [],
+  agentName: "AI Agent",
+  aliases: ["ai agent", "agent", "assistant"],
   speakingVoice: "",
   voiceAccessMode: "standard",
   continuousListening: true,
@@ -63,7 +63,7 @@ export function ensureAiAssistantTables(): Promise<void> {
     ready = pool.query(`
       CREATE TABLE IF NOT EXISTS company_ai_assistants (
         company_id INTEGER PRIMARY KEY,
-        agent_name TEXT NOT NULL DEFAULT 'Veda',
+        agent_name TEXT NOT NULL DEFAULT 'AI Agent',
         aliases JSONB NOT NULL DEFAULT '[]',
         speaking_voice TEXT NOT NULL DEFAULT '',
         voice_access_mode TEXT NOT NULL DEFAULT 'standard',
@@ -112,7 +112,7 @@ function asConfig(row: any): AssistantConfig {
   const aliases = Array.isArray(row?.aliases) ? row.aliases : [];
   const mode = row?.voice_access_mode;
   return {
-    agentName: String(row?.agent_name || "Veda").slice(0, 40),
+    agentName: String(row?.agent_name || "AI Agent").slice(0, 40),
     aliases: aliases.map((item: unknown) => String(item)).slice(0, 12),
     speakingVoice: String(row?.speaking_voice || ""),
     voiceAccessMode: mode === "personal" || mode === "restricted" ? mode : "standard",
@@ -148,16 +148,25 @@ export function canonicalAssistantText(raw: string, config: Pick<AssistantConfig
   return out.replace(new RegExp(`(\\b(?:stop|close|hide|minimi[sz]e)\\s+)${name}`, "giu"), "$1veda");
 }
 
+const assistantConfigCache = new Map<number, { value: AssistantConfig; at: number }>();
+const ASSISTANT_CFG_TTL_MS = 60_000;
+
 export async function getCompanyAssistant(companyId: number): Promise<AssistantConfig> {
+  const cached = assistantConfigCache.get(companyId);
+  if (cached && Date.now() - cached.at < ASSISTANT_CFG_TTL_MS) {
+    return cached.value;
+  }
   await ensureAiAssistantTables();
   const result = await pool.query(`SELECT * FROM company_ai_assistants WHERE company_id = $1`, [companyId]);
-  return result.rows[0] ? asConfig(result.rows[0]) : { ...DEFAULTS };
+  const val = result.rows[0] ? asConfig(result.rows[0]) : { ...DEFAULTS };
+  assistantConfigCache.set(companyId, { value: val, at: Date.now() });
+  return val;
 }
 
 export async function saveCompanyAssistant(companyId: number, userId: number, patch: Partial<AssistantConfig>): Promise<AssistantConfig> {
   await ensureAiAssistantTables();
   const current = await getCompanyAssistant(companyId);
-  const next = { ...current, ...patch, agentName: String(patch.agentName || current.agentName || "Veda").slice(0, 40) };
+  const next = { ...current, ...patch, agentName: String(patch.agentName || current.agentName || "AI Agent").slice(0, 40) };
   await pool.query(
     `INSERT INTO company_ai_assistants
       (company_id, agent_name, aliases, speaking_voice, voice_access_mode, continuous_listening, allow_interruptions, updated_at)
@@ -174,6 +183,7 @@ export async function saveCompanyAssistant(companyId: number, userId: number, pa
   );
   await audit(companyId, userId, "save_config", next.agentName);
   cache.delete(String(companyId));
+  assistantConfigCache.delete(companyId);
   return next;
 }
 

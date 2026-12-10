@@ -6,8 +6,8 @@ const PENDING_KEY = "__vedaPendingFormAction";
 
 let _formActionHandledAt = 0;
 
-function clickVisibleFormButton(action: VedaFormAction) {
-  if (typeof document === "undefined") return;
+function clickVisibleFormButton(action: VedaFormAction): boolean {
+  if (typeof document === "undefined") return false;
   // Top-most open dialog that isn't the Veda panel itself, else the page form.
   const dialogs = Array.from(
     document.querySelectorAll<HTMLElement>('[role="dialog"]:not([aria-hidden="true"]), [aria-modal="true"]:not([aria-hidden="true"])'),
@@ -25,7 +25,7 @@ function clickVisibleFormButton(action: VedaFormAction) {
     const rect = b.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   });
-  if (buttons.length === 0) return;
+  if (buttons.length === 0) return false;
 
   let target: HTMLButtonElement | undefined;
   if (action === "save") {
@@ -41,25 +41,25 @@ function clickVisibleFormButton(action: VedaFormAction) {
   } else if (action === "download") {
     target = buttons.find((b) => /\b(download|export|pdf)\b/i.test((b.textContent || "").trim()));
   }
-  target?.click();
+  if (!target) return false;
+  target.click();
+  return true;
 }
 
-export function queueVedaFormAction(action: VedaFormAction) {
+export function queueVedaFormAction(action: VedaFormAction): boolean {
   // A pop-up form is open: save/close means the pop-up's own button, not the page form behind it.
   if ((action === "save" || action === "close") && typeof document !== "undefined") {
     const dlg = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-state="closed"]), [aria-modal="true"]'))
       .filter((el) => !el.closest("[data-veda-panel], [data-veda-ignore]")).pop();
     if (dlg && dlg.querySelector("input:not([type=hidden]), textarea, select, button[role='combobox']")) {
-      clickVisibleFormButton(action);
-      return;
+      return clickVisibleFormButton(action);
     }
   }
   (window as any)[PENDING_KEY] = action;
   const before = _formActionHandledAt;
   window.dispatchEvent(new CustomEvent("veda:form-action", { detail: { action } }));
-  if (_formActionHandledAt === before) {
-    clickVisibleFormButton(action);
-  }
+  if (_formActionHandledAt !== before) return true;
+  return clickVisibleFormButton(action);
 }
 
 /** Alias used by guided document flows in the agent panel. */

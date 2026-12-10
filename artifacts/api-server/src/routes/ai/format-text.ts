@@ -36,8 +36,10 @@ router.post("/ai/format-text", async (req: any, res: any) => {
     if (isVedaGatewayConfigured()) {
       formatted = (await vedaChat(`Input HTML:\n${html}`, { systemPrompt: SYSTEM_PROMPT, timeoutMs: 180_000 })).trim();
     } else {
+      const model = (process.env.AI_CHAT_MODEL || process.env.AI_MODEL || process.env.VEDA_LLM_MODEL || "").trim();
+      if (!model) throw new Error("AI_MODEL is not configured");
       const completion = await openai.chat.completions.create({
-        model: "gpt-5",
+        model,
         max_completion_tokens: 4096,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },

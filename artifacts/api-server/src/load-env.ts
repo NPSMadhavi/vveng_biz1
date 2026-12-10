@@ -51,6 +51,9 @@ function isHostOwnedKey(key: string): boolean {
 
 /** Local secrets that may safely replace empty/placeholder process env values. */
 const PREFER_FILE_KEYS = new Set([
+  "AI_API_URL",
+  "AI_API_KEY",
+  "AI_MODEL",
   "VEDA_GATEWAY_URL",
   "VEDA_API_KEY",
   "AGENT_ENGINE_URL",
@@ -158,17 +161,25 @@ export function loadLocalEnv(): void {
     return "";
   };
   const gateway = pick(
+    "AI_API_URL",
     "VEDA_GATEWAY_URL",
     "BIZONE_GATEWAY_URL",
     "BIZONE_GATEWAY_URL_GATEWAY_URL",
     "GATEWAY_URL",
   );
-  const apiKey = pick("VEDA_API_KEY", "BIZONE_API_KEY", "GATEWAY_API_KEY");
-  const model = pick("VEDA_LLM_MODEL", "VEDA_MODEL", "QWEN_MODEL", "VEDA_LLM_MODE", "LLM_MODEL");
+  const apiKey = pick("AI_API_KEY", "VEDA_API_KEY", "BIZONE_API_KEY", "GATEWAY_API_KEY");
+  const model = pick("AI_MODEL", "VEDA_LLM_MODEL", "VEDA_MODEL", "QWEN_MODEL", "VEDA_LLM_MODE", "LLM_MODEL");
   const sttEngine = pick("VEDA_STT_ENGINE", "STT_ENGINE", "WHISPER_ENGINE");
-  if (gateway) process.env.VEDA_GATEWAY_URL = gateway.replace(/\/$/, "");
-  if (apiKey) process.env.VEDA_API_KEY = apiKey;
+  if (gateway) {
+    process.env.AI_API_URL = gateway.replace(/\/$/, "");
+    process.env.VEDA_GATEWAY_URL = process.env.AI_API_URL;
+  }
+  if (apiKey) {
+    process.env.AI_API_KEY = apiKey;
+    process.env.VEDA_API_KEY = apiKey;
+  }
   if (model) {
+    process.env.AI_MODEL = model;
     process.env.VEDA_LLM_MODEL = model;
     process.env.VEDA_MODEL = model;
   }

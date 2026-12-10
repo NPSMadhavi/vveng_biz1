@@ -58,7 +58,9 @@ import {
   FileSpreadsheet,
   FileText,
   ChevronDown,
+  Eye,
 } from "lucide-react";
+import { useAiAgentActions } from "@/hooks/useAiAgentActions";
 import { parseItemMasterFile, type ItemMasterImportRow } from "@/lib/item-master-import";
 import { AdjustStockDialog } from "@/components/adjust-stock-dialog";
 import { BarcodePreviewDialog, type BarcodePreviewItem } from "@/components/barcode-preview-dialog";
@@ -250,6 +252,7 @@ export default function StockList() {
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const [barcodePreview, setBarcodePreview] = useState<BarcodePreviewItem | null>(null);
   const [barcodePrint, setBarcodePrint] = useState<BarcodePrintSource | null>(null);
+  const [viewItem, setViewItem] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<null | {
     kind: "item" | "history";
     stockItemId: number;
@@ -269,6 +272,19 @@ export default function StockList() {
 
   const deleteMutation = useDeleteStockItem();
   const queryClient = useQueryClient();
+
+  useAiAgentActions({
+    viewStockItem: (id) => {
+      const target = (items as any[]).find((it: any) => Number(it.id) === Number(id));
+      if (!target) return false;
+      setViewItem(target);
+      return true;
+    },
+    editStockItem: (id) => {
+      setLocation(`/stock/${id}/edit`);
+      return true;
+    },
+  });
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -951,6 +967,9 @@ export default function StockList() {
                                 <Barcode className="h-3.5 w-3.5" /> Barcode Label
                               </DropdownMenuItem>
                             ) : null}
+                            <DropdownMenuItem className="gap-2" onClick={() => setViewItem(item)}>
+                              <Eye className="h-3.5 w-3.5" /> View Details
+                            </DropdownMenuItem>
                             <DropdownMenuItem className="gap-2" onClick={() => setLocation(`/stock/${item.id}/edit`)}>
                               <Pencil className="h-3.5 w-3.5" /> Edit
                             </DropdownMenuItem>
@@ -1112,6 +1131,39 @@ export default function StockList() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={!!viewItem} onOpenChange={(open) => !open && setViewItem(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Item Details</DialogTitle>
+            <DialogDescription>
+              {viewItem ? `${viewItem.code || ""} — ${viewItem.name || ""}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {viewItem && (
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div><span className="text-muted-foreground">Item Code:</span> <span className="font-medium">{viewItem.code || "—"}</span></div>
+              <div><span className="text-muted-foreground">Name:</span> <span className="font-medium">{viewItem.name || "—"}</span></div>
+              <div><span className="text-muted-foreground">Barcode:</span> <span className="font-mono">{viewItem.barcode || "—"}</span></div>
+              <div><span className="text-muted-foreground">Category:</span> <span>{viewItem.category || "—"}</span></div>
+              <div><span className="text-muted-foreground">Brand:</span> <span>{viewItem.brand || "—"}</span></div>
+              <div><span className="text-muted-foreground">UOM:</span> <span>{viewItem.uom || "—"}</span></div>
+              <div><span className="text-muted-foreground">Purchase Price:</span> <span>{fmtMoney(viewItem.displayPurchasePrice ?? viewItem.purchasePrice)}</span></div>
+              <div><span className="text-muted-foreground">Selling Price:</span> <span>{fmtMoney(viewItem.displaySellingPrice ?? viewItem.unitPrice)}</span></div>
+              <div><span className="text-muted-foreground">Stock Qty:</span> <span>{String(parseFloat(String(viewItem.displayStockQty ?? viewItem.stockQty ?? "0")) || 0)}</span></div>
+              <div><span className="text-muted-foreground">Status:</span> <span>{viewItem.isActive ? "Active" : "Inactive"}</span></div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setViewItem(null)}>Close</Button>
+            {viewItem?.id && (
+              <Button type="button" onClick={() => { const id = viewItem.id; setViewItem(null); setLocation(`/stock/${id}/edit`); }}>
+                Edit Item
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>

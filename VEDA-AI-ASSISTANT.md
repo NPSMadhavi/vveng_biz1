@@ -1268,6 +1268,7 @@ In `agent-panel.tsx`, `matchQuickNavigateInner` holds the "create …" → page 
 ```
 
 Provides chat completion streaming, speech-to-text, and server TTS helpers. Do not hardcode API keys.
+Configure the assistant with `AI_API_URL` and `AI_API_KEY`; set `AI_MODEL` only when the gateway does not report its available models. Legacy `VEDA_GATEWAY_URL`, `VEDA_API_KEY`, and model variable names remain supported.
 
 ---
 

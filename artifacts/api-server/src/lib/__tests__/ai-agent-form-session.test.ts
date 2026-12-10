@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import {
   syncFormSessionFromClient,
-  applyUtteranceToFormSession,
+  setFormFieldValue,
+  markFormSaveStatus,
   formatFormSessionForPrompt,
   clearFormSession,
   getFormSession,
-} from "../ai-agent-form-session.ts";
+} from "../ai-agent-form-session.js";
 
 const companyId = 1;
 const userA = 10;
@@ -41,28 +42,17 @@ let s = syncFormSessionFromClient({
 assert.ok(s);
 assert.equal(s!.module, "stock_items");
 assert.ok(s!.missingRequired.includes("name"));
-assert.equal(s!.currentField, "name");
 
-// Fill current field with bare answer
-let r = applyUtteranceToFormSession(s, "Widget Pro");
-assert.equal(r.handled, true);
-assert.equal(r.updatedField, "name");
-s = r.session;
-assert.equal(s!.collected.name, "Widget Pro");
-assert.equal(s!.currentField, "sku");
-
-r = applyUtteranceToFormSession(s, "SKU-100");
-s = r.session;
-r = applyUtteranceToFormSession(s, "Change the quantity to 50");
-assert.equal(r.handled, true);
-assert.equal(r.updatedField, "quantity");
-assert.equal(r.value, "50");
-s = r.session;
-assert.equal(s!.collected.quantity, "50");
+s = setFormFieldValue(s!, "name", "Widget Pro");
+assert.equal(s.collected.name, "Widget Pro");
+s = setFormFieldValue(s, "sku", "SKU-100");
+s = setFormFieldValue(s, "quantity", "50");
+assert.equal(s.missingRequired.length, 0);
+assert.equal(s.saveStatus, "ready");
 
 const prompt = formatFormSessionForPrompt(s);
-assert.match(prompt, /Active form session/);
-assert.match(prompt, /do not generate UI/i);
+assert.match(prompt, /Active form state/);
+assert.match(prompt, /untrusted UI data/i);
 assert.match(prompt, /quantity/);
 
 // Isolation: user B must not see user A values
@@ -79,45 +69,10 @@ assert.equal(otherSync!.module, "employees");
 assert.equal(Object.keys(otherSync!.collected).length, 0);
 assert.notEqual(getFormSession(companyId, userA, sessionA)?.collected.name, undefined);
 
-// Cancel
-r = applyUtteranceToFormSession(getFormSession(companyId, userA, sessionA), "cancel");
-assert.equal(r.handled, true);
+const saved = markFormSaveStatus(s, "saved");
+assert.equal(saved.saveStatus, "saved");
+
+clearFormSession(companyId, userA, sessionA);
 assert.equal(getFormSession(companyId, userA, sessionA), null);
-
-// Clarify / meta must not fill current field
-{
-  const clarifyS = syncFormSessionFromClient({
-    companyId,
-    userId: userA,
-    sessionId: "clarify-sess",
-    snapshot: {
-      path: "/employees/new",
-      formId: "employee-form",
-      module: "employees",
-      fields: [
-        { name: "name", label: "Name", type: "text", required: true },
-        { name: "email", label: "Email", type: "email", required: true },
-      ],
-      values: { name: "Praveen" },
-      currentField: "email",
-    },
-  });
-  r = applyUtteranceToFormSession(clarifyS, "i mean");
-  assert.equal(r.handled, true);
-  assert.ok(r.message);
-  assert.match(String(r.message), /mean|listening/i);
-  assert.equal(r.updatedField, undefined);
-  assert.equal(clarifyS!.collected.email, undefined);
-
-  r = applyUtteranceToFormSession(clarifyS, "rename");
-  assert.equal(r.handled, true);
-  assert.ok(r.message);
-  assert.equal(r.updatedField, undefined);
-
-  r = applyUtteranceToFormSession(clarifyS, "Change the name to Rahul");
-  assert.equal(r.handled, true);
-  assert.equal(r.updatedField, "name");
-  assert.equal(r.value, "Rahul");
-}
 
 console.log("ai-agent-form-session tests passed");
