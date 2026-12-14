@@ -123,15 +123,46 @@ export function parseRoutes(src) {
     const p = m[1].replace(/\/+$/, "") || "/";
     if (out.some((r) => r.path === p)) continue;
     const mod = m[2].match(/module="([^"]+)"/);
-    out.push({ path: p, module: mod ? mod[1] : null });
+    const comp = m[2].match(/component=\{(\w+)\}/);
+    out.push({ path: p, module: mod ? mod[1] : null, component: comp ? comp[1] : null });
   }
   return out;
+}
+
+/** Component name -> its source file ("@/pages/customers" -> "src/pages/customers"), from App.tsx imports. */
+export function parseComponentFiles(src) {
+  const out = new Map();
+  const re = /(?:import\s+(\w+)\s+from\s+"@\/([^"]+)"|const\s+(\w+)\s*=\s*lazy\(\s*\(\)\s*=>\s*import\(\s*"@\/([^"]+)"\s*\))/g;
+  let m;
+  while ((m = re.exec(src))) out.set(m[1] || m[3], `src/${m[2] || m[4]}`);
+  return out;
+}
+
+/**
+ * The address flags a page's own code reads (`params.get("vedaNew")`): what the assistant can ask the
+ * page for by URL. Read from each page's source, so a page that adds one is known without a list.
+ */
+export function pageFlags(source) {
+  return [...new Set([...String(source || "").matchAll(/\.get\(\s*["'](veda[A-Z]\w*)["']\s*\)/g)].map((x) => x[1]))];
 }
 
 export function buildPageCatalog(root) {
   const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return ""; } };
   const { groups, pages } = parseSidebar(read("src/components/layout/shell.tsx"));
-  const routes = parseRoutes(read("src/App.tsx"));
+  const app = read("src/App.tsx");
+  const files = parseComponentFiles(app);
+  const sourceOf = (rel) => {
+    for (const ext of [".tsx", ".ts", "/index.tsx", "/index.ts"]) {
+      const text = read(rel + ext);
+      if (text) return text;
+    }
+    return "";
+  };
+  const routes = parseRoutes(app).map(({ component, ...r }) => {
+    const file = component ? files.get(component) : null;
+    const flags = file ? pageFlags(sourceOf(file)) : [];
+    return flags.length ? { ...r, flags } : r;
+  });
   return { groups, pages, routes };
 }
 

@@ -15,7 +15,7 @@ assert.equal(navChipLabel("Payroll Processing"), "Payroll Processing", "a plain 
 assert.equal(navChipLabel(""), "");
 
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
-assert.match(panel, /catalogLabelForPath\(normalized\) \|\| navChipLabel\(reason\) \|\| normalized/, "the chip uses the cleaned label");
+assert.match(panel, /catalogLabelForPath\(normalized\) \|\| navChipLabel\(reason\) \|\| pageLabelFor\(normalized\)/, "the chip uses the cleaned label");
 assert.doesNotMatch(panel, /catalogLabelForPath\(normalized\) \|\| reason \|\|/);
 
 console.log("veda-nav-chip-label: all assertions passed");

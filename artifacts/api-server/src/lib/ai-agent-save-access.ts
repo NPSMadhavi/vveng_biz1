@@ -133,11 +133,3 @@ function compile(list: unknown, fallback: RegExp[]): RegExp[] {
   return list.flatMap((p) => { try { return [new RegExp(String(p), "i")]; } catch { return []; } });
 }
 
-export function saveAccessIntent(text: string): "on" | "off" | null {
-  const t = String(text || "").replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
-  if (!t) return null;
-  const cfg = (getVedaRuntimeConfig() as any)?.tools?.saveAccessPhrases || {};
-  if (compile(cfg.off, DEFAULT_PHRASES.off).some((r) => r.test(t))) return "off";
-  if (compile(cfg.on, DEFAULT_PHRASES.on).some((r) => r.test(t))) return "on";
-  return null;
-}

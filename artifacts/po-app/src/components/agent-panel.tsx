@@ -123,8 +123,7 @@ import { historyForServer } from "@/lib/ai-agent-turn-history";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
-import { NAV_ROUTES, findNavByKey, getParentListRoute, navPathAccess } from "@/lib/ai-agent-nav";
-import { CATALOG_PAGES, matchesAppRoute, pageCatalogForServer, speakableLabel, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
+import { CATALOG_PAGES, appRoutesForServer, matchesAppRoute, navPathAccess, pageCatalogForServer, pageLabelFor, parentListFor, speakableLabel, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
 import {
   collectVisibleScreenContext,
   inferEntityFromPath,
@@ -338,10 +337,9 @@ export function isVedaModuleUnlocked(): boolean {
 function resolveAccessiblePath(path: string, hasModuleAccess: (m: any) => boolean): string {
   const clean = String(path || "").split("?")[0].replace(/\/+$/, "") || "/";
   if (/\/(?:new|edit)$/.test(clean) || /[?&]vedaNew=1/.test(path)) return path;
-  const entry = NAV_ROUTES.find(r => r.path === clean);
-  const mod = entry?.module || moduleForPath(clean);
+  const mod = moduleForPath(clean);
   if (!mod || hasModuleAccess(mod)) return path;
-  const want = speakableLabel(entry?.label || "").toLowerCase();
+  const want = speakableLabel(CATALOG_PAGES.find(p => p.path === clean)?.label || "").toLowerCase();
   if (!want) return path;
   const visible = visibleSidebarPaths();
   const page = CATALOG_PAGES.find(p => !p.hidden && p.path !== clean
@@ -359,165 +357,6 @@ const checkPathAccess = navPathAccess;
 
 
 
-const PATH_ALIASES: Record<string, string> = {
-  "/warehouses": "/inventory/warehouses",
-  "/warehouse": "/inventory/warehouses",
-  "/stock-transfer": "/inventory/stock-transfer",
-  "/stock-transfers": "/inventory/stock-transfer",
-  "/stock_transfer": "/inventory/stock-transfer",
-  "/stock-reports": "/inventory/reports",
-  "/stock-report": "/inventory/reports",
-  "/inventory-reports": "/inventory/reports",
-  "/inventory-report": "/inventory/reports",
-  "/inventory_reports": "/inventory/reports",
-  "/inventory/stock-reports": "/inventory/reports",
-  "/sales-person-wise-report": "/inventory/sales-person-wise-report",
-  "/sales-person-report": "/inventory/sales-person-wise-report",
-  "/salesperson-report": "/inventory/sales-person-wise-report",
-  "/sales_person_wise_report": "/inventory/sales-person-wise-report",
-  "/batch-expiry": "/inventory/batch-expiry",
-  "/batch_expiry": "/inventory/batch-expiry",
-  "/stock_items": "/stock",
-
-  // Bank Reconciliation
-  "/bank-reconciliation": "/accounting/bank-reconciliation",
-  "/bank-recon": "/accounting/bank-reconciliation",
-  "/bank_reconciliation": "/accounting/bank-reconciliation",
-  "/bank_recon": "/accounting/bank-reconciliation",
-  "/accounting/bank_recon": "/accounting/bank-reconciliation",
-  "/accounting/bank-recon": "/accounting/bank-reconciliation",
-  "/accounting_bank_recon": "/accounting/bank-reconciliation",
-  "/accounting-bank-recon": "/accounting/bank-reconciliation",
-  "/accounting_bank_reconciliation": "/accounting/bank-reconciliation",
-
-  // Accounting module aliases
-  "/chart-of-accounts": "/accounting/chart-of-accounts",
-  "/coa": "/accounting/chart-of-accounts",
-  "/accounting_coa": "/accounting/chart-of-accounts",
-  "/accounting/coa": "/accounting/chart-of-accounts",
-  "/journal-entries": "/accounting/journal-entries",
-  "/journal-entry": "/accounting/journal-entries",
-  "/accounting_je": "/accounting/journal-entries",
-  "/general-ledger": "/accounting/general-ledger",
-  "/gl": "/accounting/general-ledger",
-  "/accounting_gl": "/accounting/general-ledger",
-  "/trial-balance": "/accounting/trial-balance",
-  "/tb": "/accounting/trial-balance",
-  "/accounting_tb": "/accounting/trial-balance",
-  "/balance-sheet": "/accounting/balance-sheet",
-  "/bs": "/accounting/balance-sheet",
-  "/accounting_bs": "/accounting/balance-sheet",
-  "/profit-loss": "/accounting/profit-loss",
-  "/profit-and-loss": "/accounting/profit-loss",
-  "/pl": "/accounting/profit-loss",
-  "/accounting_pl": "/accounting/profit-loss",
-  "/cash-flow": "/accounting/cash-flow",
-  "/cash-flow-statement": "/accounting/cash-flow",
-  "/cf": "/accounting/cash-flow",
-  "/accounting_cf": "/accounting/cash-flow",
-  "/expenses": "/accounting/expenses",
-  "/expense": "/accounting/expenses",
-  "/accounting_expenses": "/accounting/expenses",
-  "/income": "/accounting/income",
-  "/accounting_income": "/accounting/income",
-  "/gst-f5": "/accounting/gst-f5",
-  "/accounting_gst_f5": "/accounting/gst-f5",
-  "/gst-f7": "/accounting/gst-f7",
-  "/accounting_gst_f7": "/accounting/gst-f7",
-  "/gst-io": "/accounting/gst-io",
-  "/accounting_gst_io": "/accounting/gst-io",
-  "/wht": "/accounting/wht",
-  "/withholding-tax": "/accounting/wht",
-  "/accounting_wht": "/accounting/wht",
-  "/eci": "/accounting/eci",
-  "/accounting_eci": "/accounting/eci",
-  "/form-cs": "/accounting/form-cs",
-  "/form-c-s": "/accounting/form-cs",
-  "/accounting_formcs": "/accounting/form-cs",
-  "/iaf": "/accounting/iaf",
-  "/iras-audit-file": "/accounting/iaf",
-  "/accounting_iaf": "/accounting/iaf",
-  "/ar": "/accounting/ar",
-  "/ar-collections": "/accounting/ar",
-  "/ar-aging": "/accounting/ar-aging",
-  "/accounting_ar": "/accounting/ar",
-  "/accounting_ar_aging": "/accounting/ar-aging",
-  "/customer-statement": "/accounting/customer-statement",
-  "/accounting_cust_stmt": "/accounting/customer-statement",
-  "/ap": "/accounting/ap",
-  "/ap-payments": "/accounting/ap",
-  "/ap-aging": "/accounting/ap-aging",
-  "/accounting_ap": "/accounting/ap",
-  "/accounting_ap_aging": "/accounting/ap-aging",
-  "/vendor-statement": "/accounting/vendor-statement",
-  "/accounting_vendor_stmt": "/accounting/vendor-statement",
-
-  // Documents & System
-  "/purchase_quotations": "/purchase-quotations",
-  "/purchase_orders": "/purchase-orders",
-  "/vendor_invoices": "/vendor-invoices",
-  "/sales_orders": "/sales-orders",
-  "/proforma_invoices": "/proforma-invoices",
-  "/delivery_orders": "/delivery-orders",
-  "/credit_notes": "/credit-notes",
-  "/debit_notes": "/debit-notes",
-  "/point_of_sale": "/point-of-sale",
-  "/bill_of_materials": "/bill-of-materials",
-  "/multi_price_level": "/multi-price-level",
-  "/admin/users": "/admin",
-  "/users": "/admin",
-  "/user-management": "/admin",
-  "/user_management": "/admin",
-  "/backups": "/settings/backups",
-  "/backup": "/settings/backups",
-  "/accounting/backups": "/settings/backups",
-  "/backups/create": "/settings/backups?vedaCreate=1",
-  "/backup/create": "/settings/backups?vedaCreate=1",
-  "/create-backup": "/settings/backups?vedaCreate=1",
-  "/year-end": "/settings/year-end",
-  "/year-end-process": "/settings/year-end",
-  "/yearend": "/settings/year-end",
-  "/report-designer": "/report-templates",
-  "/report-design": "/report-templates",
-  "/report_templates": "/report-templates",
-  "/pos": "/point-of-sale",
-  "/bom": "/bill-of-materials",
-
-  // Payroll & IR8A
-  "/ir8a": "/payroll/ir8a",
-  "/ir8a-ais": "/payroll/ir8a",
-  "/ir8a/ais": "/payroll/ir8a",
-  "/ais": "/payroll/ir8a/ais",
-  "/ais-submission": "/payroll/ir8a/ais",
-  "/ir8a-employers": "/payroll/ir8a/employers",
-  "/ir8a/employers": "/payroll/ir8a/employers",
-  "/employers-ir8a": "/payroll/ir8a/employers",
-  "/employer-ir8a": "/payroll/ir8a/employers",
-  "/employers": "/payroll/ir8a/employers",
-
-  // Fixed Assets
-  "/fixed-assets": "/assets",
-  "/add-asset": "/assets",
-  "/asset-register": "/assets/register",
-  "/assets-register": "/assets/register",
-  "/depreciation": "/assets/depreciation",
-  "/depreciation-schedule": "/assets/depreciation",
-  "/asset-depreciation": "/assets/depreciation",
-  "/disposal": "/assets/disposal",
-  "/asset-disposal": "/assets/disposal",
-  "/disposal-report": "/assets/disposal-report",
-  "/asset-disposal-report": "/assets/disposal-report",
-
-  // Manpower Supply
-  "/timesheets": "/manpower/suppliers/timesheets",
-  "/timesheet": "/manpower/suppliers/timesheets",
-  "/timesheet-management": "/manpower/suppliers/timesheets",
-  "/manpower/timesheets": "/manpower/suppliers/timesheets",
-  "/manpower/vendors/timesheets": "/manpower/suppliers/timesheets",
-  "/manpower/vendors/quotations": "/manpower/suppliers/quotations",
-  "/manpower/vendors/purchase-orders": "/manpower/suppliers/purchase-orders",
-  "/manpower/vendors/vendor-invoices": "/manpower/suppliers/vendor-invoices",
-};
 
 function normalizeNavPath(path: string): string {
   let p = String(path || "").trim();
@@ -525,15 +364,6 @@ function normalizeNavPath(path: string): string {
   if (!p.startsWith("/")) p = `/${p}`;
   const [pathname, search] = p.split("?");
   const clean = pathname.replace(/\/+$/, "") || "/";
-  if (PATH_ALIASES[clean]) {
-    const mapped = PATH_ALIASES[clean];
-    return search ? `${mapped}?${search}` : mapped;
-  }
-  const withHyphens = clean.replace(/_/g, "-");
-  if (PATH_ALIASES[withHyphens]) {
-    const mapped = PATH_ALIASES[withHyphens];
-    return search ? `${mapped}?${search}` : mapped;
-  }
   return search ? `${clean}?${search}` : clean;
 }
 
@@ -542,9 +372,6 @@ function normalizeNavPath(path: string): string {
 
 
 
-function matchClosePanelCommand(text: string): boolean {
-  return matchVoiceControl(text, ["closePanel"]) === "closePanel";
-}
 
 
 async function closeDialog(): Promise<{ closed: boolean; message: string; closedWhat?: string }> {
@@ -603,7 +430,7 @@ function cancelForm(
     };
   }
 
-  const parentList = getParentListRoute(currentPath) || "/dashboard";
+  const parentList = parentListFor(currentPath) || "/dashboard";
   if (opts?.previousPath && opts.previousPath === parentList && window.history.length > 1) {
     window.history.back();
   } else {
@@ -658,121 +485,10 @@ function logNavTrace(payload: Record<string, unknown>) {
 const VEDA_IDLE_MS = 10_000;
 
 
-const PATH_LABELS: Record<string, string> = {
-  "/ai-agent-preview": "Preview",
-  "/dashboard": "Dashboard",
-  "/inventory/warehouses": "Warehouses",
-  "/warehouses": "Warehouses",
-  "/inventory/stock-transfer": "Stock Transfer",
-  "/stock-transfer": "Stock Transfer",
-  "/inventory/reports": "Stock Reports",
-  "/inventory/sales-person-wise-report": "Sales Person Wise Report",
-  "/inventory/batch-expiry": "Batch & Expiry",
-  "/stock": "Item Master",
-  "/stock/new": "New Stock Item",
-  "/invoices": "Invoices",
-  "/invoices/new": "New Invoice",
-  "/quotations": "Quotations",
-  "/quotations/new": "New Quotation",
-  "/purchase-orders": "Purchase Orders",
-  "/purchase-orders/new": "New Purchase Order",
-  "/delivery-orders": "Delivery Orders",
-  "/delivery-orders/new": "New Delivery Order",
-  "/sales-orders": "Sales Orders",
-  "/sales-orders/new": "New Sales Order",
-  "/purchase-quotations": "Purchase Quotations",
-  "/purchase-quotations/new": "New Purchase Quotation",
-  "/proforma-invoices": "Proforma Invoices",
-  "/proforma-invoices/new": "New Proforma Invoice",
-  "/credit-notes": "Credit Notes",
-  "/credit-notes/new": "New Credit Note",
-  "/manpower/customers/credit-notes": "Manpower Customer — Credit Note",
-  "/manpower/customers/credit-notes/new": "New Credit Note",
-  "/debit-notes": "Debit Notes",
-  "/debit-notes/new": "New Debit Note",
-  "/point-of-sale": "Point of Sale",
-  "/bill-of-materials": "Bill of Materials",
-  "/multi-price-level": "Multi Price Level",
-  "/grn": "Goods Receipt Notes",
-  "/grn/new": "New Goods Receipt Note",
-  "/vendor-invoices": "Vendor Invoices",
-  "/vendor-invoices/new": "New Vendor Invoice",
-  "/customers": "Customers",
-  "/customers?vedaNew=1": "New Customer",
-  "/vendors": "Vendors",
-  "/vendors?vedaNew=1": "New Vendor",
-  "/sales-persons": "Sales Persons",
-  "/address-book": "Address Book",
-  "/assets": "Fixed Assets",
-  "/assets/new": "New Asset",
-  "/assets/register": "Asset Register",
-  "/assets/register/new": "Create Asset",
-  "/assets/depreciation": "Depreciation Schedule",
-  "/assets/disposal": "Asset Disposal",
-  "/assets/disposal-report": "Asset Disposal Report",
-  "/licenses": "Licenses",
-  "/licenses/new": "New License",
-  "/employees": "Employees",
-  "/employees/new": "New Employee",
-  "/payroll": "Payroll",
-  "/payroll/ir8a": "IR8A",
-  "/payroll/ir8a/ais": "AIS Submission",
-  "/payroll/ir8a/employers": "Employer's (IR8A)",
-  "/manpower/suppliers/quotations": "Manpower Vendors — Quotation",
-  "/manpower/suppliers/purchase-orders": "Manpower Vendors — Purchase Order",
-  "/manpower/suppliers/timesheets": "Manpower Vendors — Time Sheet Management",
-  "/manpower/suppliers/timesheets/new": "New Vendor Timesheet",
-  "/manpower/suppliers/vendor-invoices": "Manpower Vendors — Vendor Invoice",
-  "/manpower/customers/quotations": "Manpower Customer — Quotation",
-  "/manpower/customers/sales-orders": "Manpower Customer — Sales Order",
-  "/manpower/customers/timesheets": "Manpower Customer — Time Sheet Management",
-  "/manpower/customers/timesheets/new": "New Customer Timesheet",
-  "/manpower/customers/tax-invoices": "Manpower Customer — Tax Invoice",
-  "/accounting/chart-of-accounts": "Chart of Accounts",
-  "/accounting/bank-reconciliation": "Bank Reconciliation",
-  "/accounting/journal-entries": "Journal Entries",
-  "/accounting/journal-entries/new": "New Journal Entry",
-  "/accounting/profit-loss": "Profit & Loss",
-  "/accounting/cash-flow": "Cash Flow Statement",
-  "/accounting/iaf": "IRAS Audit File",
-  "/accounting/gst-f5": "GST F5 Return",
-  "/accounting/gst-f7": "GST F7 Amended Return",
-  "/accounting/gst-io": "GST IO Listing",
-  "/accounting/wht": "Withholding Tax",
-  "/accounting/eci": "ECI",
-  "/accounting/form-cs": "Form C-S",
-  "/accounting/ar": "AR Collections",
-  "/accounting/ar-aging": "AR Aging",
-  "/accounting/ap": "AP Payments",
-  "/accounting/ap-aging": "AP Aging",
-  "/accounting/balance-sheet": "Balance Sheet",
-  "/accounting/trial-balance": "Trial Balance",
-  "/accounting/customer-statement": "Customer Statement",
-  "/accounting/vendor-statement": "Vendor Statement",
-  "/accounting/general-ledger": "General Ledger",
-  "/accounting/expenses": "Expenses",
-  "/accounting/expenses/new": "New Expense",
-  "/accounting/income": "Income",
-  "/accounting/income/new": "New Income",
-  "/projects": "Project Vouchers",
-  "/projects/organizations-sites": "Projects",
-  "/projects/new": "New Project",
-  "/admin": "User Management",
-  "/admin/users": "User Management",
-  "/audit-log": "Audit Log",
-  "/settings": "Settings",
-  "/settings/backups": "Backup & Restore",
-  "/settings/backups?vedaCreate=1": "Create Backup",
-  "/settings/year-end": "Year End Process",
-  "/report-templates": "Report Templates",
-};
 
 /** The sidebar's name for a page (also pages added later), else the path's last word. */
 function catalogLabelForPath(path: string): string {
   const clean = String(path || "").split("?")[0].replace(/\/+$/, "") || "/";
-  // NAV_ROUTES labels are already qualified ("Income & Expenses Reports", not "Reports").
-  const nav = NAV_ROUTES.find((r) => r.path === clean);
-  if (nav) return nav.label;
   const page = CATALOG_PAGES.find((p) => p.path === clean);
   return page ? speakableLabel(page.label) : "";
 }
@@ -1384,7 +1100,6 @@ function getSpeechLang(): string {
   ).stt;
 }
 
-/** Fix common Web Speech mishears for BizOne / Singapore ERP phrases. */
 /** Speech-to-text repeats: "view the view the profile" → "view the profile". Same rule as the server. */
 function collapseRepeatedWords(text: string): string {
   let words = String(text || "").split(/\s+/).filter(Boolean);
@@ -1412,13 +1127,13 @@ function normalizeVoiceTranscript(raw: string): string {
   return collapseRepeatedWords(writeSpokenEmails(fixCommonSlips(String(raw || "").replace(/\s+/g, " ").trim())));
 }
 
-const ERP_SCORE_WORDS = [
-  "quotation", "quotations", "quote", "invoice", "invoices", "purchase", "order", "orders",
-  "delivery", "customer", "vendor", "supplier", "employee", "create", "open", "form",
-  "save", "preview", "download", "veda", "new", "edit", "asset", "assets", "stock", "items",
-];
+/** Words of this app: its page names (from the sidebar and router) and the actions the assistant takes. */
+const ERP_SCORE_WORDS = Array.from(new Set([
+  ...CATALOG_PAGES.flatMap((p) => speakableLabel(p.label).toLowerCase().split(/[^a-z]+/)).filter((w) => w.length >= 4),
+  "create", "open", "form", "save", "preview", "download", "new", "edit",
+]));
 
-/** Prefer the SpeechRecognition alternative that best matches ERP vocabulary. */
+/** Prefer the SpeechRecognition alternative that best matches the app's own vocabulary. */
 function pickBestSpeechAlternative(result: SpeechRecognitionResult | any): { text: string; conf: number } {
   const alts: Array<{ text: string; conf: number; score: number }> = [];
   const n = result?.length ?? 0;
@@ -2056,6 +1771,7 @@ async function streamChat(
       previousInterrupted: takePreviousInterrupted(),
       inputMode: _turnInputMode,
       pageCatalog: pageCatalogForServer(),
+      appRoutes: appRoutesForServer(),
       // Tabs and buttons on screen now, so a name on screen is read as that control.
       screenControls: { tabs: visibleTabLabels(), buttons: visibleButtonLabels() },
       focusRecord: _focusRecordForServer(),
@@ -3566,13 +3282,6 @@ export function AgentPanel() {
           break;
         }
 
-        if (matchClosePanelCommand(command)) {
-          logVoiceControl("closePanel", command);
-          logNavTrace({ transcript: command, tool: "closePanel", closedWhat: "veda_panel", dirty: false });
-          setOpen(false);
-          break;
-        }
-
         // Every utterance goes to the model with the conversation and the screen; it decides what
         // the words mean ("change it" after her question means what it meant). No browser shortcuts.
         setConvState("processing");
@@ -4002,11 +3711,10 @@ export function AgentPanel() {
   }, []);
 
   const handleNavigate = useCallback((path: string, prefill: any, reason: string, key?: string) => {
-    const entry = key ? findNavByKey(key) : undefined;
     const requested = path && normalizeNavPath(path);
-    const normalized = resolveAccessiblePath(requested && matchesAppRoute(requested) ? requested : entry?.path || requested, hasModuleAccess);
+    const normalized = resolveAccessiblePath(requested, hasModuleAccess);
     if (!matchesAppRoute(normalized)) {
-      const missing = "I couldn't find that page in BizOne.";
+      const missing = "I couldn't find that page.";
       setMessages(p => isDuplicateNotice(p, missing) ? p : [...p, { id: `missing-page-${Date.now()}`, role: "assistant", content: missing, complete: true }]);
       return;
     }
@@ -4025,7 +3733,7 @@ export function AgentPanel() {
     } else {
       guidedFormPathRef.current = null;
     }
-    const label = entry?.label || PATH_LABELS[normalized] || catalogLabelForPath(normalized) || navChipLabel(reason) || normalized.split("/").filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
+    const label = catalogLabelForPath(normalized) || navChipLabel(reason) || pageLabelFor(normalized);
     setMessages(p => p.map(m =>
       m.role === "assistant" && !m.complete
         ? { ...m, navigated: { path: normalized, label } }
@@ -4211,14 +3919,6 @@ export function AgentPanel() {
       cancelSpeech({ bargeIn: true });
       if (!panelListenAbortRef.current && !convActiveRef.current) activateVedaRef.current(undefined, true);
       else if (convActiveRef.current) enterListening(true);
-      return;
-    }
-
-    if (matchClosePanelCommand(answerText)) {
-      logVoiceControl("closePanel", answerText);
-      logNavTrace({ transcript: answerText, tool: "closePanel", closedWhat: "veda_panel", dirty: false });
-      setInput("");
-      setOpen(false);
       return;
     }
 
@@ -4685,7 +4385,7 @@ export function AgentPanel() {
               Where should we start?
             </h2>
             <p className="text-xs text-muted-foreground mt-1 text-center max-w-[260px]">
-              Ask questions, run reports, or navigate BizOne
+              Ask questions, run reports, or navigate the app
             </p>
 
 

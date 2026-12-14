@@ -6,7 +6,10 @@
  * forms one after another (open, fill, save, unasked), keeps which are done per user, and a
  * resume carries on from there. One short summary at the end, no per-page chatter.
  */
-import { OPEN_FORMS, type OpenFormTarget } from "./ai-agent-form-targets.js";
+import type { ClientPage } from "./ai-agent-page-catalog.js";
+
+/** One page of the run: its New form, as the app reported it. */
+export type OpenFormTarget = { entity: string; path: string; label: string };
 
 /**
  * The model decides when the user wants this (tool fillAllPagesWithDummyData, from what they mean);
@@ -17,26 +20,21 @@ export const BULK_FILL_TOOL = "fillAllPagesWithDummyData";
 /** Tools a page step runs once the user approved the whole job (or save access is on). */
 export const BULK_STEP_TOOLS: ReadonlySet<string> = new Set(["openForm", "fillCurrentForm", "submitCurrentForm", "getScreenState"]);
 
-// Records other forms pick from come first (customers before invoices, employees before payroll).
-const ORDER = [
-  "customer", "vendor", "employee", "stock_item", "organization", "asset", "license", "multi_price_level",
-  "payroll_config", "quotation", "sales_order", "proforma_invoice", "invoice", "delivery_order",
-  "credit_note", "debit_note", "purchase_quotation", "purchase_order", "grn", "vendor_invoice",
-  "vendor_proforma_invoice", "expense", "income", "journal", "customer_timesheet", "timesheet",
-];
-
-/** Every create form once (Projects and Organizations are the same form), in dependency order. */
-export function bulkFillTargets(manpower = false): OpenFormTarget[] {
+/**
+ * Every New form the app reports, once, in the user's sidebar order (the app's own order: directories
+ * come before the documents that pick from them). Nothing here lists pages.
+ */
+export function bulkFillTargets(pages: ClientPage[]): OpenFormTarget[] {
   const seen = new Set<string>();
-  const forms = [...OPEN_FORMS]
-    .filter((f) => manpower || !f.path.startsWith("/manpower/"))
-    .sort((a, b) => (ORDER.indexOf(a.entity) + 1 || 99) - (ORDER.indexOf(b.entity) + 1 || 99));
-  return forms.filter((f) => {
-    const key = f.path.split("?")[0];
-    if (seen.has(key)) return false;
+  const out: OpenFormTarget[] = [];
+  for (const p of pages) {
+    if (!p.newPath) continue;
+    const key = p.newPath.split("?")[0];
+    if (seen.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    out.push({ entity: p.newPath, path: p.newPath, label: `New ${p.label}` });
+  }
+  return out;
 }
 
 export type BulkFillState = {
@@ -93,7 +91,7 @@ export function pageName(f: OpenFormTarget): string {
 /** The engine message for one page of the run. */
 export function bulkFillStepMessage(f: OpenFormTarget, index: number, total: number): string {
   return `Dummy data on every page, page ${index} of ${total}: ${pageName(f)}. ` +
-    `Call openForm with entity "${f.entity}". Fill every field, required ones first, with realistic Singapore test data ` +
+    `Call openForm with path "${f.path}". Fill every field, required ones first, with realistic Singapore test data ` +
     "(choose existing options in dropdowns; dates in the current financial year; at least one line on documents). " +
     "Then save it with submitCurrentForm. The user gave permission to save: do not ask. " +
     "If the form shows an error, fix those fields once and save again. " +

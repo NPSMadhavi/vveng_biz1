@@ -27,19 +27,6 @@ assert.equal(preApprovedBySaveAccess(owner, "submitCurrentForm"), false);
 assert.equal(vedaToolMeta("submitCurrentForm").requires_approval, true, "without save access saving asks");
 console.log("veda-save-access tests passed");
 
-// The user's own words, in any phrasing, turn it on (same turn) or off.
-import { saveAccessIntent } from "../ai-agent-save-access.ts";
-for (const on of [
-  "What I say, don't ask me to say.", "dont ask me", "Do not ask me again, just do it", "stop asking",
-  "no need to ask", "just save it", "go ahead and save everything", "save without asking",
-  "I'm giving you access for now", "you have full access",
-]) assert.equal(saveAccessIntent(on), "on", on);
-for (const off of ["ask me before saving again", "ask me first", "always ask", "keep asking me"]) {
-  assert.equal(saveAccessIntent(off), "off", off);
-}
-for (const none of ["save it", "go for it", "post a journal of 500", "don't check the GST box", "just create an invoice", "ask the customer for their email"]) {
-  assert.equal(saveAccessIntent(none), null, none);
-}
 // The message itself says to save: no approval question this turn (void / send / delete still ask).
 import { asksToSaveNow, turnPreApproval } from "../ai-agent-save-access.ts";
 for (const yes of ["create organization Prem Sai and save it", "save it", "Post the journal", "add a customer Acme", "update the site name to HQ"]) {
@@ -56,9 +43,6 @@ assert.equal(approves("voidInvoice"), false);
 assert.equal(approves("deleteOrganization"), false);
 assert.equal(turnPreApproval(noAccess, "open organizations")("submitCurrentForm"), false);
 console.log("veda-save-access phrases passed");
-
-// The first message of the reported session grants access in that same turn.
-assert.equal(saveAccessIntent("dont ask me shall i save this save it dont ask me i am giving acess for now"), "on");
 
 // "Shall I save it?" while save access is on is caught (the route then saves instead of asking).
 import { asksPermissionToSave, saveNowMessage, shouldSaveInsteadOfAsking } from "../ai-agent-save-access.ts";

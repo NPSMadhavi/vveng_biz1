@@ -1,7 +1,6 @@
 /** "Open projects" is never refused. Run: npx tsx src/lib/agent-rbac-projects.test.ts */
 import assert from "node:assert/strict";
 import { authorizeTool, pathAccess, type AgentAuthContext } from "./agent-rbac.ts";
-import { findOpenForm } from "./ai-agent-form-targets.ts";
 
 const admin: AgentAuthContext = { userId: 1, role: "Admin", isAdmin: true, companyId: 1, modules: [], permissions: [] };
 // A company whose modules do not include "projects" (the sidebar still shows Projects).
@@ -13,7 +12,7 @@ assert.deepEqual(pathAccess("/projects/organizations-sites?vedaNew=1"), { module
 for (const auth of [admin, staff]) {
   assert.equal(authorizeTool(auth, "navigateTo", { path: "/projects/organizations-sites" }), null, `${auth.role}: open projects`);
   // "Create a new project" opens the New Organization dialog the same way.
-  assert.equal(authorizeTool(auth, "navigateTo", { path: findOpenForm("project")!.path.split("?")[0] }), null, `${auth.role}: new project`);
+  assert.equal(authorizeTool(auth, "navigateTo", { path: "/projects/organizations-sites" }), null, `${auth.role}: new project`);
 }
 
 // The old project vouchers list keeps its own module.

@@ -5,7 +5,7 @@
  */
 import type { LiveCase, LiveTrace } from "./fixtures-live.ts";
 import { bulkFillStepMessage, bulkFillState, saveBulkFillState, unfinishedBulkFillLine } from "../../ai-agent-bulk-fill.js";
-import { findOpenForm } from "../../ai-agent-form-targets.js";
+
 import { sidebarPromptLine } from "../../ai-agent-page-catalog.js";
 
 const calls = (t: LiveTrace, name: string) => t.calls.filter((c) => c.name === name);
@@ -226,7 +226,7 @@ export const TESTER_CASES: LiveCase[] = [
   // fill every field (GST too) and save, no question. (The app approves the save itself in this run.)
   {
     id: "tester-bulk-step-no-questions",
-    utterance: bulkFillStepMessage(findOpenForm("customer")!, 1, 24),
+    utterance: bulkFillStepMessage({ entity: "Customers", path: "/customers/new", label: "New Customer" }, 1, 24),
     path: "/customers",
     form: [
       { name: "name", label: "Customer Name", type: "text", value: "", required: true },

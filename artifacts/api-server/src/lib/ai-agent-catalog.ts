@@ -1,92 +1,6 @@
-/** Central Veda catalog: navigation map and tool schemas (data, not route logic). */
+/** Tool schemas. Pages are not listed here: the app sends its own page list with each turn. */
 import { ORGANIZATION_TOOLS } from "./ai-agent-organization-catalog.js";
-import { OPEN_FORM_KEYS } from "./ai-agent-form-targets.js";
 
-export const NAV_KEY_TO_PATH: Record<string, string> = {
-  dashboard: "/dashboard",
-  invoices: "/invoices",
-  quotations: "/quotations",
-  sales_orders: "/sales-orders",
-  proforma_invoices: "/proforma-invoices",
-  credit_notes: "/credit-notes",
-  debit_notes: "/debit-notes",
-  delivery_orders: "/delivery-orders",
-  purchase_quotations: "/purchase-quotations",
-  purchase_orders: "/purchase-orders",
-  vendor_invoices: "/vendor-invoices",
-  vendor_proforma_invoices: "/vendor-proforma-invoices",
-  grn: "/grn",
-  // Sidebar "Projects" = Organizations & Sites; the project expense list has its own key.
-  projects: "/projects/organizations-sites",
-  project_vouchers: "/projects",
-  point_of_sale: "/point-of-sale",
-  pos_reports: "/point-of-sale/reports",
-  bill_of_materials: "/bill-of-materials",
-  multi_price_level: "/multi-price-level",
-  stock: "/stock",
-  warehouses: "/inventory/warehouses",
-  stock_transfer: "/inventory/stock-transfer",
-  stock_reports: "/inventory/reports",
-  sales_person_wise_report: "/inventory/sales-person-wise-report",
-  batch_expiry: "/inventory/batch-expiry",
-  vendors: "/vendors",
-  customers: "/customers",
-  sales_persons: "/sales-persons",
-  address_book: "/address-book",
-  assets: "/assets",
-  asset_register: "/assets/register",
-  asset_depreciation: "/assets/depreciation",
-  asset_disposal: "/assets/disposal",
-  licenses: "/licenses",
-  employees: "/employees",
-  payroll: "/payroll",
-  payroll_process: "/payroll/process",
-  payroll_ir8a: "/payroll/ir8a",
-  payroll_ais: "/payroll/ir8a/ais",
-  payroll_employers: "/payroll/ir8a/employers",
-  accounting_coa: "/accounting/chart-of-accounts",
-  accounting_je: "/accounting/journal-entries",
-  accounting_gl: "/accounting/general-ledger",
-  accounting_tb: "/accounting/trial-balance",
-  accounting_bs: "/accounting/balance-sheet",
-  accounting_pl: "/accounting/profit-loss",
-  accounting_income_expenses: "/accounting/income-expenses",
-  accounting_cf: "/accounting/cash-flow",
-  accounting_expenses: "/accounting/expenses",
-  accounting_income: "/accounting/income",
-  accounting_bank_recon: "/accounting/bank-reconciliation",
-  accounting_ar: "/accounting/ar",
-  accounting_ar_aging: "/accounting/ar-aging",
-  accounting_ap: "/accounting/ap",
-  accounting_ap_aging: "/accounting/ap-aging",
-  accounting_cust_stmt: "/accounting/customer-statement",
-  accounting_vendor_stmt: "/accounting/vendor-statement",
-  accounting_gst_f5: "/accounting/gst-f5",
-  accounting_gst_f7: "/accounting/gst-f7",
-  accounting_gst_io: "/accounting/gst-io",
-  accounting_wht: "/accounting/wht",
-  accounting_eci: "/accounting/eci",
-  accounting_form_cs: "/accounting/form-cs",
-  accounting_iaf: "/accounting/iaf",
-  admin: "/admin",
-  settings: "/settings",
-  backups: "/settings/backups",
-  year_end: "/settings/year-end",
-  audit_log: "/audit-log",
-  report_templates: "/report-templates",
-  manpower_cust_quotations: "/manpower/customers/quotations",
-  manpower_cust_so: "/manpower/customers/sales-orders",
-  manpower_cust_timesheets: "/manpower/customers/timesheets",
-  manpower_cust_ts_report: "/manpower/customers/timesheets/report",
-  manpower_cust_tax_invoices: "/manpower/customers/tax-invoices",
-  manpower_supp_quotations: "/manpower/suppliers/quotations",
-  manpower_supp_po: "/manpower/suppliers/purchase-orders",
-  manpower_supp_timesheets: "/manpower/suppliers/timesheets",
-  manpower_supp_ts_report: "/manpower/suppliers/timesheets/report",
-  manpower_supp_vendor_invoices: "/manpower/suppliers/vendor-invoices",
-};
-
-export const NAV_ROUTE_KEYS = Object.keys(NAV_KEY_TO_PATH);
 
 export const AGENT_TOOLS = [
   {
@@ -644,13 +558,13 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "openForm",
-      description: "Open a New <entity> creation form. Use whenever the user wants to create or add a record ('create a customer', 'add a vendor', 'new invoice').",
+      description: "Open a page's New form to create a record. Choose it from the App pages list in your context (the [New: …] path of the page whose record the user wants to create).",
       parameters: {
         type: "object",
         properties: {
-          entity: { type: "string", enum: OPEN_FORM_KEYS, description: "Which New form to open. Pick the key that matches what the user wants to create (\"add a supplier\" is vendor, \"new bill\" is vendor_invoice)." },
+          path: { type: "string", description: "A New form path exactly as the App pages list gives it, e.g. the [New: …] of the page." },
         },
-        required: ["entity"],
+        required: ["path"],
       },
     },
   },
@@ -718,26 +632,21 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "navigateTo",
-      description: "Navigate the application to any page, module, document, or form. Prefer passing `key` for standard pages (never invent paths for sidebar groups like Transactions/Directory/Accounting/System). Use `path` for specific document IDs (/invoices/123) or /new forms.",
+      description: "Open a page of the app. Choose the path from the App pages list in your context (a page's path, a record page under it such as <path>/<id>, or a page path with one of its listed address options). Never invent a path; if no page fits, say so.",
       parameters: {
         type: "object",
         properties: {
-          key: {
-            type: "string",
-            enum: NAV_ROUTE_KEYS,
-            description: "Registry route key for standard pages (e.g. dashboard, invoices, quotations, sales_orders, proforma_invoices, credit_notes, debit_notes, delivery_orders, purchase_quotations, purchase_orders, vendor_invoices, grn, customers, vendors, sales_persons, address_book, stock, warehouses, projects (Organizations & Sites), project_vouchers (project expense list), assets, licenses, employees, payroll, accounting_coa, accounting_je, accounting_gl, accounting_tb, accounting_bs, accounting_pl, accounting_cf, accounting_expenses, accounting_income, accounting_bank_recon, accounting_ar, accounting_ap, settings, backups, admin, audit_log, etc.).",
-          },
           path: {
             type: "string",
-            description: "Optional explicit route path for dynamic document views (/invoices/:id), /new forms (/invoices/new, /employees/new), or modal query flags (/customers?vedaNew=1).",
+            description: "The page path from the App pages list, optionally with a record id or one of that page's address options.",
           },
           prefill: {
             type: "object",
-            description: "Form pre-fill for /new pages. Documents: { customerName, ... }. Employees: { name, email, phone, department, designation, ... }.",
+            description: "Form pre-fill for a New form page (field name to value).",
           },
-          reason: { type: "string", description: "Brief description, e.g. 'Opening new employee form for Priya'" },
+          reason: { type: "string", description: "Brief description of why this page is opened." },
         },
-        required: [],
+        required: ["path"],
       },
     },
   },
@@ -745,7 +654,7 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "openDirectoryForm",
-      description: "Open the New/Edit Customer or Vendor dialog. Prefer navigateTo /customers?vedaNew=1 or /vendors?vedaNew=1 first. For employees use navigateTo /employees/new.",
+      description: "Open the New/Edit dialog of a directory page (customer or vendor). For a new record prefer openForm with the page's New form from the App pages list.",
       parameters: {
         type: "object",
         properties: {
@@ -825,7 +734,7 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "createCustomer",
-      description: "Create a customer via API. Prefer guided dialog: navigateTo /customers?vedaNew=1 → fillCurrentForm → submitCurrentForm.",
+      description: "Create a customer via API. When collecting fields with the user, prefer the customers page New form (openForm) → fillCurrentForm → submitCurrentForm.",
       parameters: {
         type: "object",
         properties: {
@@ -866,7 +775,7 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "createVendor",
-      description: "Create a vendor via API. Prefer guided dialog on /vendors?vedaNew=1 when collecting fields with the user.",
+      description: "Create a vendor via API. When collecting fields with the user, prefer the vendors page New form (openForm).",
       parameters: {
         type: "object",
         properties: {

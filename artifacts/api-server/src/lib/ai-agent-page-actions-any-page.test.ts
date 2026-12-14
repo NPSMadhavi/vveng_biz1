@@ -7,52 +7,13 @@ import { readFileSync } from "node:fs";
 import {
   checkPageAction, isConfirmImportLabel, isConfirmImportText, opensFileWindow, screenHasStagedImport,
 } from "./ai-agent-page-action-guard.ts";
-import { delegatedTurnMessage, importButtons, importModuleChoice, pageActionTurnMessage } from "./ai-agent-delegate-reply.ts";
 import { emailDocFromPath, resolveEmailArgs } from "./ai-agent-email-target.ts";
 import { authorizeTool, type AgentAuthContext } from "./agent-rbac.ts";
 import { sanitizeScreen } from "./ai-agent-screen-check.ts";
 
-// ── 1. "import" / "export" without another page named: this page ──
-const quotationForm = { path: "/quotations/new", actions: ["Import Customer PO", "Import from PDF/Excel", "Import from Quotation"] };
-const q = pageActionTurnMessage("import", quotationForm);
-assert.match(q, /this page \(\/quotations\/new\)/);
-assert.match(q, /pageAction with action "import"/);
-assert.match(q, /several: Import Customer PO, Import from PDF\/Excel, Import from Quotation/);
-assert.doesNotMatch(q, /Employees/, "never forced to Employees");
-
-const creditNote = { path: "/credit-notes/new", actions: ["Import from Excel / PDF"] };
-assert.match(pageActionTurnMessage("import data", creditNote), /\/credit-notes\/new\), which shows Import from Excel \/ PDF/);
-assert.doesNotMatch(pageActionTurnMessage("import data", creditNote), /several/);
-
-const assets = { path: "/assets/register", actions: ["Export"] };
-const ex = pageActionTurnMessage("export to excel", assets);
-assert.match(ex, /action "export" and format "excel" here now/);
-assert.match(pageActionTurnMessage("download this list as csv", { path: "/payroll", actions: ["Download", "Export"] }), /format "csv"/);
-assert.match(pageActionTurnMessage("print", { path: "/invoices/12", actions: ["Print", "Send Email"] }), /action "print"/);
-
-// No Import on this page: ask once (the list now includes the document forms), never import elsewhere silently.
-const noImport = pageActionTurnMessage("import", { path: "/invoices", actions: ["Export", "New Invoice"] });
-assert.match(noImport, /shows no Import button\. Ask once which page/);
-assert.match(noImport, /Quotations/);
-// Other wording goes to the model unchanged.
-assert.equal(pageActionTurnMessage("import employees from my laptop", quotationForm), "");
-assert.equal(pageActionTurnMessage("send invoice 12 to a@b.com", quotationForm), "");
-
-// "Which module?" → "upto u": this page when it has Import, else Employees with its sample.
-const here = importModuleChoice("upto u", { path: "/stock", actions: ["Import", "Export"] });
-assert.deepEqual({ path: here?.path, here: here?.here, sample: here?.sample }, { path: "/stock", here: true, sample: false });
-const onQuote = delegatedTurnMessage({ userText: "you choose", formOpen: false, lastAssistant: "Which module would you like to import into?", currentPath: "/quotations/new", pageActions: quotationForm.actions });
-assert.match(onQuote, /stay on \/quotations\/new/);
-assert.match(onQuote, /label "Import Customer PO"/);
-assert.doesNotMatch(onQuote, /\/employees/);
-assert.equal(importModuleChoice("upto u", { path: "/dashboard", actions: [] })?.path, "/employees");
-// Named modules, now including the document forms.
-assert.equal(importModuleChoice("credit notes")?.path, "/credit-notes/new");
-assert.equal(importModuleChoice("purchase orders")?.path, "/purchase-orders/new");
-assert.equal(importModuleChoice("quotation")?.path, "/quotations/new");
-assert.equal(importModuleChoice("purchase quotations")?.path, "/purchase-quotations/new");
-assert.equal(importModuleChoice("you do it")?.path, "/employees", "the word 'do' is not Delivery Orders");
-assert.deepEqual(importButtons(["Import (3)", "Import from PO", "Confirm Import", "Export"]), ["Import from PO"]);
+// ── 1. "import" / "export": the model reads the page's own buttons (no keyword rewrite of the message) ──
+const route0 = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8");
+assert.doesNotMatch(route0, /pageActionTurnMessage|delegatedTurnMessage|importModuleChoice/);
 
 // ── 2. Staged rows: "click Import" adds them, on any module ──
 for (const t of ["click import", "Click Import", "click on the import button", "press import", "import them", "yes, import them", "confirm import", "confirm the import", "import all of them", "add them", "go ahead and import", "finish the import", "import the rows"]) {

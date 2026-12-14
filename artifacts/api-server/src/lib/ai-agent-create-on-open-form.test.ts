@@ -8,12 +8,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createBlockedByOpenForm, createBlockedMessage } from "./ai-agent-form-targets.ts";
 
-assert.equal(createBlockedByOpenForm("createVendor", "/vendors")?.entity, "vendor");
-assert.equal(createBlockedByOpenForm("createVendor", "/vendors?vedaNew=1")?.entity, "vendor");
-assert.equal(createBlockedByOpenForm("createCustomer", "/customers")?.entity, "customer");
-assert.equal(createBlockedByOpenForm("createEmployee", "/employees/new")?.entity, "employee");
-assert.equal(createBlockedByOpenForm("createStockItem", "/stock/new")?.entity, "stock_item");
-assert.equal(createBlockedByOpenForm("createPurchaseOrder", "/purchase-orders/new")?.entity, "purchase_order");
+assert.equal(createBlockedByOpenForm("createVendor", "/vendors")?.label, "Vendor");
+assert.equal(createBlockedByOpenForm("createVendor", "/vendors?vedaNew=1")?.label, "Vendor");
+assert.equal(createBlockedByOpenForm("createCustomer", "/customers")?.label, "Customer");
+assert.equal(createBlockedByOpenForm("createEmployee", "/employees/new")?.label, "Employee");
+assert.equal(createBlockedByOpenForm("createStockItem", "/stock/new")?.label, "Stock Item");
+assert.equal(createBlockedByOpenForm("createPurchaseOrder", "/purchase-orders/new")?.label, "Purchase Order");
+assert.equal(createBlockedByOpenForm("createCategory", "/inventory/categories?vedaNew=1")?.label, "Category");
 
 // Another record's form, no form, or not a create tool: runs as before.
 assert.equal(createBlockedByOpenForm("createVendor", "/customers"), null);

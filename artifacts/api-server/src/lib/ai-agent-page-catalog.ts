@@ -4,9 +4,16 @@
  * so the language model can open them without a server change.
  */
 
-export interface ClientPage { path: string; label: string; group?: string }
+/** A page as the app reports it: its path, sidebar label and section, its New form and address options. */
+export interface ClientPage { path: string; label: string; group?: string; newPath?: string; flags?: string[] }
+
+/** A router path the app has (":id" style params), with the module that guards it. */
+export interface ClientRoute { path: string; module?: string }
 
 const SAFE_PATH = /^\/[A-Za-z0-9/_-]{0,120}$/;
+const SAFE_NEW_PATH = /^\/[A-Za-z0-9/_-]{0,120}(?:\?veda[A-Z]\w{0,30}=1)?$/;
+const SAFE_ROUTE = /^\/[A-Za-z0-9/_:-]{0,120}$/;
+const SAFE_FLAG = /^veda[A-Z]\w{0,30}$/;
 const clean = (s: unknown, max: number) =>
   String(s ?? "").replace(/[\r\n\t`"<>{}]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -21,7 +28,17 @@ export function sanitizePageCatalog(raw: unknown): ClientPage[] {
     if (!SAFE_PATH.test(path) || !label || seen.has(path)) continue;
     seen.add(path);
     const group = clean((item as any)?.group, 60);
-    out.push(group ? { path, label, group } : { path, label });
+    const newPath = String((item as any)?.newPath ?? "").trim();
+    const flags = Array.isArray((item as any)?.flags)
+      ? (item as any).flags.map((x: unknown) => String(x ?? "")).filter((x: string) => SAFE_FLAG.test(x)).slice(0, 6)
+      : [];
+    out.push({
+      path,
+      label,
+      ...(group ? { group } : {}),
+      ...(SAFE_NEW_PATH.test(newPath) ? { newPath } : {}),
+      ...(flags.length ? { flags } : {}),
+    });
   }
   return out;
 }
@@ -49,12 +66,65 @@ export function sidebarPromptLine(pages: ClientPage[], maxChars = 3000): string 
   return out === head ? "" : out;
 }
 
-/** Prompt lines for pages the built-in route list does not cover yet. */
-export function extraPagePromptLines(pages: ClientPage[], knownPaths: Iterable<string>): string {
-  const known = new Set(knownPaths);
-  const extra = pages.filter((p) => !known.has(p.path));
-  if (!extra.length) return "";
-  return extra.map((p) => `  - ${p.group ? `${p.group} › ` : ""}${p.label}: ${p.path}`).join("\n");
+/** The router's paths as the app sent them (validated; the text never reaches a prompt unchecked). */
+export function sanitizeAppRoutes(raw: unknown): ClientRoute[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClientRoute[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 600)) {
+    const path = String((item as any)?.path ?? "").trim().replace(/\/+$/, "") || "/";
+    if (!SAFE_ROUTE.test(path) || seen.has(path)) continue;
+    seen.add(path);
+    const module = clean((item as any)?.module, 40);
+    out.push(module ? { path, module } : { path });
+  }
+  return out;
+}
+
+const bare = (p: string) => (String(p || "").split("?")[0].replace(/\/+$/, "") || "/").toLowerCase();
+
+/** The route a concrete path belongs to ("/invoices/42" -> "/invoices/:id"), or null if the app has none. */
+export function matchAppRoute(path: string, routes: ClientRoute[], pages: ClientPage[] = []): ClientRoute | null {
+  const segs = bare(path).split("/");
+  for (const p of pages) if (bare(p.path) === bare(path) || (p.newPath && bare(p.newPath) === bare(path))) return { path: bare(path) };
+  let best: ClientRoute | null = null;
+  let bestStatic = -1;
+  for (const r of routes) {
+    const rs = r.path.toLowerCase().split("/");
+    if (rs.length !== segs.length) continue;
+    let statics = 0;
+    let ok = true;
+    for (let i = 0; i < rs.length; i++) {
+      if (rs[i].startsWith(":")) { if (!segs[i]) { ok = false; break; } continue; }
+      if (rs[i] !== segs[i]) { ok = false; break; }
+      statics++;
+    }
+    if (ok && statics > bestStatic) { best = r; bestStatic = statics; }
+  }
+  return best;
+}
+
+/** A New-form address the app reported for one of its pages ("/invoices/new", "/customers?vedaNew=1"). */
+export function findCreateForm(path: string, pages: ClientPage[]): ClientPage | null {
+  const want = String(path || "").trim().toLowerCase().replace(/\/+$/, "");
+  return pages.find((p) => p.newPath && (p.newPath.toLowerCase() === want || bare(p.path) === bare(want))) ?? null;
+}
+
+/**
+ * Every page the user's sidebar offers, for the model: label, path, its New form and the address
+ * options its page reads. The model picks a path from this list; nothing here guesses for it.
+ */
+export function appPagesPromptBlock(pages: ClientPage[], maxChars = 6000): string {
+  if (!pages.length) return "";
+  const head = "App pages (label: path [New form] {address options}). navigateTo takes one of these paths (or a record page under it, e.g. <path>/<id>); openForm takes a New form path:";
+  let out = head;
+  for (const p of pages) {
+    const extra = [p.newPath ? ` [New: ${p.newPath}]` : "", p.flags?.length ? ` {${p.flags.map((f) => `?${f}=…`).join(" ")}}` : ""].join("");
+    const line = `\n- ${p.label}: ${p.path}${extra}`;
+    if (out.length + line.length > maxChars) break;
+    out += line;
+  }
+  return out;
 }
 
 export type ScreenControls = { tabs: string[]; buttons: string[] };

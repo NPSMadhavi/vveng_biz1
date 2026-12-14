@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { sanitizePageCatalog, extraPagePromptLines, sanitizeScreenControls, screenControlsPromptLine, sidebarPromptLine } from "../lib/ai-agent-page-catalog.js";
+import { appPagesPromptBlock, findCreateForm, matchAppRoute, sanitizeAppRoutes, sanitizePageCatalog, sanitizeScreenControls, screenControlsPromptLine, sidebarPromptLine, type ClientPage, type ClientRoute } from "../lib/ai-agent-page-catalog.js";
 import express from "express";
 import {
   db, invoicesTable, quotationsTable, customersTable, stockItemsTable,
@@ -38,17 +38,13 @@ import {
 } from "../lib/ai-agent-gateway.js";
 import { prepareSpeechChunks } from "../lib/ai-agent-speech-normalize.js";
 import {
-  getEntity,
-  listPathForKey,
   openRecordPath,
-  rewritePathForMode,
 } from "../lib/ai-agent-entity-registry.js";
 import { canAccessEntity, loadCompanyTxnMode } from "../lib/ai-agent-access.js";
 import { customerReceivablesForName } from "../lib/ai-agent-customer-ar.js";
 import { focusPromptLine, parseFocusHint, resolveFocus } from "../lib/ai-agent-record-focus.js";
-import { NOT_ASKED_TO_CREATE, OPEN_FORMS, OPEN_FORM_KEYS, createBlockedByOpenForm, createBlockedMessage, createFormOnPage, findOpenForm, mayOpenNewForm } from "../lib/ai-agent-form-targets.js";
+import { createBlockedByOpenForm, createBlockedMessage } from "../lib/ai-agent-form-targets.js";
 import { createAgentRun } from "../lib/agent-engine-client.js";
-import { resolveKeyedNavPath } from "../lib/ai-agent-nav-path.js";
 import { sanitizeMenu, sanitizeScreen, sanitizeSections, screenAfterLoad, screenIntentFor, screenOutcome } from "../lib/ai-agent-screen-check.js";
 import {
   brainMessage,
@@ -91,34 +87,31 @@ import { listConversation, saveConversationMessages } from "../lib/ai-agent-conv
 import { VedaOrchestrator } from "../lib/ai-agent-orchestrator.js";
 import { recordUiAck, awaitUiAck, latestUiAck } from "../lib/ai-agent-ui-ack.js";
 import { normalizeDateArgs } from "../lib/ai-agent-date-args.js";
-import { asksAboutLiveForm, checkFormFirstMessage, readLiveScreen } from "../lib/ai-agent-form-question.js";
-import { asksToSaveNow, hasSaveAccess, shouldSaveInsteadOfAsking, saveAccessIntent, saveNowMessage, setSaveAccess, turnPreApproval } from "../lib/ai-agent-save-access.js";
+import { asksToSaveNow, hasSaveAccess, shouldSaveInsteadOfAsking, saveNowMessage, setSaveAccess, turnPreApproval } from "../lib/ai-agent-save-access.js";
 import { interruptedContextLine } from "../lib/ai-agent-interrupt.js";
 import { sanitizeScrollDetail, scrollTargetFor } from "../lib/ai-agent-scroll-target.js";
-import { explainStop, isWhyQuestion, lastStopReason, saveStopReason, stopReasonFor, type StepResult } from "../lib/ai-agent-stop-reason.js";
+import { saveStopReason, stopReasonFor, type StepResult } from "../lib/ai-agent-stop-reason.js";
 import {
-  checkPageAction, clearFileWindow, FILE_WINDOW_HINT, isConfirmImportLabel, isConfirmImportText, isFileWindowFollowUp,
+  checkPageAction, clearFileWindow, isConfirmImportLabel, isConfirmImportText,
   noteFileWindow, notePageAction, opensFileWindow,
 } from "../lib/ai-agent-page-action-guard.js";
 import { capturePageScreenshot, assertSelectorOnUrl } from "../lib/ai-agent-browser-verify.js";
 import { selectToolsForTurn, turnTextForToolSelection } from "../lib/ai-agent-tool-select.js";
 import { claimsDataChange, isReadOnlyTool } from "../lib/ai-agent-verify.js";
-import { delegatedTurnMessage } from "../lib/ai-agent-delegate-reply.js";
 import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
-import { aboutLastActionMessage, ABOUT_LAST_ACTION_BLOCKED, asksAboutLastAction, dedupeReplySentences, emptyReplyText, honestReply, lastActionFallback, navigationReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
+import { dedupeReplySentences, emptyReplyText, honestReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
 import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser } from "../lib/ai-agent-confirm-loop.js";
-import { declineAndSaveMessage, declinesOfferAndSaves, falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
+import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
 import { batchStillPending, finishBatchMessage, itemsLeft, pendingBatchFromQuestion, type BatchCall, type PendingBatch } from "../lib/ai-agent-pending-batch.js";
-import { bareNavigationTarget, navigateNowMessage, navigationTurnMessage, pageLabelForPath } from "../lib/ai-agent-instant-command.js";
 import { isEmailAddress, normalizeEmailAddress } from "../lib/ai-agent-email-address.js";
 import {
   syncFormSessionFromClient,
   formatFormSessionForPrompt,
   type ClientFormSnapshot,
 } from "../lib/ai-agent-form-session.js";
-import { AGENT_TOOLS, NAV_KEY_TO_PATH } from "../lib/ai-agent-catalog.js";
+import { AGENT_TOOLS } from "../lib/ai-agent-catalog.js";
 import { isOrganizationTool, runOrganizationTool } from "../lib/ai-agent-organization-tools.js";
 
 const router: IRouter = Router();
@@ -145,18 +138,6 @@ function tokenOr(col: any, raw: string): SQL {
   return conds.length === 1 ? conds[0] : or(...conds) as SQL;
 }
 
-/** The app's real pages (page keys and form routes), lower-case, without query strings. */
-let knownAppPathsCache: Set<string> | null = null;
-function knownAppPaths(): ReadonlySet<string> {
-  if (!knownAppPathsCache) {
-    const clean = (p: string) => (p.split("?")[0].replace(/\/+$/, "") || "/").toLowerCase();
-    knownAppPathsCache = new Set([
-      ...Object.values(NAV_KEY_TO_PATH).map(clean),
-      ...OPEN_FORMS.flatMap((e) => [e.path, e.manpowerPath].filter((x): x is string => !!x)).map(clean),
-    ]);
-  }
-  return knownAppPathsCache;
-}
 
 
 const TIMESHEETS_UNAVAILABLE = "Timesheets aren't stored on the server yet, so I can't look them up";
@@ -190,7 +171,14 @@ async function executeTool(
   userId: number,
   auth: AgentAuthContext,
   currentPath?: string,
-  turn?: { screenState?: () => unknown; settledScreenState?: () => Promise<unknown>; userText?: () => string },
+  turn?: {
+    screenState?: () => unknown;
+    settledScreenState?: () => Promise<unknown>;
+    userText?: () => string;
+    /** The app's own page list and routes, sent by the browser this turn. */
+    pages?: ClientPage[];
+    routes?: ClientRoute[];
+  },
 ): Promise<any> {
   const denied = authorizeTool(auth, name, args || {}, currentPath);
   if (denied) return denied;
@@ -205,20 +193,11 @@ async function executeTool(
     return { error: TIMESHEETS_UNAVAILABLE, denied: true, reason: "timesheets_local_only" };
   }
 
-  // A New form by address (?vedaNew=1, /new) is a create too: not for "open / show / find X".
-  if (name === "navigateTo" && /[?&]vedaNew=1\b|\/new(?:[/?#]|$)/.test(String(args?.path || ""))
-    && turn?.userText && !mayOpenNewForm(turn.userText())) {
-    return { ok: false, error: NOT_ASKED_TO_CREATE, notRun: true };
-  }
-
   // "Open X" while the user is already on X: nothing to open. Say so, as a person would,
   // instead of reloading the page and announcing it again.
   if (name === "navigateTo" && currentPath && !args?.__checkedSamePage) {
-    const result = await executeTool(name, { ...(args || {}), __checkedSamePage: true }, companyId, userId, auth, currentPath);
+    const result = await executeTool(name, { ...(args || {}), __checkedSamePage: true }, companyId, userId, auth, currentPath, turn);
     if (result?._navigate && !result.prefill && samePagePath(result.path, currentPath)) {
-      // Already here, and asked to create what this page makes: open its New form now (one step).
-      const form = createFormOnPage(currentPath, turn?.userText?.() || "");
-      if (form) return executeTool("openForm", { entity: form.entity }, companyId, userId, auth, currentPath, turn);
       return {
         alreadyThere: true,
         path: result.path,
@@ -1147,25 +1126,20 @@ async function executeTool(
     }
 
     case "openForm": {
-      const hit = findOpenForm(args.entity);
-      if (!hit) {
-        // Not one of the enum keys: give the model the valid keys so it can correct the call.
-        return { ok: false, error: "unknown_form", unknownEntity: true, valid_entities: OPEN_FORM_KEYS };
+      // The New form path the model chose from the App pages list the browser sent this turn.
+      const pages = turn?.pages || [];
+      const hit = findCreateForm(String(args.path || args.entity || ""), pages);
+      if (!hit?.newPath) {
+        return {
+          ok: false,
+          error: "unknown_form",
+          note: "Not a New form of any page in the App pages list. Pick the [New: …] path of the page whose record the user wants to create, or say this page has no New form.",
+          newForms: pages.filter((p) => p.newPath).map((p) => ({ page: p.label, path: p.newPath })),
+        };
       }
-      // Only a New form the user asked for ("open Prem organization" is not "create").
-      if (turn?.userText && !mayOpenNewForm(turn.userText())) {
-        return { ok: false, error: NOT_ASKED_TO_CREATE, notRun: true };
-      }
-      // Same mode rewrite + RBAC gate as navigateTo: manpower companies use
-      // /manpower/... document routes, and opening a /new form needs "create".
-      const { txnMode } = await loadCompanyTxnMode(companyId);
-      // RBAC on the canonical path (/manpower/* has no module mapping), navigate to the mode path.
-      const denied = authorizeTool(auth, "navigateTo", { path: hit.path.split("?")[0] });
-      if (denied) return { ...denied, txnMode };
-      const formPath = txnMode === "manpower" && hit.manpowerPath
-        ? hit.manpowerPath
-        : rewritePathForMode(hit.path, txnMode);
-      return { _openForm: true, entity: hit.entity, path: formPath, label: hit.label };
+      const denied = authorizeTool(auth, "navigateTo", { path: hit.newPath.split("?")[0] });
+      if (denied) return denied;
+      return { _openForm: true, entity: hit.label, path: hit.newPath, label: `New ${hit.label}` };
     }
 
     case "goBack": {
@@ -1215,185 +1189,26 @@ async function executeTool(
     }
 
     case "navigateTo": {
-      const { txnMode } = await loadCompanyTxnMode(companyId);
-      const requestedKey = typeof args.key === "string" ? args.key.trim() : "";
-      if (requestedKey) {
-        const registryList = listPathForKey(requestedKey, txnMode);
-        if (getEntity(requestedKey)) {
-          const access = canAccessEntity(auth, requestedKey, txnMode);
-          if (!access.allowed) {
-            return { error: access.error, denied: true, reason: access.reason, txnMode };
-          }
-        }
-        const listPath = registryList || NAV_KEY_TO_PATH[requestedKey];
-        // A key and a fuller path ("employees" + "/employees/new"): follow the path below.
-        const keyed = listPath ? resolveKeyedNavPath(listPath, args.path, knownAppPaths()) : null;
-        if (keyed && !keyed.followPath) {
-          return {
-            _navigate: true,
-            key: requestedKey,
-            path: keyed.path,
-            ...(keyed.ignoredPath ? { ignoredPath: keyed.ignoredPath } : {}),
-            txnMode,
-            prefill: args.prefill || null,
-            reason: args.reason || "",
-          };
-        }
-        if (keyed?.followPath) args = { ...args, path: keyed.path };
-      }
+      // The path the model chose from the App pages list. Checked against the app's own router and
+      // the user's sidebar (sent by the browser this turn); nothing here maps words or aliases to pages.
+      const pages = turn?.pages || [];
+      const routes = turn?.routes || [];
       let navPath = String(args.path || "").trim();
-      if (!navPath.startsWith("/")) navPath = `/${navPath}`;
-      const aliasMap: Record<string, string> = {
-        "/warehouses": "/inventory/warehouses",
-        "/warehouse": "/inventory/warehouses",
-        "/stock-transfer": "/inventory/stock-transfer",
-        "/stock-transfers": "/inventory/stock-transfer",
-        "/stock_transfer": "/inventory/stock-transfer",
-        "/stock-reports": "/inventory/reports",
-        "/inventory-reports": "/inventory/reports",
-        "/inventory_reports": "/inventory/reports",
-        "/sales-person-wise-report": "/inventory/sales-person-wise-report",
-        "/sales_person_wise_report": "/inventory/sales-person-wise-report",
-        "/batch-expiry": "/inventory/batch-expiry",
-        "/batch_expiry": "/inventory/batch-expiry",
-        "/stock_items": "/stock",
-        "/bank-reconciliation": "/accounting/bank-reconciliation",
-        "/bank-recon": "/accounting/bank-reconciliation",
-        "/bank_reconciliation": "/accounting/bank-reconciliation",
-        "/bank_recon": "/accounting/bank-reconciliation",
-        "/accounting/bank_recon": "/accounting/bank-reconciliation",
-        "/accounting/bank-recon": "/accounting/bank-reconciliation",
-        "/accounting_bank_recon": "/accounting/bank-reconciliation",
-        "/accounting-bank-recon": "/accounting/bank-reconciliation",
-        "/accounting_bank_reconciliation": "/accounting/bank-reconciliation",
-        "/chart-of-accounts": "/accounting/chart-of-accounts",
-        "/coa": "/accounting/chart-of-accounts",
-        "/accounting_coa": "/accounting/chart-of-accounts",
-        "/journal-entries": "/accounting/journal-entries",
-        "/accounting_je": "/accounting/journal-entries",
-        "/general-ledger": "/accounting/general-ledger",
-        "/accounting_gl": "/accounting/general-ledger",
-        "/trial-balance": "/accounting/trial-balance",
-        "/accounting_tb": "/accounting/trial-balance",
-        "/balance-sheet": "/accounting/balance-sheet",
-        "/accounting_bs": "/accounting/balance-sheet",
-        "/profit-loss": "/accounting/profit-loss",
-        "/accounting_pl": "/accounting/profit-loss",
-        "/cash-flow": "/accounting/cash-flow",
-        "/accounting_cf": "/accounting/cash-flow",
-        "/expenses": "/accounting/expenses",
-        "/accounting_expenses": "/accounting/expenses",
-        "/income": "/accounting/income",
-        "/accounting_income": "/accounting/income",
-        "/gst-f5": "/accounting/gst-f5",
-        "/accounting_gst_f5": "/accounting/gst-f5",
-        "/gst-f7": "/accounting/gst-f7",
-        "/accounting_gst_f7": "/accounting/gst-f7",
-        "/gst-io": "/accounting/gst-io",
-        "/accounting_gst_io": "/accounting/gst-io",
-        "/wht": "/accounting/wht",
-        "/accounting_wht": "/accounting/wht",
-        "/eci": "/accounting/eci",
-        "/accounting_eci": "/accounting/eci",
-        "/form-cs": "/accounting/form-cs",
-        "/accounting_formcs": "/accounting/form-cs",
-        "/iaf": "/accounting/iaf",
-        "/accounting_iaf": "/accounting/iaf",
-        "/ar": "/accounting/ar",
-        "/accounting_ar": "/accounting/ar",
-        "/ar-aging": "/accounting/ar-aging",
-        "/accounting_ar_aging": "/accounting/ar-aging",
-        "/customer-statement": "/accounting/customer-statement",
-        "/accounting_cust_stmt": "/accounting/customer-statement",
-        "/ap": "/accounting/ap",
-        "/accounting_ap": "/accounting/ap",
-        "/ap-aging": "/accounting/ap-aging",
-        "/accounting_ap_aging": "/accounting/ap-aging",
-        "/vendor-statement": "/accounting/vendor-statement",
-        "/accounting_vendor_stmt": "/accounting/vendor-statement",
-        "/purchase_quotations": "/purchase-quotations",
-        "/purchase_orders": "/purchase-orders",
-        "/vendor_invoices": "/vendor-invoices",
-        "/sales_orders": "/sales-orders",
-        "/proforma_invoices": "/proforma-invoices",
-        "/delivery_orders": "/delivery-orders",
-        "/credit_notes": "/credit-notes",
-        "/debit_notes": "/debit-notes",
-        "/point_of_sale": "/point-of-sale",
-        "/bill_of_materials": "/bill-of-materials",
-        "/multi_price_level": "/multi-price-level",
-        "/admin/users": "/admin",
-        "/users": "/admin",
-        "/user-management": "/admin",
-        "/user_management": "/admin",
-        "/backups": "/settings/backups",
-        "/create-backup": "/settings/backups?vedaCreate=1",
-        "/backups/create": "/settings/backups?vedaCreate=1",
-        "/year-end": "/settings/year-end",
-        "/year-end-process": "/settings/year-end",
-        "/yearend": "/settings/year-end",
-        "/report-designer": "/report-templates",
-        "/report_templates": "/report-templates",
-        "/employee": "/employees",
-        "/employee/new": "/employees/new",
-        "/employees/create": "/employees/new",
-        "/employee/create": "/employees/new",
-        "/payrolls": "/payroll",
-        "/ir8a": "/payroll/ir8a",
-        "/ir8a-ais": "/payroll/ir8a",
-        "/ir8a/ais": "/payroll/ir8a",
-        "/ais": "/payroll/ir8a/ais",
-        "/ais-submission": "/payroll/ir8a/ais",
-        "/ir8a-employers": "/payroll/ir8a/employers",
-        "/ir8a/employers": "/payroll/ir8a/employers",
-        "/employers-ir8a": "/payroll/ir8a/employers",
-        "/employer-ir8a": "/payroll/ir8a/employers",
-        "/employers": "/payroll/ir8a/employers",
-        "/fixed-assets": "/assets",
-        "/add-asset": "/assets",
-        "/asset-register": "/assets/register",
-        "/assets-register": "/assets/register",
-        "/depreciation": "/assets/depreciation",
-        "/depreciation-schedule": "/assets/depreciation",
-        "/asset-depreciation": "/assets/depreciation",
-        "/disposal": "/assets/disposal",
-        "/asset-disposal": "/assets/disposal",
-        "/disposal-report": "/assets/disposal-report",
-        "/asset-disposal-report": "/assets/disposal-report",
-        "/timesheets": "/manpower/suppliers/timesheets",
-        "/timesheet": "/manpower/suppliers/timesheets",
-        "/timesheet-management": "/manpower/suppliers/timesheets",
-        "/manpower/timesheets": "/manpower/suppliers/timesheets",
-        "/manpower/vendors/timesheets": "/manpower/suppliers/timesheets",
-        "/manpower/vendors/quotations": "/manpower/suppliers/quotations",
-        "/manpower/vendors/purchase-orders": "/manpower/suppliers/purchase-orders",
-        "/manpower/vendors/vendor-invoices": "/manpower/suppliers/vendor-invoices",
-      };
-      const cleanPath = navPath.split("?")[0].replace(/\/+$/, "") || "/";
-      const query = navPath.includes("?") ? navPath.slice(navPath.indexOf("?")) : "";
-      if (aliasMap[cleanPath]) {
-        navPath = aliasMap[cleanPath] + query;
-      } else if (aliasMap[cleanPath.replace(/_/g, "-")]) {
-        navPath = aliasMap[cleanPath.replace(/_/g, "-")] + query;
+      if (navPath && !navPath.startsWith("/")) navPath = `/${navPath}`;
+      const bare = navPath.split("?")[0].replace(/\/+$/, "") || "/";
+      const route = navPath ? matchAppRoute(navPath, routes, pages) : null;
+      const shown = !pages.length || pages.some((p) => {
+        const base = p.path.replace(/\/+$/, "") || "/";
+        return bare === base || bare.startsWith(`${base}/`) || (p.newPath && bare === p.newPath.split("?")[0]);
+      });
+      if (!navPath || (!route && routes.length) || !shown) {
+        return {
+          ok: false,
+          error: "unknown_page",
+          note: "No such page for this user. Choose a path from the App pages list in your context (or a record page under one of them); if none fits, tell the user.",
+        };
       }
-      // Mode-aware rewrite: /invoices → manpower tax-invoices when General sidebar is hidden
-      navPath = rewritePathForMode(navPath, txnMode);
-      // Block navigate into shell-hidden inventory / wrong-mode general txn pages
-      const pathEntity =
-        /^\/stock(\/|$)/.test(navPath.split("?")[0]) ? "stock_items"
-        : /^\/(?:manpower\/customers\/tax-invoices|invoices)(\/|$)/.test(navPath.split("?")[0]) ? "invoices"
-        : /^\/(?:manpower\/customers\/quotations|quotations)(\/|$)/.test(navPath.split("?")[0]) ? "quotations"
-        : /^\/(?:manpower\/customers\/sales-orders|sales-orders)(\/|$)/.test(navPath.split("?")[0]) ? "sales_orders"
-        : /^\/(?:manpower\/suppliers\/purchase-orders|purchase-orders)(\/|$)/.test(navPath.split("?")[0]) ? "purchase_orders"
-        : /^\/delivery-orders(\/|$)/.test(navPath.split("?")[0]) ? "delivery_orders"
-        : null;
-      if (pathEntity) {
-        const access = canAccessEntity(auth, pathEntity, txnMode);
-        if (!access.allowed) {
-          return { error: access.error, denied: true, reason: access.reason, txnMode };
-        }
-      }
-      return { _navigate: true, key: requestedKey || null, path: navPath, txnMode, prefill: args.prefill || null, reason: args.reason || "" };
+      return { _navigate: true, key: null, path: navPath, prefill: args.prefill || null, reason: args.reason || "" };
     }
 
     case "openDirectoryForm": {
@@ -2494,6 +2309,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
 
   const { messages, memory, currentPath, selectedCompanyId, formContext, screenContext, formSnapshot, agentSessionId, requestId: bodyRequestId } = req.body;
   const pageCatalog = sanitizePageCatalog(req.body?.pageCatalog);
+  const appRoutes = sanitizeAppRoutes(req.body?.appRoutes);
   // Tabs and buttons the user can see now (from the panel): a name on screen means that control.
   const screenControls = sanitizeScreenControls(req.body?.screenControls);
   const companyId = req.session.companyId;
@@ -2612,19 +2428,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const safeArgs = (tc: GatewayToolCall) => {
     try { return JSON.parse(tc.function.arguments || "{}"); } catch { return {}; }
   };
-  // "open payroll": the page name when the whole message is a plain move to a page, else "".
-  const navTarget = bareNavigationTarget(question, [assistantName, ...(assistantConfig.aliases || [])]);
-  // "why did you open …": a question about her last action. Answered from the conversation; no
-  // tool that acts runs, and the honesty check does not turn "I opened…" into "I didn't do that".
-  const aboutLastAction = !navTarget && asksAboutLastAction(question);
-  const previousRequest = (() => {
-    const users = messages.filter((m: any) => m?.role === "user");
-    return users.length > 1 ? String(users[users.length - 2]?.content ?? "") : "";
-  })();
-  const blockedOnQuestion = (name: string) => aboutLastAction && !READ_ONLY_TOOL_NAMES.has(name) && !isMemoryTool(name);
   // The page a navigateTo opened this turn (for "Opening <page>." instead of an instruction).
   let navigatedPath = "";
-  const openedPageLabel = () => (navigatedPath ? pageLabelForPath(navigatedPath, pageCatalog) : null);
   const noteTool = (name: string, args: any, result: any) => {
     if (name === "navigateTo" && toolSucceeded(result)) navigatedPath = String(result?.path || args?.path || "");
     const target = showForTool(name, args, result);
@@ -2696,11 +2501,11 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     (since, ms) => awaitUiAck(ackScope, "screen", { timeoutMs: ms, since, match: (a) => a.screen?.loading !== true }),
   );
   // The user's latest words, for tools that must only do what was asked now (pageAction).
-  const turnCtx = { screenState, settledScreenState, userText: () => String(latestUserText || "") };
+  const turnCtx = { screenState, settledScreenState, userText: () => String(latestUserText || ""), pages: pageCatalog, routes: appRoutes };
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx));
 
-  const extraPages = extraPagePromptLines(pageCatalog, Object.values(NAV_KEY_TO_PATH));
+  const extraPages = appPagesPromptBlock(pageCatalog);
   const systemPrompt = buildAgentSystemPrompt({
     assistantName,
     companyId,
@@ -2726,6 +2531,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       toolCatalog: toolCatalogForPrompt(allowedTools),
       memoryBlock,
       formSessionBlock,
+      appPages: extraPages,
     });
   }
 
@@ -2805,9 +2611,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     if (ok && !READ_ONLY_TOOL_NAMES.has(name) && !isMemoryTool(name)) fallbackChanged.screen = true;
     if (ok && !isReadOnlyTool(name) && !isMemoryTool(name)) fallbackChanged.stored = true;
   };
-  const fallbackReply = (text: string) => (aboutLastAction
-    ? (String(text || "").trim() || lastActionFallback(previousRequest))
-    : honestReply(text, fallbackChanged, brainMessage("notChanged")));
+  const fallbackReply = (text: string) => honestReply(text, fallbackChanged, brainMessage("notChanged"));
   let emittedText = false;
   let spokenForMemory = "";
   const toolsForMemory: string[] = [];
@@ -2819,18 +2623,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         const requestId = String(bodyRequestId || req.headers["x-request-id"] || turnId);
         const sessionId = engineSessionId(companyId, userId, agentSessionId);
         const owner = brainOwner(companyId, userId);
-        // "Don't ask me" / "stop asking" / "just save it": on for this very turn (the tools sent to
-        // the engine below already run without approval), and the panel shows it.
-        const accessIntent = saveAccessIntent(String(latestUserText));
-        if (accessIntent) {
-          const grant = setSaveAccess(owner, accessIntent === "on");
-          res.write(`data: ${JSON.stringify({ type: "save_access", allow: grant.allow })}\n\n`);
-        }
         // Saves that run without the approval question this turn: save access, or the message
         // itself says to save / create / post ("create organization Prem Sai and save it").
-        // "no, save it" / "don't add, save it": the save itself is what was asked, so it runs unasked.
-        const turnApproves = turnPreApproval(owner,
-          declinesOfferAndSaves(String(latestUserText)) ? "save it" : String(latestUserText));
+        const turnApproves = turnPreApproval(owner, String(latestUserText));
         // "Dummy data on every page": the model calls fillAllPagesWithDummyData when that is what the
         // user means. Once it ran (the user approved it, or save access is on), each page's open, fill
         // and save is part of that one approved job.
@@ -2852,28 +2647,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         if (yesTo && req.session) delete (req.session as any).vedaPendingBatch;
         // This turn's tool calls, to see which of the approved items are done.
         const batchCalls: BatchCall[] = [];
-        // "Why?" / "what happened?" right after a request that stopped short: answer from what really
-        // stopped it (kept below at the end of that turn), not from a fresh look at the screen.
-        const stopped = isWhyQuestion(String(latestUserText)) ? lastStopReason(req.session) : null;
-        // "Open" / "select it" just after a file window opened: only the user can pick there.
-        // A new "open <page>": the upload / file window of the last turn is over.
-        if (navTarget) clearFileWindow(owner);
-        const fileWindowReply = !navTarget && isFileWindowFollowUp(owner, String(latestUserText)) ? FILE_WINDOW_HINT : "";
-        if (stopped || fileWindowReply) {
-          const reply = fileWindowReply || explainStop(stopped!);
-          emittedText = true;
-          res.write(`data: ${JSON.stringify({ type: "text", content: reply, requestId, sessionId, turnId })}\n\n`);
-          await orch.finish(reply, []);
-          writeShow();
-          emitDoneOnce();
-          res.end();
-          return;
-        }
-        // A plain "open <page>" is a request of its own: the question Veda was waiting on (which
-        // module for test data?) is dropped, never answered with it.
-        const pendingRun = takePendingBrainRun(req.session, owner);
-        const pending = navTarget || aboutLastAction ? null : pendingRun;
-        if (navTarget && req.session) delete (req.session as any).vedaPendingBatch;
+        // The run the engine paused for the user (a question or an approval) carries on with this
+        // message; the model decides whether the message answers it or starts something new.
+        const pending = takePendingBrainRun(req.session, owner);
         // One turn at a time per user: a newer message (or the browser leaving) stops this one from
         // running tools or asking the engine for more. Two at once on one model slow both badly.
         // Scoped to this browser session (agent session id), so the same user on another computer
@@ -2929,7 +2705,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
                     today,
                     timezone: vedaTimezone(),
                   })}${formSessionBlock}${focusPromptLine(verifiedFocus)}`,
-                  formCtxLine, screenControlsPromptLine(screenControls), sidebarPromptLine(pageCatalog), memoryBlock, interruptedLine,
+                  formCtxLine, screenControlsPromptLine(screenControls), sidebarPromptLine(pageCatalog), appPagesPromptBlock(pageCatalog), memoryBlock, interruptedLine,
                   unfinishedBulkFillLine(owner),
                   hasSaveAccess(owner)
                     ? "SAVE ACCESS IS ON: the user said not to ask before saving. Never ask \"shall I save?\" or for permission: fill the form, save it, then say in one sentence what was saved. Ask only for a value you cannot work out (and first try the field's listed options)."
@@ -2954,10 +2730,6 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               agentName: assistantName,
             }),
             execute: async (call) => {
-              if (blockedOnQuestion(call.name)) {
-                stepResults.push({ tool: call.name, ok: false, error: ABOUT_LAST_ACTION_BLOCKED, denied: false });
-                return { ok: false, content: { error: ABOUT_LAST_ACTION_BLOCKED } };
-              }
               if (call.name === BULK_FILL_TOOL) {
                 // The app walks the pages after this run (below); the engine only runs this call once
                 // the user approved it or save access is on.
@@ -3015,31 +2787,13 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               return { ok, content };
             },
           });
-          // "Have I filled all the necessary details?": only the live form can answer that.
-          const formQuestion = asksAboutLiveForm(String(latestUserText));
-          // "upto u" after "which module do you want to import into?", or on a half-filled form:
-          // the choice is the assistant's, so say what to do instead of letting it ask again.
-          const delegated = formQuestion ? "" : navTarget ? navigationTurnMessage(String(latestUserText), navTarget)
-            : aboutLastAction ? aboutLastActionMessage(String(latestUserText)) : delegatedTurnMessage({
-            userText: String(latestUserText),
-            formOpen: Boolean(formContext?.openForm),
-            lastAssistant: questionBeforeLatestUser(messages),
-            currentPath: String(currentPath || ""),
-            pageActions: pageActionsNow,
-          });
-          // "Do you want to add a new earning?" → "no save it this one": the no answers the offer, the
-          // rest says to save. A fresh request that saves the open form, not a "no" to the waiting question.
-          const declineSave = !navTarget && !aboutLastAction && !formQuestion && declinesOfferAndSaves(String(latestUserText));
-          const firstMessage = declineSave
-            ? declineAndSaveMessage(String(latestUserText), questionBeforeLatestUser(messages))
-            : formQuestion ? checkFormFirstMessage(String(latestUserText)) : (delegated || String(latestUserText));
-          let outcome = await drive(firstMessage, requestId, declineSave ? null : pending);
+          // The user's words go to the model as they were said; it decides what they mean.
+          let outcome = await drive(String(latestUserText), requestId, pending);
           // The model chose fillAllPagesWithDummyData: one page after another (open, fill, save),
           // progress kept per user, one summary at the end.
           const bulkFill = bulk.request !== null;
           if (bulk.request) {
-            const { txnMode } = await loadCompanyTxnMode(companyId);
-            const targets = bulkFillTargets(txnMode === "manpower");
+            const targets = bulkFillTargets(pageCatalog);
             const state = bulkFillState(owner, bulk.request.resume);
             state.total = targets.length;
             const todo = targets.filter((f) => !state.done.includes(f.entity));
@@ -3076,25 +2830,14 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             const summary = bulkFillSummary(state, targets.length, stopped);
             outcome = { kind: "answer", status: "completed", text: summary, view: (last?.view || outcome.view) as any };
           }
-          if (formQuestion && !readLiveScreen(stepResults) && outcome.kind === "answer") {
-            req.log?.warn?.({ requestId, text: outcome.text.slice(0, 160) }, "[veda-brain] form question answered without reading the screen; checking");
-            outcome = await drive(checkFormFirstMessage(String(latestUserText)), `${requestId}-form`, null);
-          }
           // "I will navigate to Projects" with no tool behind it: nothing happened on screen.
           // Send the model back once to act (a fresh request id; the engine dedupes by it).
           // "Sending INV11 now" after only opening it: the send never ran. Same: send it back once to act
           // (a send still asks the user through the engine's approval question).
-          if (outcome.kind === "answer" && !aboutLastAction && !bulkFill && ((!changedData && promisesAction(outcome.text))
+          if (outcome.kind === "answer" && !bulkFill && ((!changedData && promisesAction(outcome.text))
             || (!changedStoredData && claimsDataChange(outcome.text)))) {
             req.log?.warn?.({ requestId, text: outcome.text.slice(0, 160) }, "[veda-brain] action promised without a tool; asking the model to act");
             outcome = await drive(actNowMessage(String(latestUserText), outcome.text), `${requestId}-act`, null);
-          }
-          // "open employees" answered "You're already on the Payroll page" with nothing opened: send
-          // the model back once to navigate.
-          const openedSomething = stepResults.some((s) => s.ok && /^(?:navigateTo|openRecord|openForm|clickUiControl|goBack)$/.test(s.tool));
-          if (navTarget && !navigatedPath && !openedSomething && !bulkFill && outcome.kind !== "ask" && isCurrent()) {
-            req.log?.warn?.({ requestId, text: outcome.text.slice(0, 160) }, "[veda-brain] open request ended without navigating; asking the model to navigate");
-            outcome = await drive(navigateNowMessage(String(latestUserText), navTarget), `${requestId}-nav`, null);
           }
           // The user said yes, yet the reply asks the same kind of question again with nothing done:
           // send the model back once to act on that yes (the send then runs; it is not asked again).
@@ -3145,11 +2888,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             }
           }
           // "I've updated / saved / renamed…" with no change tool behind it this turn is not true.
-          // A question about the last action: the reply recounts that turn (nothing acts in this one).
-          const notChanged = aboutLastAction ? "" : brainMessage("notChanged");
-          if (aboutLastAction && !text.trim()) text = lastActionFallback(previousRequest);
-          // The question Veda was waiting on before it stays open.
-          if (aboutLastAction && pendingRun && !asking) savePendingBrainRun(req.session, pendingRun);
+          const notChanged = brainMessage("notChanged");
           if (text && notChanged && !changedData && promisesAction(text)) {
             req.log?.warn?.({ requestId, text: text.slice(0, 160) }, "[veda-brain] action still only promised");
             text = notChanged;
@@ -3161,15 +2900,6 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           if (text && notChanged && !changedStoredData && claimsDataChange(text)) {
             req.log?.warn?.({ requestId, tools: toolsForMemory, text: text.slice(0, 160) }, "[veda-brain] data change claimed without a tool that changes data");
             text = notChanged;
-          }
-          // "open payroll": say what was done, never "Open the Create Payroll form…" or an old question.
-          if (navTarget) {
-            const navText = navigationReply(text, { target: navTarget, openedLabel: openedPageLabel() });
-            if (navText !== text) {
-              req.log?.warn?.({ requestId, text: text.slice(0, 160) }, "[veda-brain] navigation reply replaced");
-              takePendingBrainRun(req.session, owner);
-              text = navText;
-            }
           }
           req.log?.info?.({ requestId, status: outcome.status, tools: toolsForMemory }, "[veda-brain] turn");
           text = dedupeReplySentences(text);
@@ -3227,7 +2957,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         }
         if (toolCalls.length === 0) {
           // The closing words, minus any sentence already said with a tool call this turn.
-          const said = replyNotYetSaid(navigationReply(fallbackReply(spoken), { target: navTarget, openedLabel: openedPageLabel() }), saidThisTurn);
+          const said = replyNotYetSaid(fallbackReply(spoken), saidThisTurn);
           const last = said || (!emittedText ? emptyReplyText(fallbackSteps) : "");
           if (last) {
             emittedText = true;
@@ -3255,7 +2985,6 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           let toolResult: any;
           // Cancelled mid-turn: never change a form or data for a request the user has replaced.
           if (clientGone) return { tc, toolResult: { ok: false, error: "Cancelled: the user interrupted this request." } };
-          if (blockedOnQuestion(tc.function.name)) return { tc, toolResult: { ok: false, error: ABOUT_LAST_ACTION_BLOCKED } };
           try {
             const args = JSON.parse(tc.function.arguments || "{}");
             toolResult = await runTool(tc.function.name, args);

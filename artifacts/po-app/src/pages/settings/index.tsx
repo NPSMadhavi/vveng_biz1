@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useSearch } from "wouter";
-import { SETTINGS_TABS } from "@/lib/ai-agent-page-sections";
 import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -38,6 +37,13 @@ function formatFinancialYear(fy: { startDate?: string; endDate?: string } | null
   };
   return `${fmt(fy.startDate)} – ${fmt(fy.endDate)}`;
 }
+
+/** This page's tabs (the address may name one: /settings?tab=email). Admin-only tabs are marked. */
+const SETTINGS_TABS: Array<{ value: string; adminOnly?: boolean }> = [
+  { value: "tax" }, { value: "running-numbers" }, { value: "email" }, { value: "companies", adminOnly: true },
+  { value: "documents" }, { value: "profile" }, { value: "account" }, { value: "maintenance", adminOnly: true },
+  { value: "ai-assistant" }, { value: "letters" },
+];
 
 export default function Settings() {
   const { user, logout, isAdmin, selectedCompany } = useAuth();

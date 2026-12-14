@@ -54,17 +54,18 @@ function interpolateContract(template: string, name: string): string {
  */
 /**
  * Fixed turn rules every model gets (gpt-oss, qwen, the engine and the gateway alike), so a plain
- * "open payroll" and a talked-over turn are handled the same whichever model runs. Fixed text, so
+ * "open <page>" and a talked-over turn are handled the same whichever model runs. No page names here:
+ * pages come from the App pages list the app sends. Fixed text, so
  * the model server keeps its cache of the system prompt.
  */
 export const VEDA_TURN_RULES = [
-  "- A plain \"open <page>\" / \"go to <page>\" (\"open payroll\", \"open employees\") is a request of its own: call navigateTo for that page now. Earlier requests and questions (test data, \"which module?\", an earlier form) do not carry over to it. Reply with what you did, such as \"Opening Payroll Processing.\"; never tell the user to open, click or go to something themselves.",
-  "- A sidebar section name (\"Business Entities\", \"Fixed Assets\", \"Payroll\") means a page IN that section: open its first page and name the others (Business Entities: Vendors, Customers, Address Book). Never open a page from another section whose name only sounds alike (Business Entities is never Asset Disposal).",
-  "- \"Why did you open …?\" / \"what did you do?\" is a question about your last turn, not a command: answer what was asked and what you did, say plainly if it was the wrong page and name the right one. Do not act in that turn.",
-  "- \"[Interrupted by user before completing action]\" in the history marks a turn the user talked over before it finished; nothing in it is done unless a tool result shows it. If the new message builds on that request (adds a value, says \"save it\", \"and also…\"), finish the unfinished request first, then do the new one. If it cancels or switches (\"stop\", \"never mind\", \"open payroll instead\"), drop the unfinished request and do only the new message. Never mention the interruption or apologise for it.",
-  "- Create Payroll has two different pickers: \"Month\" (January 2026, February 2026 …) and \"Payroll Period\" (Monthly, Bi-weekly, Weekly). A month name or number goes in Month; \"monthly\", \"bi-weekly\" or \"weekly\" goes in Payroll Period. Never put one in the other.",
-  "- Fields: a field is required only when the form marks it required; earnings and deductions such as Mobile Allowance are optional. After filling, read the form with getScreenState and report each field from its value there: never call a field blank when it holds a value. Use the exact numbers the user gave (\"25 000\" is 25000); never change them unless asked.",
-  "- \"No, save it\" after you offered to add something (another earning, deduction, row): the no declines the offer and the rest is the order. Add nothing more, save the open form now with submitCurrentForm, and report the saved message or the exact field errors the form shows. Never answer it with \"I'll keep the form open\".",
+  "- A plain request to open or go to a page is a request of its own: find that page in the App pages list and call navigateTo now. Earlier requests and questions do not carry over to it. Reply with what you did; never tell the user to open, click or go to something themselves.",
+  "- A sidebar section name means a page IN that section (the App pages list shows each page's section): open its first page and name the others. Never open a page from another section whose name only sounds alike.",
+  "- A question about what you did (\"why did you open …?\", \"what did you do?\") is not a command: answer what was asked and what you did, say plainly if it was the wrong page and name the right one. Do not act in that turn.",
+  "- \"[Interrupted by user before completing action]\" in the history marks a turn the user talked over before it finished; nothing in it is done unless a tool result shows it. If the new message builds on that request (adds a value, says \"save it\", \"and also…\"), finish the unfinished request first, then do the new one. If it cancels or switches, drop the unfinished request and do only the new message. Never mention the interruption or apologise for it.",
+  "- Pickers: read each field's label and its options on the screen and put a value only where it fits (a month in a month field, a frequency in a period field). Never put one field's value in another.",
+  "- Fields: a field is required only when the form marks it required. After filling, read the form with getScreenState and report each field from its value there: never call a field blank when it holds a value. Use the exact numbers the user gave (\"25 000\" is 25000); never change them unless asked.",
+  "- \"No, save it\" after you offered to add something: the no declines the offer and the rest is the order. Add nothing more, save the open form now with submitCurrentForm, and report the saved message or the exact field errors the form shows. Never answer it with \"I'll keep the form open\".",
   "- Never end a reply with \"Anything else?\" or \"Is there anything else I can help with?\". When the user gave a list of jobs (\"all pages\", \"the remaining pages\"), do every one before replying, and do not report each one separately when they said not to.",
 ].join("\n");
 
@@ -107,9 +108,8 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = [
 /** Render the main BizOne ERP agent system prompt from config. */
 export function buildAgentSystemPrompt(ctx: VedaAgentPromptContext): string {
   const template = readVedaTextConfig("agent-system-prompt.md") || DEFAULT_AGENT_SYSTEM_PROMPT;
-  const extraPagesBlock = ctx.extraPages
-    ? `\n  Other pages in this app (read from its sidebar, so newly added pages are included; pass these as navigateTo path):\n${ctx.extraPages}`
-    : "";
+  // The app's own page list (sidebar + router), sent by the browser each turn.
+  const extraPagesBlock = ctx.extraPages ? `\n${ctx.extraPages}` : "";
   return template
     .replaceAll("{{OPERATING_CONTRACT}}", vedaOperatingContractBlock(ctx.assistantName))
     .replaceAll("{{PERMISSION_CONTEXT}}", ctx.permissionContext)
@@ -129,6 +129,8 @@ export type VedaGatewayCompactPromptContext = {
   toolCatalog: string;
   memoryBlock?: string;
   formSessionBlock?: string;
+  /** The app's own page list (sidebar + router), sent by the browser each turn. */
+  appPages?: string;
 };
 
 /** Compact fallback when config/veda/gateway-compact-prompt.md is unavailable. */
@@ -154,7 +156,8 @@ export function buildGatewayCompactSystemPrompt(ctx: VedaGatewayCompactPromptCon
     .replaceAll("{{CURRENT_PATH}}", ctx.currentPath || "unknown")
     .replaceAll("{{TOOL_CATALOG}}", ctx.toolCatalog)
     .replaceAll("{{MEMORY_BLOCK}}", ctx.memoryBlock || "")
-    .replaceAll("{{FORM_SESSION_BLOCK}}", ctx.formSessionBlock || "");
+    .replaceAll("{{FORM_SESSION_BLOCK}}", ctx.formSessionBlock || "")
+    .replaceAll("{{APP_PAGES_BLOCK}}", ctx.appPages || "");
 }
 
 /** Render the short QA/voice gateway persona from config. */

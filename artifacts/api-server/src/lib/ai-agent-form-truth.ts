@@ -18,30 +18,6 @@ function clean(text: string): string {
 }
 
 const DECLINE_LEAD = /^(?:no|nah|nope|no thanks?|no thank you|not needed|no need|don'?t|do not|skip (?:it|that))\b[\s,.!-]*/i;
-const SAVE_WORD = /\b(?:save|submit|post|create|finish|complete)\b/i;
-const NOT_SAVING = /\b(?:don'?t|do not|never|no need to|not)\s+(?:save|submit|post|create)\b|\b(?:later|not yet|wait)\b/i;
-
-/**
- * "no save it this one", "No, just save the form", "nope, submit it", "don't add, save it" — a no to
- * the assistant's offer followed by an order to save. "no", "don't save it", "no, save it later" are not.
- */
-export function declinesOfferAndSaves(text: string): boolean {
-  const t = clean(text).replace(/\n\s*\n\s*\([\s\S]*\)\s*$/, "");
-  const lead = t.match(DECLINE_LEAD);
-  if (!lead) return false;
-  const rest = t.slice(lead[0].length);
-  return SAVE_WORD.test(rest) && !NOT_SAVING.test(t);
-}
-
-/** The engine message for that turn: nothing more is added, the open form is saved now. */
-export function declineAndSaveMessage(userText: string, question: string): string {
-  const q = clean(question).slice(0, 240);
-  const about = q ? ` to your question "${q}"` : "";
-  return `${clean(userText)}\n\n(The user said no${about}: add nothing more (no new earning, deduction or row). ` +
-    "Save the form that is open now, with the values already on it: call submitCurrentForm now. " +
-    "Then report what the screen shows after the save: the saved message, or each field error exactly as the form shows it. " +
-    "Do not say the form is kept open, and do not ask about adding earnings or deductions again: they are optional.)";
-}
 
 export type FieldClaim = { label: string; claim: "required" | "blank"; actual: string };
 

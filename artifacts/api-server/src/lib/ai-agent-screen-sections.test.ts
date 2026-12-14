@@ -35,5 +35,5 @@ assert.match(route, /const sectionsNow = sanitizeSections\(req\.body\?\.pageSect
 assert.match(route, /\.\.\.\(sectionsNow\.length \? \{ sections: sectionsNow \} : \{\}\),/);
 assert.match(route, /\.\.\.\(menuNow \? \{ menu: menuNow \} : \{\}\),/);
 const guidance = readFileSync(new URL("../../config/veda/engine-guidance.md", import.meta.url), "utf8");
-assert.match(guidance, /"How many earnings are there\?" is that count, read from the screen now/);
+assert.match(guidance, /how many there are is that count, read from the screen now/);
 console.log("veda-screen-sections: ok");

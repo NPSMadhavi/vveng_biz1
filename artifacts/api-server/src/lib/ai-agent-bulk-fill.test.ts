@@ -9,7 +9,7 @@ import {
   BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary,
   bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFill, unfinishedBulkFillLine,
 } from "./ai-agent-bulk-fill.js";
-import { saveAccessIntent, turnPreApproval } from "./ai-agent-save-access.js";
+import { turnPreApproval } from "./ai-agent-save-access.js";
 import { AGENT_TOOLS } from "./ai-agent-catalog.js";
 
 const FIRST = "i am assign a task fill all data in all pages add some dummy data dont ask shall isave you can save i am givining perimission for sav";
@@ -23,28 +23,26 @@ assert.match(tool.function.description, /all pages, all modules or every form/);
 assert.match(tool.function.description, /resume=true/);
 assert.ok(BULK_STEP_TOOLS.has("submitCurrentForm") && !BULK_STEP_TOOLS.has("sendDocumentEmail"), "the job approves page saves only");
 
-// ── Permission: "you can save" / "givining perimission" turn save access on; saves run unasked ──
-assert.equal(saveAccessIntent(FIRST), "on");
-assert.equal(saveAccessIntent("you can save"), "on");
-assert.equal(saveAccessIntent("i am giving permission"), "on");
+// ── Permission: the model turns save access on (setSaveAccess) when the user gives it; a message that says to save runs unasked ──
+void FIRST;
 assert.equal(turnPreApproval("t-owner", "save it")("submitCurrentForm"), true);
 
-// ── Every create form once, records before the documents that use them ──
-const targets = bulkFillTargets(false);
-const keys = targets.map((f) => f.entity);
-assert.ok(keys.length >= 20, `every create form (${keys.length})`);
-assert.equal(new Set(targets.map((f) => f.path.split("?")[0])).size, targets.length, "Projects and Organizations are one form");
-assert.ok(keys.indexOf("customer") < keys.indexOf("invoice"), "customers before invoices");
-assert.ok(keys.indexOf("employee") < keys.indexOf("payroll_config"), "employees before payroll");
-assert.ok(keys.indexOf("vendor") < keys.indexOf("purchase_order"));
-assert.ok(!keys.includes("timesheet"), "manpower-only forms are left out on a trading company");
-assert.ok(bulkFillTargets(true).some((f) => f.entity === "timesheet"), "and included for manpower");
-assert.equal(pageName(targets[0]), "Customer");
+// ── Every New form the app reports, once, in the app's own (sidebar) order; nothing listed here ──
+const pages = [
+  { path: "/customers", label: "Customers", newPath: "/customers?vedaNew=1" },
+  { path: "/vendors", label: "Vendors", newPath: "/vendors?vedaNew=1" },
+  { path: "/reports", label: "Reports" },
+  { path: "/invoices", label: "Invoices", newPath: "/invoices/new" },
+  { path: "/invoices/drafts", label: "Draft Invoices", newPath: "/invoices/new" },
+];
+const targets = bulkFillTargets(pages as any);
+assert.deepEqual(targets.map((f) => f.path), ["/customers?vedaNew=1", "/vendors?vedaNew=1", "/invoices/new"], "pages with a New form, once, in order");
+assert.equal(pageName(targets[0]), "Customers");
 
 // ── One page's job: open, fill all, save without asking, one line back ──
 const step = bulkFillStepMessage(targets[0], 1, targets.length);
 assert.match(step, /page 1 of \d+: Customer/);
-assert.match(step, /openForm with entity "customer"/);
+assert.match(step, /openForm with path "\/customers\?vedaNew=1"/);
 assert.match(step, /Fill every field/);
 assert.match(step, /submitCurrentForm/);
 assert.match(step, /do not ask/);
