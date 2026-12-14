@@ -2584,9 +2584,13 @@ export function AgentPanel() {
   };
 
   useEffect(() => {
+    // The header button opens her the same way her name does: she greets aloud and listens.
+    // (It used to only show the chat, so opening her by the button gave a silent panel.)
     const handleOpen = () => {
-      setOpen(true);
       void unlockVoiceAudio("panel_fab");
+      // Already talking, or voice switched off (hands-free off / "shutdown"): just show the panel.
+      if (convActiveRef.current || shutdownRef.current || !handsFreeRef.current) { setOpen(true); return; }
+      activateVedaRef.current();
     };
     window.addEventListener("open-veda", handleOpen);
     return () => window.removeEventListener("open-veda", handleOpen);
@@ -2660,6 +2664,8 @@ export function AgentPanel() {
   // Always-on hands-free: wake word "Veda" works without opening the chat panel.
   // Chat panel opens ONLY when the user clicks the Veda icon.
   const [handsFree, setHandsFree] = useState(true);
+  const handsFreeRef = useRef(handsFree);
+  handsFreeRef.current = handsFree;
   const shutdownRef = useRef(false);
   // Ambient conversation state machine
   const [convState, setConvState] = useState<ConvState>("idle");
