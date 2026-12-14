@@ -1,18 +1,18 @@
 import { useEffect, useRef } from "react";
+import { getActiveFormRoot, waitForVedaFormFill } from "./useAiAgentFormFill";
 
 export type VedaFormAction = "save" | "preview" | "download" | "close" | "browseFolder";
 
 const PENDING_KEY = "__vedaPendingFormAction";
 
-let _formActionHandledAt = 0;
-
-function clickVisibleFormButton(action: VedaFormAction): boolean {
+function clickVisibleFormButton(action: VedaFormAction, formRoot?: Element) {
   if (typeof document === "undefined") return false;
   // Top-most open dialog that isn't the Veda panel itself, else the page form.
   const dialogs = Array.from(
     document.querySelectorAll<HTMLElement>('[role="dialog"]:not([aria-hidden="true"]), [aria-modal="true"]:not([aria-hidden="true"])'),
   ).filter((el) => !el.closest("[data-veda-panel]") && !el.closest("[data-veda-ignore]"));
   const root: Element =
+    formRoot ||
     dialogs[dialogs.length - 1] ||
     document.querySelector('[data-veda-form="true"]') ||
     document.querySelector("main form") ||
@@ -20,20 +20,18 @@ function clickVisibleFormButton(action: VedaFormAction): boolean {
     document.querySelector("main") ||
     document.body;
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).filter((b) => {
-    if (b.disabled) return false;
+    if (action !== "save" && b.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]')) return false;
     if (b.closest("[data-veda-panel], [data-veda-ignore]")) return false;
     const rect = b.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   });
-  if (buttons.length === 0) return false;
-
   let target: HTMLButtonElement | undefined;
   if (action === "save") {
-    // Prefer the visibly labelled save button. `b.type === "submit"` alone is unsafe:
-    // a <button> with no type attribute reports "submit", which could be Cancel.
-    target = buttons.find((b) => /^(save|submit|create|record|confirm|update)\b/i.test((b.textContent || "").trim()))
-      || buttons.find((b) => b.getAttribute("type") === "submit" && !/^(cancel|close|back|discard)\b/i.test((b.textContent || "").trim()))
-      || buttons.find((b) => /^add\b/i.test((b.textContent || "").trim()) && !!b.closest("form"));
+    const label = (b: HTMLButtonElement) => (b.textContent || b.getAttribute("aria-label") || "").trim();
+    target = buttons.find((b) => /^save(?:\s+(?:changes|(?:as\s+)?draft))?$/i.test(label(b)))
+      || buttons.find((b) => b.getAttribute("type") === "submit" && !/^(cancel|close|back|discard)\b/i.test(label(b)))
+      // "Post Journal Entry", "Post Expense": posting is how accounting pages save.
+      || buttons.find((b) => /^(save|submit|create|record|confirm|update|post)\b/i.test(label(b)));
   } else if (action === "close") {
     target = buttons.find((b) => /^(cancel|close)$/i.test((b.textContent || "").trim()));
   } else if (action === "preview") {
@@ -41,25 +39,38 @@ function clickVisibleFormButton(action: VedaFormAction): boolean {
   } else if (action === "download") {
     target = buttons.find((b) => /\b(download|export|pdf)\b/i.test((b.textContent || "").trim()));
   }
-  if (!target) return false;
+  if (!target || target.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]')) return false;
   target.click();
   return true;
 }
 
-export function queueVedaFormAction(action: VedaFormAction): boolean {
-  // A pop-up form is open: save/close means the pop-up's own button, not the page form behind it.
-  if ((action === "save" || action === "close") && typeof document !== "undefined") {
+export async function queueVedaFormAction(action: VedaFormAction): Promise<boolean> {
+  if (action === "save") {
+    const root = getActiveFormRoot();
+    if (!root) return false;
+    if (document.querySelector('[role="alertdialog"]:not([aria-hidden="true"]):not([data-state="closed"])')) return false;
+    const location = window.location.href;
+    await waitForVedaFormFill();
+    if (location !== window.location.href || root !== getActiveFormRoot()) return false;
+    if (root.matches('[role="dialog"], [aria-modal="true"]')) return clickVisibleFormButton(action, root);
+    const unhandled = window.dispatchEvent(new CustomEvent("veda:form-action", {
+      detail: { action },
+      cancelable: true,
+    }));
+    return !unhandled || clickVisibleFormButton(action, root);
+  }
+
+  // Close a pop-up without closing the page behind it.
+  if (action === "close" && typeof document !== "undefined") {
     const dlg = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-state="closed"]), [aria-modal="true"]'))
       .filter((el) => !el.closest("[data-veda-panel], [data-veda-ignore]")).pop();
     if (dlg && dlg.querySelector("input:not([type=hidden]), textarea, select, button[role='combobox']")) {
-      return clickVisibleFormButton(action);
+      return clickVisibleFormButton(action, dlg);
     }
   }
   (window as any)[PENDING_KEY] = action;
-  const before = _formActionHandledAt;
-  window.dispatchEvent(new CustomEvent("veda:form-action", { detail: { action } }));
-  if (_formActionHandledAt !== before) return true;
-  return clickVisibleFormButton(action);
+  const unhandled = window.dispatchEvent(new CustomEvent("veda:form-action", { detail: { action }, cancelable: true }));
+  return !unhandled || clickVisibleFormButton(action);
 }
 
 /** Alias used by guided document flows in the agent panel. */
@@ -80,17 +91,22 @@ export function useAiAgentFormActions(handlers: {
   ref.current = handlers;
 
   useEffect(() => {
-    const run = (action?: VedaFormAction) => {
+    const run = (action?: VedaFormAction, event?: Event) => {
+      const current = ref.current;
+      const callback = action === "save" ? current.onSave
+        : action === "preview" ? current.onPreview
+        : action === "download" ? current.onDownload
+        : action === "close" ? current.onClose
+        : action === "browseFolder" ? current.onBrowseFolder
+        : undefined;
+      if (!callback || event?.defaultPrevented) return;
+      event?.preventDefault();
       (window as any)[PENDING_KEY] = null;
-      if (action === "save" && ref.current.onSave) { _formActionHandledAt = Date.now(); ref.current.onSave(); }
-      else if (action === "preview" && ref.current.onPreview) { _formActionHandledAt = Date.now(); ref.current.onPreview(); }
-      else if (action === "download" && ref.current.onDownload) { _formActionHandledAt = Date.now(); ref.current.onDownload(); }
-      else if (action === "close" && ref.current.onClose) { _formActionHandledAt = Date.now(); ref.current.onClose(); }
-      else if (action === "browseFolder" && ref.current.onBrowseFolder) { _formActionHandledAt = Date.now(); ref.current.onBrowseFolder(); }
+      callback();
     };
 
     const handler = (e: Event) => {
-      run((e as CustomEvent<{ action?: VedaFormAction }>).detail?.action);
+      run((e as CustomEvent<{ action?: VedaFormAction }>).detail?.action, e);
     };
     window.addEventListener("veda:form-action", handler);
 

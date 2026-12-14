@@ -43,19 +43,17 @@ export const B1_FIXTURES: B1Fixture[] = [
   { id: "count-stock-3", utterance: "How many items in the catalogue?", expect: { action: "count", entity: "stock_items" } },
 
   // Navigate (mode-aware)
-  { id: "nav-inv", utterance: "Go to invoices", expect: { action: "navigate", entity: "invoices", pathIncludes: "/manpower/customers/tax-invoices", pathExcludes: "/invoices" } },
-  { id: "nav-qt", utterance: "Open quotations", expect: { action: "navigate", entity: "quotations", pathIncludes: "/manpower/customers/quotations" } },
-  { id: "nav-so", utterance: "Show sales orders", expect: { action: "navigate", entity: "sales_orders", pathIncludes: "/manpower/customers/sales-orders" } },
-  { id: "nav-po", utterance: "Go to purchase orders", expect: { action: "navigate", entity: "purchase_orders", pathIncludes: "/manpower/suppliers/purchase-orders" } },
+  { id: "nav-inv", utterance: "Go to invoices", expect: { action: "navigate", entity: "invoices", pathIncludes: "/invoices", pathExcludes: "/manpower" } },
+  { id: "nav-qt", utterance: "Open quotations", expect: { action: "navigate", entity: "quotations", pathIncludes: "/quotations", pathExcludes: "/manpower" } },
+  { id: "nav-so", utterance: "Show sales orders", expect: { action: "navigate", entity: "sales_orders", pathIncludes: "/sales-orders", pathExcludes: "/manpower" } },
+  { id: "nav-po", utterance: "Go to purchase orders", expect: { action: "navigate", entity: "purchase_orders", pathIncludes: "/purchase-orders", pathExcludes: "/manpower" } },
   { id: "nav-emp", utterance: "Open employees", expect: { action: "navigate", entity: "employees", pathIncludes: "/employees" } },
   { id: "nav-sp", utterance: "Go to sales persons", expect: { action: "navigate", entity: "sales_persons", pathIncludes: "/sales-persons" } },
   { id: "nav-ab", utterance: "Open address book", expect: { action: "navigate", entity: "address_book", pathIncludes: "/address-book" } },
-  // Inventory group is shell-hidden → navigate denied even with module access
-  { id: "nav-stock-hidden", utterance: "Open item master", expect: { action: "deny", entity: "stock_items" } },
+  { id: "nav-stock", utterance: "Open item master", expect: { action: "navigate", entity: "stock_items", pathIncludes: "/stock" } },
 
-  // Open record (docs use mode-aware paths; stock open also denied while inventory hidden)
-  { id: "open-stock-hidden", utterance: "Open stock item 12", expect: { action: "deny", entity: "stock_items" } },
-  { id: "open-so", utterance: "Open sales order 5", expect: { action: "open", entity: "sales_orders", pathIncludes: "/manpower/customers/sales-orders/5" } },
+  { id: "open-stock", utterance: "Open stock item 12", expect: { action: "open", entity: "stock_items", pathIncludes: "/stock/12" } },
+  { id: "open-so", utterance: "Open sales order 5", expect: { action: "open", entity: "sales_orders", pathIncludes: "/sales-orders/5", pathExcludes: "/manpower" } },
 
   // Typo / STT names
   { id: "typo-emp", utterance: "Find empolyee Madhavi", expect: { action: "search", entity: "employees" } },

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "description": "Long-term memory tools for VEDA_BRAIN=engine. Stored in the existing veda_memory_chunks table, per company and user. No new tables.",
+  "maxFactChars": 500,
+  "recallTopK": 6,
+  "blockedPatterns": [
+    "(?i)\\bpass(word|wd|code)\\b",
+    "(?i)\\b(api[_ -]?key|secret|token|private[_ -]?key)\\b",
+    "(?i)\\b(otp|pin)\\b\\s*[:=]?\\s*\\d{4,}",
+    "\\b\\d{13,19}\\b",
+    "(?i)\\bcvv\\b",
+    "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    "\\b(sk|pk|ghp|xox[bp])[-_][A-Za-z0-9]{16,}\\b"
+  ],
+  "messages": {
+    "blocked": "Not stored: that looks like a password, key, card number or other secret. Secrets are never remembered.",
+    "empty": "Nothing to remember.",
+    "remembered": "Remembered.",
+    "notFound": "No memory with that id belongs to this user.",
+    "forgotten": "Forgotten."
+  },
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "rememberAboutUser",
+        "description": "Remember a lasting fact or preference about this user for future conversations, only when they ask you to remember it or clearly state a standing preference (for example: prefers invoices as PDF, calls the Singapore office 'HQ'). Never store passwords, keys, card numbers or other secrets, and do not store business records - those live in BizOne.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "fact": { "type": "string", "description": "One short sentence, in your own words, of what to remember." }
+          },
+          "required": ["fact"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "recallMemory",
+        "description": "Search what you remember about this user: their preferences and earlier conversations. Use it when they refer to something from before ('like last time', 'the usual', 'what did I ask yesterday') or when a past preference could change how you should do the task. Live business data always comes from the BizOne tools, never from memory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "What to look for." }
+          },
+          "required": ["query"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "forgetMemory",
+        "description": "Forget one remembered item when the user asks you to. Use the id from recallMemory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "memoryId": { "type": "integer", "description": "The id returned by recallMemory." }
+          },
+          "required": ["memoryId"]
+        }
+      }
+    }
+  ]
+}

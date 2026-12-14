@@ -142,7 +142,8 @@ const RESOLVED_ID = "\0" + VIRTUAL_ID;
 export function vedaPageCatalog(root) {
   const watched = ["src/components/layout/shell.tsx", "src/App.tsx"].map((f) => path.join(root, f));
   return {
-    name: "ai-agent-page-catalog",
+    name: "veda-page-catalog",
+    enforce: "pre",
     resolveId(id) { return id === VIRTUAL_ID ? RESOLVED_ID : null; },
     load(id) {
       if (id !== RESOLVED_ID) return null;

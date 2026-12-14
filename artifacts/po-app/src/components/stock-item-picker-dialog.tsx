@@ -674,6 +674,7 @@ export function StockItemPickerDialog({
   return (
     <Dialog open={open} onOpenChange={(v) => { onOpenChange(v); }}>
       <DialogContent
+        data-veda-picker={step === "items" ? "stock" : undefined}
         style={{ animation: "none", transition: "none" }}
         className={step === "qty" ? (showBatchFields ? "max-w-lg" : "max-w-md") : step === "serials" ? "max-w-5xl" : "max-w-xl"}
       >

@@ -31,6 +31,17 @@ export type PendingPickerContext = {
 let pendingContext: PendingPickerContext | null = null;
 let pendingDestructive: ScannedControl | null = null;
 
+const STT_ALIASES: Array<[RegExp, string]> = [
+  [/\bpics\b/g, "pick"],
+  [/\bsafe\b/g, "save"],
+  [/\bsumbit\b|\bsubmits\b/g, "submit"],
+  [/\badd row\b/g, "add item"],
+  [/\b(select|choose) customer(s)?\b/g, "pick from customers"],
+  [/\b(select|choose) vendor(s)?\b/g, "pick from vendors"],
+  [/\b(select|choose) stock\b/g, "pick from stock"],
+];
+
+const ACTION_VERBS_RE = /\b(?:click|press|tap|select|open|hit|button|the|please|on)\b/g;
 const DESTRUCTIVE_RE = /\b(?:delete|remove|void|post|submit|approve|discard)\b/i;
 
 export function isDestructiveControl(name: string): boolean {
@@ -57,12 +68,15 @@ export function clearPendingContext(): void {
 }
 
 export function normalizeControlText(text: string): string {
-  return String(text || "")
+  let out = String(text || "")
     .toLowerCase()
     .replace(/&/g, " and ")
-    .replace(/[^a-z0-9\s]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[^a-z0-9\s]+/g, " ");
+  for (const [pattern, replacement] of STT_ALIASES) {
+    out = out.replace(pattern, replacement);
+  }
+  out = out.replace(ACTION_VERBS_RE, " ").replace(/\s+/g, " ").trim();
+  return out;
 }
 
 function isVisible(el: HTMLElement): boolean {
@@ -114,14 +128,15 @@ function getNearestSection(el: HTMLElement): string {
   return "";
 }
 
-function findOpenDialogRoot(): HTMLElement | null {
+export function findOpenDialogRoot(): HTMLElement | null {
   const selectors = [
     '[role="dialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
     '[role="alertdialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
     '[data-radix-popper-content-wrapper]',
     '[role="listbox"]:not([aria-hidden="true"])',
   ];
-  const all = Array.from(document.querySelectorAll<HTMLElement>(selectors.join(","))).filter(isVisible);
+  const all = Array.from(document.querySelectorAll<HTMLElement>(selectors.join(",")))
+    .filter((el) => !el.closest('[data-veda-panel], [data-veda-ignore], [data-state="closed"], [aria-hidden="true"]') && isVisible(el));
   return all.length > 0 ? all[all.length - 1] : null;
 }
 
@@ -148,7 +163,7 @@ export function scanControls(container?: HTMLElement | null): ScannedControl[] {
     document.body;
   const nodes = Array.from(formRoot.querySelectorAll<HTMLElement>(CONTROL_SELECTOR));
   // Also include explicit page-level Save / Cancel / Back controls in <main> outside <form>
-  if (!container && formRoot !== document.body) {
+  if (!container && formRoot !== document.body && formRoot !== findOpenDialogRoot()) {
     const pageActions = Array.from(document.querySelectorAll<HTMLElement>('main button, main a[href]')).filter((el) => {
       if (formRoot.contains(el)) return false;
       const txt = (el.innerText || el.getAttribute("aria-label") || "").trim();
@@ -317,44 +332,55 @@ export function clickControl(
   return { ok: true, matched: control, message: reply };
 }
 
-const ORDINALS: Array<[RegExp, number]> = [
-  [/\b(first|1st|one)\b/i, 0],
-  [/\b(second|2nd|two)\b/i, 1],
-  [/\b(third|3rd|three)\b/i, 2],
-  [/\b(fourth|4th|four)\b/i, 3],
-  [/\b(fifth|5th|five)\b/i, 4],
-];
+const ORDINAL_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+export function parseVisibleOrdinal(text: string): { index: number; mode: "view" | "edit" | "delete" } | null {
+  const clean = text.toLowerCase().trim().replace(/[.!?]+$/, "")
+    .replace(/^(?:(?:veda|please|can you|could you)[,\s]+)+/, "")
+    .replace(/\s+(?:please|now)$/, "");
+  const hit = clean.match(/^(?:(open|view|show|pick|select|choose|edit|update|delete|remove)\s+(?:me\s+)?)?(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th))(?:\s*(?:one|row|record|result|item|customer|vendor|invoice|quotation|order|warehouse))?$/);
+  if (!hit) return null;
+  const index = hit[2] === "last" ? -1 : /^\d/.test(hit[2]) ? Number.parseInt(hit[2], 10) - 1 : ORDINAL_WORDS.indexOf(hit[2]);
+  if (hit[2] !== "last" && (!Number.isSafeInteger(index) || index < 0)) return null;
+  return { index, mode: /^(edit|update)$/.test(hit[1]) ? "edit" : /^(delete|remove)$/.test(hit[1]) ? "delete" : "view" };
+}
 
 /** An open directory picker (Select Customer / Vendor / stock), even if it opened slowly after the click. */
 function detectOpenPicker(): { type: "picker"; container: HTMLElement; triggerName: string } | null {
   if (typeof document === "undefined") return null;
   const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-state="closed"])'))
     .filter((d) => isVisible(d) && !d.closest("[data-veda-panel]"));
-  const dlg = dialogs.reverse().find((d) => d.querySelector("[data-picker-item]") || /^\s*select\s+(?:customer|vendor|supplier|item|stock|product)/i.test(d.innerText || ""));
+  const dlg = dialogs.reverse().find((d) => d.hasAttribute("data-veda-picker") || d.querySelector("[data-picker-item]") || /^\s*select\s+(?:customer|vendor|supplier|item|stock|product)/i.test(d.innerText || ""));
+  if (dlg !== findOpenDialogRoot()) return null;
   return dlg ? { type: "picker", container: dlg, triggerName: "picker" } : null;
 }
 
 export function handlePickerUtterance(spokenText: string): { handled: boolean; message?: string } {
-  const ctx = getPendingContext() || detectOpenPicker();
+  const ctx = detectOpenPicker();
   if (!ctx) return { handled: false };
 
-  const items = Array.from(
-    ctx.container.querySelectorAll<HTMLElement>('[role="option"], tbody tr, [data-picker-item], li button, ul button'),
-  ).filter((el) => isVisible(el) && !isDisabled(el));
-
-  if (items.length === 0) return { handled: false };
+  const selector = ctx.container.hasAttribute("data-veda-picker")
+    ? "[data-picker-item]"
+    : '[role="option"], tbody tr, [data-picker-item], li button, ul button';
+  const candidates = Array.from(ctx.container.querySelectorAll<HTMLElement>(selector))
+    .filter((el) => isVisible(el) && !isDisabled(el));
+  const items = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)));
 
   const trimmed = spokenText.trim();
-  for (const [re, idx] of ORDINALS) {
-    if (re.test(trimmed) && items[idx]) {
-      const label = (items[idx].innerText || "").split("\n")[0].trim() || `item ${idx + 1}`;
-      dispatchRealClick(items[idx]);
-      clearPendingContext();
-      return { handled: true, message: `Selected ${label}.` };
-    }
+  const ordinal = parseVisibleOrdinal(trimmed);
+  if (ordinal) {
+    if (ordinal.mode !== "view") return { handled: true, message: "Choose an entry in this picker, or close it to edit the record." };
+    const item = items.at(ordinal.index);
+    if (!item) return { handled: true, message: "That position isn't visible in the picker." };
+    const label = (item.innerText || "").split("\n")[0].trim() || "the entry";
+    dispatchRealClick(item);
+    clearPendingContext();
+    return { handled: true, message: `Selected ${label}.` };
   }
+  if (!items.length || /^(?:open|go to|navigate|close|cancel|save|submit|create|add|delete|edit|stop|shutdown)\b/i.test(trimmed)) return { handled: false };
 
   const want = normalizeControlText(trimmed);
+  if (!want) return { handled: false };
   let bestItem: { el: HTMLElement; label: string; score: number } | null = null;
   for (const el of items) {
     const rawLabel = (el.innerText || "").split("\n")[0].trim();
@@ -382,9 +408,10 @@ export function handlePickerUtterance(spokenText: string): { handled: boolean; m
     // Like a person: search, and when exactly one entry is left, pick it.
     const container = ctx.container;
     window.setTimeout(() => {
-      const left = Array.from(container.querySelectorAll<HTMLElement>('[data-picker-item], [role="option"], tbody tr'))
+      const left = Array.from(container.querySelectorAll<HTMLElement>(selector))
         .filter((el) => isVisible(el) && !isDisabled(el));
-      if (left.length === 1) {
+      if (isVisible(container) && searchInput.value === query && left.length === 1
+        && normalizeControlText(left[0].innerText || "").includes(normalizeControlText(query))) {
         dispatchRealClick(left[0]);
         clearPendingContext();
       }

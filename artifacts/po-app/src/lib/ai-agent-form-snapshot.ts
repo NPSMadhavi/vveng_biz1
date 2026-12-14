@@ -48,6 +48,27 @@ function recordIdFromPath(path: string): string | number | null {
   return m ? Number(m[1]) : null;
 }
 
+/**
+ * A form value as text for the assistant. Dates read as YYYY-MM-DD (local day), not
+ * "Fri May 15 1992 00:00:00 GMT+0800"; empty values are null; objects never throw.
+ */
+export function snapshotValue(raw: unknown): string | null {
+  if (raw == null || raw === "") return null;
+  if (raw instanceof Date) {
+    if (Number.isNaN(raw.getTime())) return null;
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${raw.getFullYear()}-${p(raw.getMonth() + 1)}-${p(raw.getDate())}`;
+  }
+  if (Array.isArray(raw)) {
+    const parts = raw.map(snapshotValue).filter((v): v is string => Boolean(v));
+    return parts.length ? parts.join(", ") : null;
+  }
+  if (typeof raw === "object") {
+    try { return JSON.stringify(raw).slice(0, 200); } catch { return null; }
+  }
+  return String(raw);
+}
+
 export function collectFormSnapshot(currentPath?: string): ClientFormSnapshot | null {
   if (typeof document === "undefined") return null;
   const path =
@@ -76,7 +97,7 @@ export function collectFormSnapshot(currentPath?: string): ClientFormSnapshot | 
         type: f.type,
         required: Boolean(f.required),
         options: f.options?.map((o) => o.label || o.value),
-        value: raw == null || raw === "" ? null : String(raw),
+        value: snapshotValue(raw),
         disabled: false,
       });
     }

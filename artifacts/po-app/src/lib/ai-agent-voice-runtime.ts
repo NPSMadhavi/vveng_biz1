@@ -3,19 +3,24 @@
  * Timeline events go through voiceTimelineMark (flagged).
  */
 import { getAssistantName, matchAssistantWake } from "@/lib/assistant-identity";
-import { startVoiceRing, stopVoiceRing } from "@/lib/voice-sample";
 import { getSpeechVoicePrefs, speakingGender } from "@/lib/ai-agent-voice";
-import { cleanForSpeech } from "@/lib/ai-agent-speak-style";
+import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
+import { voiceTimelineMark } from "@/lib/ai-agent-voice-timeline";
+import { standbyRepair } from "@/lib/ai-agent-standby-repair";
 import {
-  getActiveVoiceTraceId,
-  markVoicePerfEvent,
-  voiceTimelineMark,
-} from "@/lib/ai-agent-voice-timeline";
+  BARGE_HOLD_MAX_MS,
+  isSilentReply,
+  speakDeadlineMs,
+  speakingReleaseTarget,
+  speakingWatchdogMs,
+} from "@/lib/ai-agent-voice-engine";
 import {
   classifyEchoDrop,
   ECHO_TAIL_MS as ECHO_TAIL_MS_SHARED,
+  isRepeatOfRecentSpeech,
   isWakeOnlyUtterance,
   overlapsSpokenText,
+  rememberSpokenLine,
   type EchoDropReason,
 } from "@/lib/ai-agent-echo-guard";
 
@@ -25,87 +30,12 @@ export type VoiceRuntimeCallbacks = {
   onPhase?: (phase: MicPhase, detail?: string) => void;
   onWake?: (followOn?: string) => void;
   onUtterance?: (text: string) => void;
-  onInterim?: (text: string) => void;
   onError?: (code: string, message: string) => void;
   onNeedUnlock?: (needed: boolean) => void;
   matchWake?: (raw: string) => { hit: boolean; followOn?: string };
-  checkUtteranceComplete?: (text: string) => Promise<boolean>;
+  /** The panel is running a turn: THINKING is real then (the standby supervisor leaves it alone). */
+  isTurnBusy?: () => boolean;
 };
-
-let _configuredSilenceMs = 550;
-export function getSilenceTimeoutMs(): number {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("ai_agent_silence_ms") : null;
-    const parsed = raw ? Number(raw) : NaN;
-    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 3000) return parsed;
-  } catch { /* ignore */ }
-  return _configuredSilenceMs;
-}
-export function setSilenceTimeoutMs(ms: number): void {
-  const clamped = Math.min(3000, Math.max(300, Math.round(ms)));
-  _configuredSilenceMs = clamped;
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem("ai_agent_silence_ms", String(clamped));
-  } catch { /* ignore */ }
-}
-
-let _pendingCompletenessAbort: AbortController | null = null;
-export function cancelPendingCompletenessCheck(): void {
-  if (_pendingCompletenessAbort) {
-    try { _pendingCompletenessAbort.abort(); } catch { /* ignore */ }
-    _pendingCompletenessAbort = null;
-  }
-}
-
-export async function defaultCheckUtteranceComplete(
-  text: string,
-  externalSignal?: AbortSignal,
-): Promise<boolean> {
-  const t = String(text || "").trim();
-  if (!t) return false;
-  cancelPendingCompletenessCheck();
-  const ctrl = new AbortController();
-  _pendingCompletenessAbort = ctrl;
-  const onExt = () => ctrl.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) ctrl.abort();
-    else externalSignal.addEventListener("abort", onExt, { once: true });
-  }
-  const timer = setTimeout(() => ctrl.abort(), 1000);
-  markVoicePerfEvent("completeness_start");
-  try {
-    const r = await fetch(`${BASE}/api/agent/check-utterance-complete`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Trace-Id": getActiveVoiceTraceId(),
-      },
-      credentials: "include",
-      body: JSON.stringify({ text: t }),
-      signal: ctrl.signal,
-    });
-    if (!r.ok) return true;
-    const d = await r.json().catch(() => null);
-    return typeof d?.complete === "boolean" ? d.complete : true;
-  } catch {
-    return true;
-  } finally {
-    markVoicePerfEvent("completeness_end");
-    clearTimeout(timer);
-    if (externalSignal) externalSignal.removeEventListener("abort", onExt);
-    if (_pendingCompletenessAbort === ctrl) _pendingCompletenessAbort = null;
-  }
-}
-
-export function mergeTranscriptFragments(prev: string, next: string): string {
-  const a = String(prev || "").trim();
-  const b = String(next || "").trim();
-  if (!a) return b;
-  if (!b) return a;
-  if (a.toLowerCase() === b.toLowerCase() || a.toLowerCase().endsWith(b.toLowerCase())) return a;
-  if (b.toLowerCase().startsWith(a.toLowerCase())) return b;
-  return `${a} ${b}`.replace(/\s+/g, " ").trim();
-}
 
 const ECHO_TAIL_MS = ECHO_TAIL_MS_SHARED;
 const BASE = typeof import.meta !== "undefined"
@@ -113,6 +43,7 @@ const BASE = typeof import.meta !== "undefined"
   : "";
 
 let _phase: MicPhase = "IDLE";
+let _phaseAt = Date.now();
 /** When the user's voice was last heard (partial or final words, echo excluded). */
 let _lastHeardAt = 0;
 export function lastHeardSpeechAt(): number {
@@ -131,6 +62,15 @@ let _audioCtx: AudioContext | null = null;
 let _unlocked = false;
 let _needUnlockUi = false;
 let _pendingSpeak: string | null = null;
+let _pendingSpeakAt = 0;
+/** A reply that could not be spoken is only worth saying if the user unlocks audio right away. */
+const PENDING_SPEAK_MAX_AGE_MS = 8_000;
+
+/** Forget a reply that could not be spoken: waking the assistant must never read old chat aloud. */
+export function clearPendingSpeech(): void {
+  _pendingSpeak = null;
+  _pendingSpeakAt = 0;
+}
 
 let _isSpeaking = false;
 const _speakingListeners = new Set<(speaking: boolean) => void>();
@@ -201,8 +141,40 @@ function setPhase(next: MicPhase, detail?: string) {
   if (_phase === next && !detail) return;
   const prev = _phase;
   _phase = next;
+  if (prev !== next) _phaseAt = Date.now();
   voiceTimelineMark("mic_phase", { from: prev, to: next, detail: detail || null, session: _sessionActive });
   _callbacks.onPhase?.(next, detail);
+}
+
+/** Was the recogniser wanted before she started talking (kept across back-to-back lines). */
+let _resumeRecAfterSpeak = false;
+
+/** Something is still being fetched or played. */
+function speechBusy(): boolean {
+  if (_ttsAbort || _isSpeaking) return true;
+  if (_gatewayAudio && !_gatewayAudio.paused && !_gatewayAudio.ended) return true;
+  return typeof window !== "undefined" && Boolean(window.speechSynthesis?.speaking);
+}
+
+/**
+ * She is not talking any more: drop the SPEAKING phase and hand the mic back. A stuck SPEAKING
+ * phase keeps "Speaking…" on screen and stops the recogniser from ever restarting.
+ * Returns true when it released something.
+ */
+export function releaseSpeaking(reason: string): boolean {
+  const target = speakingReleaseTarget({
+    busy: speechBusy(),
+    phase: _phase,
+    sessionActive: _sessionActive,
+    resumeRec: _resumeRecAfterSpeak,
+  });
+  if (!target) return false;
+  voiceTimelineMark("speaking_released", { reason, to: target.phase });
+  setSpeakingFlag(false);
+  if (target.resumeRec) _recDesired = true;
+  setPhase(target.phase, reason);
+  if (target.resumeRec) ensureRecognition();
+  return true;
 }
 
 function micBlocked(): boolean {
@@ -219,7 +191,6 @@ function killRec(reason: string) {
   const rec = _rec;
   _rec = null;
   if (!rec) return;
-  stopVoiceRing();
   voiceTimelineMark("sr_abort", { reason });
   try {
     rec.onresult = null;
@@ -257,10 +228,15 @@ export async function unlockVoiceAudio(source = "gesture"): Promise<boolean> {
     voiceTimelineMark("audio_unlock", { source, state: _audioCtx.state, unlocked: _unlocked });
     _callbacks.onNeedUnlock?.(_needUnlockUi);
 
-    if (_unlocked && _pendingSpeak) {
-      const text = _pendingSpeak;
-      _pendingSpeak = null;
+    // Only an explicit tap right after a reply failed to play may say it. Panel open, wake,
+    // focus and speak attempts never do — that read the previous chat aloud on every wake.
+    const fresh = _pendingSpeak && Date.now() - _pendingSpeakAt < PENDING_SPEAK_MAX_AGE_MS;
+    if (_unlocked && fresh && source === "tap_enable") {
+      const text = _pendingSpeak as string;
+      clearPendingSpeech();
       void speakText(text);
+    } else if (_unlocked) {
+      clearPendingSpeech();
     }
     return _unlocked;
   } catch (err) {
@@ -379,9 +355,11 @@ export function classifyTranscriptEcho(text: string, now = Date.now()): EchoDrop
     now,
   });
   if (primary) return primary;
+  // Her own sentence heard back late (room echo, a slow final result): never a command.
+  if (isRepeatOfRecentSpeech(t, now)) return "overlap";
 
   const age = _lastSpokenAt > 0 ? now - _lastSpokenAt : 99_999;
-  if (age < 2500 && /^(ok|okay|yes|yeah|sure|ready|listening|hi(?:\s+\w+)?[, ]+i\s*m\s+(?:here|listening)|i\s*m\s+here)[.!]?$/i.test(t)) {
+  if (age < 2500 && /^(ready|listening|hi(?:\s+\w+)?[, ]+i\s*m\s+(?:here|listening)|i\s*m\s+here)[.!]?$/i.test(t)) {
     return "overlap";
   }
   // Wake greeting echo (pre-synth phrase) — never treat the wake word itself as greeting echo
@@ -404,25 +382,21 @@ export function getEchoGuardState() {
 
 let _degradedNoticeShown = false;
 
-/** Only the immediate wake acknowledgement "Ready" is cached — never cache answers or personal data. */
-const TTS_CACHEABLE_RE = /^(?:ready)$/i;
+/** Only fixed UI phrases — never cache amounts or personal data. */
+const TTS_CACHEABLE_RE =
+  /^(opening\s+vendors|opening\s+customers|ready|listening|i'?m\s+here|hi(?:\s+[\p{L}][\p{L}\p{M}'’-]{0,39})?[, ]+i'?m\s+(?:here|listening)|hi[, ]+[\p{L}][\p{L}\p{M}'’ -]{0,39}\s+here\.?|i'?m\s+here\.\s+what\s+should\s+i\s+do\??|i'?m\s+listening\.?|no\s+command\s+received\.\s+shutting\s+down\s+myself\.?|okay[,.]?\s*stopped|done|went\s+back|please\s+try\s+again|i\s+didn'?t\s+quite\s+get\s+that.*)$/iu;
 
-/** Configured wake greeting phrase. */
-let _wakeGreetingPhrase = "Ready";
+/** Fixed wake greeting phrase (pre-synthesized at warm-up). */
+let _wakeGreetingPhrase = "Hi, I'm here.";
 
 export function getWakeGreetingPhrase(): string {
   return _wakeGreetingPhrase;
 }
 
-/** Pre-fetch and cache the immediate wake acknowledgement if configured (no play). */
-export async function prepareWakeGreeting(phrase = "Ready"): Promise<boolean> {
-  const clean = String(phrase || "").trim();
+/** Set the fixed wake phrase and pre-fetch TTS into the in-memory cache (no play). */
+export async function prepareWakeGreeting(phrase: string): Promise<boolean> {
+  const clean = String(phrase || "").trim() || "Hi, I'm here.";
   _wakeGreetingPhrase = clean;
-  if (!clean) return false;
-  if (_preferBrowserTts) {
-    try { window.speechSynthesis?.getVoices(); } catch { /* ignore */ }
-    return typeof window !== "undefined" && Boolean(window.speechSynthesis);
-  }
   if (!_unlocked) {
     // Still cache via fetch so first unlock play is instant
   }
@@ -458,12 +432,9 @@ function mayCacheTtsPhrase(text: string): boolean {
 }
 
 const _gatewayPlayedMessageIds = new Set<string>();
+/** Speak generation whose server audio last started playing (no device-voice replay after partial audio). */
+let _gatewayPlayedGen = -1;
 const _pinnedVoiceByMessageId = new Map<string, SpeechSynthesisVoice | null>();
-let _preferBrowserTts = false;
-
-export function setPreferBrowserTts(prefer: boolean): void {
-  _preferBrowserTts = prefer;
-}
 
 export function hasGatewayAudioPlayedForMessage(messageId?: string): boolean {
   return Boolean(messageId && _gatewayPlayedMessageIds.has(messageId));
@@ -482,20 +453,30 @@ export function resetVoiceRuntimeForTests(): void {
  */
 export function splitForSpeech(text: string): string[] {
   const t = String(text || "").replace(/\s+/g, " ").trim();
-  if (!t) return [];
-  // Short/medium replies stay a single TTS request (backend synthesizes chunks in parallel).
-  if (t.length <= 220) return [t];
-  const sentences = t.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
-  if (sentences.length < 2) return [t];
-  // First natural sentence (>= 35 chars) plays ASAP; remaining sentences coalesce into one tail clip.
-  let first = sentences[0];
-  let idx = 1;
-  while (first.length < 35 && idx < sentences.length - 1) {
-    first = `${first} ${sentences[idx]}`.trim();
-    idx += 1;
+  // Voice is made per clip, and a clip can't play until it is fully made: keep the FIRST clip
+  // short (one short sentence or clause) so Veda starts talking quickly; the rest is prepared
+  // while she speaks.
+  if (t.length <= 60) return t ? [t] : [];
+  const sentences = t.split(/(?<=[.!?;:])\s+(?=[A-Z0-9"'(])/).map((s) => s.trim()).filter(Boolean);
+  const first = sentences[0] || t;
+  if (first.length > 80) {
+    const cut = first.slice(25, 80).search(/[,—–]\s|\s(?:and|but|so|which|because)\s/);
+    if (cut >= 0) {
+      const at = 25 + cut + 1;
+      sentences.splice(0, 1, first.slice(0, at).trim(), first.slice(at).trim());
+    }
   }
-  const rest = sentences.slice(idx).join(" ").trim();
-  return rest ? [first, rest] : [first];
+  if (sentences.length < 2) return [t];
+  const out: string[] = [];
+  let cur = "";
+  for (const s of sentences) {
+    const limit = out.length === 0 ? 60 : 220;
+    if (!cur) cur = s;
+    else if ((cur + " " + s).length <= limit) cur = `${cur} ${s}`;
+    else { out.push(cur); cur = s; }
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 
 async function speakViaGateway(text: string, signal: AbortSignal, messageId?: string): Promise<boolean> {
@@ -512,7 +493,9 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
   const cached = _ttsAudioCache.get(cacheKey);
   voiceTimelineMark("tts_gateway_request", { textPreview: text.slice(0, 60), cached: Boolean(cached) });
 
-  const playSrc = async (src: string): Promise<void> => {
+  // Every ending (finished, error, play() refused, aborted, stalled) settles exactly once, so
+  // "Speaking…" can never outlive the sound. A watchdog sized to the clip ends a stall.
+  const playSrc = async (src: string, forText: string = text): Promise<void> => {
     if (signal.aborted) return;
     await new Promise<void>((resolve, reject) => {
       if (signal.aborted) {
@@ -521,78 +504,78 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       }
       const audio = new Audio(src);
       _gatewayAudio = audio;
-      let done = false;
-      let startWatchdog: ReturnType<typeof setTimeout> | null = null;
-      let playWatchdog: ReturnType<typeof setTimeout> | null = null;
+      let started = false;
+      let settled = false;
+      let watch: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {
-        if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
-        if (playWatchdog) { clearTimeout(playWatchdog); playWatchdog = null; }
-        setSpeakingFlag(false);
         if (_gatewayAudio === audio) _gatewayAudio = null;
       };
-      const finishOk = () => {
-        if (done) return;
-        done = true;
+      const settle = (err?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watch);
+        signal.removeEventListener("abort", onAbort);
         cleanup();
-        resolve();
+        if (err) reject(err);
+        else resolve();
       };
-      const finishErr = (err: Error) => {
-        if (done) return;
-        done = true;
+      // Not started within 8 s: the clip never played (the device voice may try instead).
+      // Started: the clip's own length (or an estimate from the words) plus slack.
+      const arm = () => {
+        clearTimeout(watch);
+        const d = audio.duration;
+        const left = Number.isFinite(d) && d > 0 ? Math.max(0, d - (audio.currentTime || 0)) * 1000 + 3000 : speakingWatchdogMs(forText);
+        const ms = started ? left : 8000;
+        watch = setTimeout(() => {
+          voiceTimelineMark("tts_gateway_watchdog", { started, ms });
+          try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
+          settle(started ? undefined : new Error("audio never started"));
+        }, ms);
+      };
+      const onAbort = () => {
         try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
-        cleanup();
-        reject(err);
+        settle();
       };
-      // If browser never fires play/ended/error within bounds, reset state cleanly instead of hanging Speaking
-      startWatchdog = setTimeout(() => {
-        if (!done) {
-          voiceTimelineMark("tts_play_watchdog_timeout");
-          finishErr(new Error("audio play timeout"));
-        }
-      }, 6000);
       audio.onplay = () => {
+        started = true;
+        _gatewayPlayedGen = _speakGen;
         if (signal.aborted) {
           try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
-          finishOk();
+          settle();
           return;
         }
-        if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
-        if (playWatchdog) clearTimeout(playWatchdog);
-        playWatchdog = setTimeout(() => {
-          if (!done) {
-            voiceTimelineMark("tts_ended_watchdog_reset");
-            finishOk();
-          }
-        }, 25_000);
-        setSpeakingFlag(true);
         if (messageId) {
           if (_gatewayPlayedMessageIds.size > 200) _gatewayPlayedMessageIds.clear();
           _gatewayPlayedMessageIds.add(messageId);
         }
+        arm();
         voiceTimelineMark("tts_gateway_audio_play");
       };
-      audio.onplaying = () => {
-        setSpeakingFlag(true);
-        markVoicePerfEvent("audio_play_start");
-        voiceTimelineMark("tts_gateway_audio_playing");
+      audio.onloadedmetadata = () => { if (started) arm(); };
+      // Paused for a possible barge-in: the clock stops until she resumes (or is cut).
+      // Nobody deciding within BARGE_HOLD_MAX_MS (resume or cut): end the line, never hang paused.
+      audio.onpause = () => {
+        if (!started || settled || audio.ended) return;
+        clearTimeout(watch);
+        watch = setTimeout(() => {
+          if (settled || !audio.paused) return;
+          voiceTimelineMark("tts_gateway_hold_expired", { ms: BARGE_HOLD_MAX_MS });
+          try { audio.src = ""; } catch { /* ignore */ }
+          settle();
+        }, BARGE_HOLD_MAX_MS);
       };
-      audio.onended = () => {
-        markVoicePerfEvent("audio_chunk_end");
-        voiceTimelineMark("tts_gateway_audio_ended");
-        finishOk();
-      };
-      audio.onerror = () => { finishErr(new Error("audio error")); };
-      signal.addEventListener("abort", () => {
-        try { audio.pause(); audio.src = ""; } catch { /* ignore */ }
-        finishOk();
-      }, { once: true });
+      audio.onplaying = () => voiceTimelineMark("tts_gateway_audio_playing");
+      audio.onended = () => { voiceTimelineMark("tts_gateway_audio_ended"); settle(); };
+      audio.onerror = () => { voiceTimelineMark("tts_gateway_audio_error"); settle(new Error("audio error")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      arm();
       void audio.play().catch((err) => {
         voiceTimelineMark("tts_gateway_play_reject", { name: err?.name, message: err?.message });
         if (err?.name === "NotAllowedError") {
           _needUnlockUi = true;
           _callbacks.onNeedUnlock?.(true);
         }
-        finishErr(err instanceof Error ? err : new Error(String(err)));
+        settle(err);
       });
     });
   };
@@ -614,23 +597,16 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       signal.addEventListener("abort", onAbortClips, { once: true });
       const clip = async (part: string): Promise<string> => {
         const timer = setTimeout(() => clipAbort.abort(), 20_000);
-        markVoicePerfEvent("tts_req");
         try {
           const res = await fetch(`${BASE}/api/agent/speak`, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Trace-Id": getActiveVoiceTraceId(),
-            },
+            headers: { "Content-Type": "application/json" },
             credentials: "include",
             body: JSON.stringify({ text: part, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
             signal: clipAbort.signal,
           });
           const d = await res.json().catch(() => ({} as any));
-          if (res.ok && d?.audio) {
-            markVoicePerfEvent("tts_first_audio");
-            return `data:${d.mimeType || "audio/wav"};base64,${d.audio}`;
-          }
+          if (res.ok && d?.audio) return `data:${d.mimeType || "audio/wav"};base64,${d.audio}`;
           if ((res.ok && d?.silent) || res.status === 400 || res.status === 422) return "";
           throw Object.assign(new Error(d?.reason || d?.code || `http ${res.status}`), { reason: d?.reason, status: res.status });
         } finally {
@@ -647,7 +623,7 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
           }
           if (signal.aborted) return true;
           voiceTimelineMark("tts_gateway_chunk", { index: i, of: parts.length, len: parts[i].length });
-          if (src) await playSrc(src);
+          if (src) await playSrc(src, parts[i]);
           if (signal.aborted) return true;
         }
       } finally {
@@ -665,14 +641,10 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
     const onSigAbort = () => gwAbort.abort();
     signal.addEventListener("abort", onSigAbort, { once: true });
     let r: Response;
-    markVoicePerfEvent("tts_req");
     try {
       r = await fetch(`${BASE}/api/agent/speak`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Trace-Id": getActiveVoiceTraceId(),
-        },
+        headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ text, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
         signal: gwAbort.signal,
@@ -682,11 +654,6 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
       signal.removeEventListener("abort", onSigAbort);
     }
     const data = await r.json().catch(() => ({} as any));
-    if (r.ok && data?.provider === "browser") {
-      setPreferBrowserTts(true);
-      return false;
-    }
-    if (r.ok && data?.audio) markVoicePerfEvent("tts_first_audio");
     // Silent success or 400/422 non-playable chunk — never fall back to browser
     if ((r.ok && data?.silent) || r.status === 400 || r.status === 422) {
       voiceTimelineMark(r.ok ? "tts_gateway_silent" : "tts_gateway_skip_4xx", {
@@ -730,11 +697,12 @@ async function speakViaGateway(text: string, signal: AbortSignal, messageId?: st
         reason === "upstream_5xx" ||
         _gatewayFails >= 2
       ) {
-        _gatewayCooldownUntil = Date.now() + 5_000;
+        // Skip the server voice for a while so the next lines go straight to the device voice.
+        _gatewayCooldownUntil = Date.now() + 30_000;
         markTtsDegraded(true);
         if (!_degradedNoticeShown) {
           _degradedNoticeShown = true;
-          _voiceUnavailableNotice?.("Voice unavailable, showing text");
+          _voiceUnavailableNotice?.("Server voice unavailable — using device voice");
         }
       }
     }
@@ -826,15 +794,11 @@ function speakViaBrowser(text: string, signal: AbortSignal, messageId?: string):
         if (pinnedVoice) utt.voice = pinnedVoice;
         utt.rate = 1.0;
         utt.pitch = 1.05;
-        utt.onstart = () => {
-          setSpeakingFlag(true);
-          voiceTimelineMark("tts_browser_onstart", { voice: _cachedVoice?.name || "default" });
-        };
+        utt.onstart = () => voiceTimelineMark("tts_browser_onstart", { voice: _cachedVoice?.name || "default" });
         utt.onend = () => speakNext();
         utt.onerror = (ev) => {
           if (settled) return;
           settled = true;
-          setSpeakingFlag(false);
           clearTimeout(watchdog);
           signal.removeEventListener("abort", onAbort);
           voiceTimelineMark("tts_browser_onerror", { error: String((ev as any)?.error || "unknown") });
@@ -851,41 +815,14 @@ function speakViaBrowser(text: string, signal: AbortSignal, messageId?: string):
   });
 }
 
-/** Pre-synthesize a speech phrase into the TTS cache so playback starts without HTTP wait. */
-export function prefetchSpeech(rawText: string): void {
-  if (_preferBrowserTts) return;
-  const clean = cleanForSpeech(rawText).slice(0, 600);
-  if (!clean || Date.now() < _gatewayCooldownUntil || typeof fetch === "undefined") return;
-  const prefs = getSpeechVoicePrefs(
-    typeof navigator !== "undefined" ? navigator.language : "en",
-    (() => { try { return localStorage.getItem("vedaSpeechLang"); } catch { return null; } })(),
-  );
-  const cacheKey = `${prefs.ttsVoice}:${clean}`;
-  if (_ttsAudioCache.has(cacheKey)) return;
-  void fetch(`${BASE}/api/agent/speak`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Trace-Id": getActiveVoiceTraceId(),
-    },
-    credentials: "include",
-    body: JSON.stringify({ text: clean, language: prefs.ttsLanguage, voice: prefs.ttsVoice }),
-  })
-    .then((r) => (r.ok ? r.json().catch(() => null) : null))
-    .then((data) => {
-      if (data?.audio && mayCacheTtsPhrase(clean) && _ttsAudioCache.size < 40) {
-        _ttsAudioCache.set(cacheKey, `data:${data.mimeType || "audio/wav"};base64,${data.audio}`);
-      }
-    })
-    .catch(() => undefined);
-}
-
 /**
  * Singleton speak — promise resolves on real end; always resets speaking flags in finally.
  */
 export async function speakText(text: string, opts?: { signal?: AbortSignal; messageId?: string }): Promise<void> {
-  const clean = cleanForSpeech(text).slice(0, 600);
-  if (!clean) return;
+  // Nothing to say (empty or only spaces): never start the voice or show Speaking.
+  if (isSilentReply(text)) return;
+  const clean = humanizeForSpeech(text).slice(0, 600);
+  if (isSilentReply(clean)) return;
   if (opts?.signal?.aborted) return;
 
   // Claim a monotonic generation and preempt synchronously before any await so
@@ -902,15 +839,25 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
   const onParent = () => localAbort.abort();
   parent?.addEventListener("abort", onParent, { once: true });
 
-  // Abort mic for half-duplex
-  const wantRec = _recDesired;
+  // Abort mic for half-duplex. Back-to-back lines: the mic was already paused by the previous
+  // line, so remember whether it was wanted before she started, not the paused state.
+  if (_phase === "SPEAKING") _resumeRecAfterSpeak = _resumeRecAfterSpeak || _recDesired;
+  else _resumeRecAfterSpeak = _recDesired;
+  const wantRec = _resumeRecAfterSpeak;
   pauseRecognition("before_tts");
+  // Hard limit for the whole line (audio fetch included): a stall can never hold "Speaking…".
+  const deadline = setTimeout(() => {
+    if (myGen !== _speakGen) return;
+    voiceTimelineMark("tts_speak_deadline", { textPreview: clean.slice(0, 40) });
+    cancelSpeak("speak_deadline");
+  }, speakDeadlineMs(clean));
 
   const prevPhase = _phase;
   setPhase("SPEAKING");
-  // Do NOT setSpeakingFlag(true) prematurely — real audio play/playing events drive the Speaking UI indicator.
+  setSpeakingFlag(true);
   _lastSpoken = clean;
   _lastSpokenAt = Date.now();
+  rememberSpokenLine(clean, _lastSpokenAt);
   voiceTimelineMark("tts_speak_start", { textPreview: clean.slice(0, 60) });
 
   try {
@@ -919,31 +866,32 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
       await unlockVoiceAudio("speak_attempt").catch(() => false);
       if (myGen !== _speakGen || localAbort.signal.aborted) return;
     }
-    if (_preferBrowserTts) {
-      voiceTimelineMark("tts_speak_used_browser_configured", { messageId: opts?.messageId });
-      await speakViaBrowser(clean, localAbort.signal, opts?.messageId);
-      return;
-    }
     const gatewayOk = await speakViaGateway(clean, localAbort.signal, opts?.messageId);
     if (myGen !== _speakGen || localAbort.signal.aborted) return;
     if (gatewayOk) {
       voiceTimelineMark("tts_speak_used_gateway");
       return;
     }
-    // Gateway TTS unavailable or browser provider configured -> speak via device speechSynthesis
-    if (_preferBrowserTts || !hasGatewayAudioPlayedForMessage(opts?.messageId)) {
-      voiceTimelineMark(_preferBrowserTts ? "tts_speak_used_browser_configured" : "tts_gateway_fallback_browser", { messageId: opts?.messageId });
-      if (!_preferBrowserTts) markTtsDegraded(true);
-      try {
-        await speakViaBrowser(clean, localAbort.signal, opts?.messageId);
-        return;
-      } catch {
-        // Fall through to text notice if browser TTS also blocked/unavailable
-      }
+    // Server voice unavailable: speak with the device voice so Veda still greets, reads
+    // replies, and keeps the conversation going. The text always shows in chat as well.
+    const serverAlreadySpoke =
+      _gatewayPlayedGen === myGen || hasGatewayAudioPlayedForMessage(opts?.messageId);
+    if (!serverAlreadySpoke) try {
+      await speakViaBrowser(clean, localAbort.signal, opts?.messageId);
+      if (myGen !== _speakGen || localAbort.signal.aborted) return;
+      voiceTimelineMark("tts_speak_used_browser_fallback", { messageId: opts?.messageId });
+      markTtsDegraded(true);
+      return;
+    } catch (browserErr) {
+      voiceTimelineMark("tts_browser_fallback_fail", {
+        error: browserErr instanceof Error ? browserErr.message : String(browserErr),
+      });
     }
+    if (myGen !== _speakGen || localAbort.signal.aborted) return;
     voiceTimelineMark("tts_gateway_unavailable_text_only", { messageId: opts?.messageId });
     if (!_unlocked) {
       _pendingSpeak = clean;
+      _pendingSpeakAt = Date.now();
       _needUnlockUi = true;
       _callbacks.onNeedUnlock?.(true);
     }
@@ -952,6 +900,7 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
       _voiceUnavailableNotice?.("Voice unavailable — showing text instead");
     }
   } finally {
+    clearTimeout(deadline);
     parent?.removeEventListener("abort", onParent);
     if (_ttsAbort === localAbort) _ttsAbort = null;
     if (myGen === _speakGen) {
@@ -959,11 +908,12 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
       setSpeakingFlag(false);
       voiceTimelineMark("flag_isSpeakingTts", { value: false, via: "speak_finally" });
       voiceTimelineMark("tts_speak_end");
-      // Resume mic after echo tail — always recover mic on error when runtime/session was desired.
+      // Resume mic after echo tail. Never restore THINKING — that freezes the UI as
+      // "Processing…" and blocks SpeechRecognition restarts (mic network error loops).
       setTimeout(() => {
         if (_isSpeaking || _ttsAbort || myGen !== _speakGen) return;
         void prevPhase;
-        if (wantRec || _sessionActive || _recDesired) {
+        if (wantRec || _sessionActive) {
           _recDesired = true;
           setPhase(_sessionActive ? "LISTENING" : "IDLE", "after_tts");
           ensureRecognition();
@@ -975,8 +925,34 @@ export async function speakText(text: string, opts?: { signal?: AbortSignal; mes
   }
 }
 
+/**
+ * Barge-in: pause what she is saying the moment speech is heard (one frame), without ending it.
+ * resumeHeldSpeak() carries on if it wasn't the user; cancelSpeak() ends it if it was.
+ * Returns true when something was playing and is now paused.
+ */
+export function holdSpeakForBargeIn(): boolean {
+  let held = false;
+  try {
+    if (_gatewayAudio && !_gatewayAudio.paused) { _gatewayAudio.pause(); held = true; }
+  } catch { /* ignore */ }
+  try {
+    const ss = typeof window !== "undefined" ? window.speechSynthesis : null;
+    if (ss?.speaking && !ss.paused) { ss.pause(); held = true; }
+  } catch { /* ignore */ }
+  if (held) voiceTimelineMark("tts_hold_barge_in");
+  return held;
+}
+
+/** Not the user after all (her own voice, a cough): carry on from where she paused. */
+export function resumeHeldSpeak(): void {
+  try { if (_gatewayAudio?.paused && _gatewayAudio.src) void _gatewayAudio.play().catch(() => { /* ignore */ }); } catch { /* ignore */ }
+  try { if (typeof window !== "undefined" && window.speechSynthesis?.paused) window.speechSynthesis.resume(); } catch { /* ignore */ }
+  voiceTimelineMark("tts_resume_after_false_barge_in");
+}
+
 export function cancelSpeak(reason = "cancel"): void {
   voiceTimelineMark("tts_cancel", { reason });
+  const wasSpeaking = _isSpeaking || (typeof window !== "undefined" && Boolean(window.speechSynthesis?.speaking));
   _speakGen += 1;
   try { _ttsAbort?.abort(); } catch { /* ignore */ }
   _ttsAbort = null;
@@ -989,7 +965,13 @@ export function cancelSpeak(reason = "cancel"): void {
   _gatewayAudio = null;
   try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
   setSpeakingFlag(false);
-  _ttsFinishedAt = Date.now();
+  if (wasSpeaking) _ttsFinishedAt = Date.now();
+  // The cancelled line's own cleanup skips the mic hand-back (its generation is stale). Unless a
+  // new line starts right away, release SPEAKING after the echo tail so the mic comes back.
+  const gen = _speakGen;
+  setTimeout(() => {
+    if (gen === _speakGen) releaseSpeaking(`cancel:${reason}`);
+  }, ECHO_TAIL_MS);
 }
 
 function pauseRecognition(reason: string) {
@@ -1007,7 +989,7 @@ function scheduleRestart(delayMs: number) {
 }
 
 function ensureRecognition() {
-  if (_micHeld) return;
+  if (_micHeld || _bargeListenerActive) return;
   if (!_recDesired || micBlocked() || _phase === "SPEAKING" || _phase === "THINKING") {
     if (_recDesired && micBlocked()) scheduleRestart(80);
     return;
@@ -1023,62 +1005,43 @@ function ensureRecognition() {
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = _lang;
-    rec.maxAlternatives = 3;
+    rec.maxAlternatives = 8;
     _rec = rec;
-    startVoiceRing();
+    // No second microphone capture: there is no voice check (anyone's voice is taken).
     let buf = "";
     let lastFinalAt = 0;
-    let extendedOnce = false;
-    let lastCheckedText = "";
-    let speculativeCheck: { text: string; promise: Promise<boolean> } | null = null;
+    let pendingWake = "";
+    let pendingWakeIndex = -1;
+    let activatedWakeIndex = -1;
+    let wakeCommandDelivered = false;
 
-    const flushUtterance = async () => {
+    const activateWake = (text: string, followOn: string | undefined, resultIndex: number) => {
+      if (_silenceTimer) clearTimeout(_silenceTimer);
+      _silenceTimer = null;
+      pendingWake = "";
+      if (_sessionActive) return;
+      activatedWakeIndex = resultIndex;
+      wakeCommandDelivered = Boolean(followOn);
+      voiceTimelineMark("wake_match", { transcript: text.slice(0, 80), followOn: followOn || null });
+      _sessionActive = true;
+      clearPendingSpeech();
+      playWakeChime();
+      setPhase(followOn ? "THINKING" : "LISTENING", followOn ? "wake_with_command" : "wake");
+      _callbacks.onWake?.(followOn);
+    };
+
+    const flushUtterance = () => {
       const text = buf.trim();
-      if (!text) return;
-      const dropReason = classifyTranscriptEcho(text);
-      if (dropReason) {
-        buf = "";
-        extendedOnce = false;
-        lastCheckedText = "";
-        speculativeCheck = null;
-        voiceTimelineMark("transcript_dropped", { reason: dropReason, text: text.slice(0, 80) });
-        return;
-      }
-      const match = (_callbacks.matchWake || defaultMatchWake)(text);
-      if (_sessionActive && !extendedOnce && !match.hit && lastCheckedText !== text) {
-        lastCheckedText = text;
-        const checker = _callbacks.checkUtteranceComplete || defaultCheckUtteranceComplete;
-        const complete = speculativeCheck && speculativeCheck.text === text
-          ? await speculativeCheck.promise
-          : await checker(text);
-        speculativeCheck = null;
-        // Only extend if speaker hasn't added new text and timer expired once
-        if (!complete && buf.trim() === text) {
-          extendedOnce = true;
-          _silenceTimer = setTimeout(() => {
-            _silenceTimer = null;
-            void flushUtterance();
-          }, 750);
-          return;
-        }
-      }
       buf = "";
-      extendedOnce = false;
-      lastCheckedText = "";
-      speculativeCheck = null;
-      if (!_sessionActive) {
-        if (!match.hit) return;
-        voiceTimelineMark("wake_match", { transcript: text.slice(0, 80), followOn: match.followOn || null });
-        _sessionActive = true;
-        playWakeChime();
-        setPhase(match.followOn ? "THINKING" : "LISTENING", match.followOn ? "wake_with_command" : "wake");
-        if (_callbacks.onWake) {
-          _callbacks.onWake(match.followOn);
-        } else if (match.followOn) {
-          _callbacks.onUtterance?.(match.followOn);
+      const match = (_callbacks.matchWake || defaultMatchWake)(text);
+      const dropReason = text && (!match.hit || match.followOn) ? classifyTranscriptEcho(text) : null;
+      if (!text || dropReason) {
+        if (text && dropReason) {
+          voiceTimelineMark("transcript_dropped", { reason: dropReason, text: text.slice(0, 80) });
         }
         return;
       }
+      // Session: wake again with follow-on, or bare wake = re-ack, or plain command
       if (match.hit && match.followOn) {
         playWakeChime();
         setPhase("THINKING", "wake_command");
@@ -1086,6 +1049,7 @@ function ensureRecognition() {
         return;
       }
       if (match.hit && !match.followOn) {
+        clearPendingSpeech();
         playWakeChime();
         setPhase("LISTENING", "wake_again");
         _callbacks.onWake?.(undefined);
@@ -1096,30 +1060,52 @@ function ensureRecognition() {
     };
 
     rec.onresult = (evt: any) => {
+      if (_rec !== rec) return;
       const hardSpeaking = _isSpeaking || _phase === "SPEAKING";
+      const matchWake = _callbacks.matchWake || defaultMatchWake;
       for (let i = evt.resultIndex; i < evt.results.length; i++) {
         const res = evt.results[i];
         let text = String(res?.[0]?.transcript || "").trim();
-        // Waiting for "Veda": a soft or once-said "Veda" is often only the 2nd/3rd guess
-        // ("Vedha", "Beta" first), so check every alternative, and accept it without waiting
-        // for the final result.
-        let wakeAlt = false;
         if (!_sessionActive) {
-          const n = Math.min(res?.length || 0, 3);
-          for (let j = 0; j < n; j++) {
-            const alt = String(res?.[j]?.transcript || "").trim();
-            if (!alt || alt.split(/\s+/).length > 4) continue;
-            if (isWakeOnlyUtterance(alt) || (_callbacks.matchWake || defaultMatchWake)(alt).hit && !(_callbacks.matchWake || defaultMatchWake)(alt).followOn) {
-              text = alt;
-              wakeAlt = true;
-              break;
-            }
+          if (pendingWake && i > pendingWakeIndex && res.isFinal && text && !matchWake(text).hit && !classifyTranscriptEcho(text)) {
+            activateWake(pendingWake, text, i);
+            return;
           }
+          for (let j = 0; j < Math.min(res?.length || 0, rec.maxAlternatives); j++) {
+            const alt = String(res?.[j]?.transcript || "").trim();
+            const match = matchWake(alt);
+            if (!match.hit) continue;
+            _lastHeardAt = Date.now();
+            if (match.followOn && !classifyTranscriptEcho(alt)) {
+              if (res.isFinal) {
+                activateWake(alt, match.followOn, i);
+                return;
+              }
+              // The recognizer is extending the wake word into a command. Wait for its final.
+              if (_silenceTimer) clearTimeout(_silenceTimer);
+              _silenceTimer = null;
+              pendingWake = "";
+            } else if (!match.followOn && !_silenceTimer) {
+              // Interim revisions often repeat the same word. Keep the first deadline.
+              pendingWake = alt;
+              pendingWakeIndex = i;
+              _silenceTimer = setTimeout(() => activateWake(pendingWake, undefined, pendingWakeIndex), 90);
+            }
+            break;
+          }
+          continue;
+        }
+        if (i === activatedWakeIndex) {
+          // Ignore a duplicate final for the wake word. A revision can still add its command.
+          if (wakeCommandDelivered || !res.isFinal) continue;
+          text = matchWake(text).followOn || "";
+          wakeCommandDelivered = Boolean(text);
         }
         if (!text) continue;
 
         // Allow bare wake through the post-TTS echo tail (micBlocked); still block during hard TTS.
-        const wakeOnly = wakeAlt || isWakeOnlyUtterance(text);
+        const match = matchWake(text);
+        const wakeOnly = match.hit && !match.followOn;
         if (hardSpeaking && !wakeOnly) {
           voiceTimelineMark("transcript_dropped", { reason: "speaking", text: text.slice(0, 80) });
           continue;
@@ -1137,32 +1123,24 @@ function ensureRecognition() {
         }
         voiceTimelineMark("sr_result", { text: text.slice(0, 80), isFinal: Boolean(res.isFinal), phase: _phase, wakeOnly });
         _lastHeardAt = Date.now();
-        extendedOnce = false;
-        cancelPendingCompletenessCheck();
-        if (_silenceTimer) { clearTimeout(_silenceTimer); _silenceTimer = null; }
-        const livePreview = mergeTranscriptFragments(buf, text);
-        if (livePreview && _sessionActive) _callbacks.onInterim?.(livePreview);
         if (res.isFinal || (wakeOnly && text.length <= 32)) {
+          // Wake-only: accept strong interim so short "veda" is not lost waiting for final
           if (res.isFinal) {
-            buf = mergeTranscriptFragments(buf, text);
+            buf = `${buf} ${text}`.replace(/\s+/g, " ").trim();
           } else if (wakeOnly) {
             buf = text;
           } else {
             continue;
           }
           lastFinalAt = Date.now();
-          const delay = wakeOnly ? 160 : (_sessionActive ? getSilenceTimeoutMs() : 320);
-          const snapText = buf.trim();
-          const snapMatch = (_callbacks.matchWake || defaultMatchWake)(snapText);
-          if (_sessionActive && res.isFinal && !wakeOnly && !snapMatch.hit && snapText) {
-            const checker = _callbacks.checkUtteranceComplete || defaultCheckUtteranceComplete;
-            speculativeCheck = { text: snapText, promise: checker(snapText) };
-          } else {
-            speculativeCheck = null;
-          }
+          if (_silenceTimer) clearTimeout(_silenceTimer);
+          // Faster flush for bare wake so "veda" alone feels as snappy as "hey veda"
+          // The browser only marks a result final after its own end-of-speech pause, so a short
+          // extra wait (to join a split sentence) is enough; 500 ms made every turn feel slow.
+          const delay = wakeOnly ? 180 : 250;
           _silenceTimer = setTimeout(() => {
             _silenceTimer = null;
-            if (Date.now() - lastFinalAt >= Math.max(120, delay - 50)) void flushUtterance();
+            if (Date.now() - lastFinalAt >= (wakeOnly ? 120 : 220)) flushUtterance();
           }, delay);
         }
       }
@@ -1176,8 +1154,10 @@ function ensureRecognition() {
     };
 
     rec.onerror = (e: any) => {
+      if (_rec !== rec) return;
       const code = String(e?.error || "unknown");
       voiceTimelineMark("sr_onerror", { error: code, phase: _phase });
+      clearTimers();
       _rec = null;
       if (code === "not-allowed" || code === "service-not-allowed") {
         _callbacks.onError?.(code, `Microphone permission blocked — allow mic for ${getAssistantName()}`);
@@ -1200,8 +1180,12 @@ function ensureRecognition() {
     };
 
     rec.onend = () => {
+      if (_rec !== rec) return;
       voiceTimelineMark("sr_onend", { desired: _recDesired, phase: _phase });
-      if (_rec === rec) _rec = null;
+      _rec = null;
+      if (_watchdogTimer) clearTimeout(_watchdogTimer);
+      _watchdogTimer = null;
+      if (_recDesired && pendingWake) activateWake(pendingWake, undefined, pendingWakeIndex);
       if (_recDesired && _phase !== "SPEAKING" && _phase !== "THINKING") {
         scheduleRestart(20);
       }
@@ -1211,11 +1195,32 @@ function ensureRecognition() {
     voiceTimelineMark("sr_start", { phase: _phase, session: _sessionActive });
   } catch (err) {
     voiceTimelineMark("sr_start_fail", { error: err instanceof Error ? err.message : String(err) });
+    killRec("start_failed");
     scheduleRestart(300);
   }
 }
 
 let _micHeld = false;
+/** A reply-long "talk over Veda" listener owns the mic; don't start the background recogniser. */
+let _bargeListenerActive = false;
+let _bargeAt = 0;
+
+/**
+ * Chrome runs one SpeechRecognition at a time. While Veda reads a reply, the panel keeps one
+ * interruption listener open across all its sentences; this stops the background listener from
+ * restarting between sentences and stealing the mic. Released → normal listening resumes.
+ */
+export function setBargeListenerActive(on: boolean): void {
+  if (on === _bargeListenerActive) return;
+  _bargeListenerActive = on;
+  _bargeAt = Date.now();
+  if (on) {
+    if (_restartTimer) { clearTimeout(_restartTimer); _restartTimer = null; }
+    killRec("barge_listener");
+  } else {
+    ensureRecognition();
+  }
+}
 
 /**
  * Hand the microphone to another recorder (Settings: voice samples, wake-word test) so the
@@ -1224,12 +1229,11 @@ let _micHeld = false;
 export function holdMicrophone(on: boolean): void {
   if (on === _micHeld) return;
   _micHeld = on;
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ai-agent-mic-hold", { detail: { hold: on } }));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("veda-mic-hold", { detail: { hold: on } }));
   if (on) {
     clearTimers();
     killRec("mic_hold");
     cancelSpeak("mic_hold");
-    stopVoiceRing();
   } else {
     ensureRecognition();
   }
@@ -1244,21 +1248,80 @@ export function configureVoiceRuntime(cb: VoiceRuntimeCallbacks, lang?: string) 
   if (lang) _lang = lang;
 }
 
+// ── Standby supervisor ──────────────────────────────────────────────────────────────────────
+// Every 2 s while the runtime is on: undo a stuck THINKING / SPEAKING / "talk over her" state and
+// restart a recogniser that should be running, so her name always wakes her (veda-standby-repair).
+let _supervisor: ReturnType<typeof setInterval> | null = null;
+
+function superviseStandby(): void {
+  const now = Date.now();
+  const action = standbyRepair({
+    phase: _phase,
+    phaseForMs: now - _phaseAt,
+    recDesired: _recDesired,
+    recRunning: Boolean(_rec),
+    restartPending: Boolean(_restartTimer),
+    micHeld: _micHeld,
+    bargeListenerActive: _bargeListenerActive,
+    bargeForMs: _bargeListenerActive ? now - _bargeAt : 0,
+    speechBusy: speechBusy(),
+    micBlocked: micBlocked(),
+    turnBusy: Boolean(_callbacks.isTurnBusy?.()),
+  });
+  if (action === "none") return;
+  voiceTimelineMark("standby_repair", { action, phase: _phase, forMs: now - _phaseAt });
+  if (action === "release_speaking") {
+    if (!releaseSpeaking("standby_repair")) {
+      setSpeakingFlag(false);
+      _recDesired = true;
+      setPhase(_sessionActive ? "LISTENING" : "IDLE", "standby_repair");
+      ensureRecognition();
+    }
+  } else if (action === "release_barge") {
+    setBargeListenerActive(false);
+  } else if (action === "release_thinking") {
+    _recDesired = true;
+    setPhase(_sessionActive ? "LISTENING" : "IDLE", "standby_repair");
+    ensureRecognition();
+  } else if (action === "restart_recognition") {
+    ensureRecognition();
+  }
+}
+
+function startStandbySupervisor(): void {
+  if (_supervisor || typeof window === "undefined") return;
+  _supervisor = setInterval(superviseStandby, 2000);
+}
+
+function stopStandbySupervisor(): void {
+  if (_supervisor) clearInterval(_supervisor);
+  _supervisor = null;
+}
+
 /** Start single mic owner in IDLE (wake) or keep session listening. */
 export function startVoiceRuntime(opts?: { session?: boolean }) {
   _recDesired = true;
   _sessionActive = Boolean(opts?.session);
   setPhase(_sessionActive ? "LISTENING" : "IDLE", "start");
+  startStandbySupervisor();
   ensureRecognition();
 }
 
 export function stopVoiceRuntime() {
+  stopStandbySupervisor();
   _sessionActive = false;
   _recDesired = false;
+  _resumeRecAfterSpeak = false;
   clearTimers();
   killRec("stop");
   cancelSpeak("stop_runtime");
   setPhase("IDLE", "stop");
+}
+
+export function stopIdleVoiceListening() {
+  _sessionActive = false;
+  _resumeRecAfterSpeak = false;
+  pauseRecognition("idle_listening_disabled");
 }
 
 export function enterThinking() {
@@ -1277,7 +1340,10 @@ export function enterListening(session = true) {
 export function endSessionToIdle() {
   _sessionActive = false;
   _recDesired = true;
-  setPhase("IDLE");
+  // Back on standby: any "talk over her" listener of the finished turn is over too.
+  if (_bargeListenerActive && !speechBusy()) setBargeListenerActive(false);
+  setPhase("IDLE", "end_session");
+  startStandbySupervisor();
   ensureRecognition();
 }
 
@@ -1289,20 +1355,16 @@ export function isSpeakingNow(): boolean {
   return _isSpeaking;
 }
 
-/** Warm application connectivity & wake-greeting audio cache (distinguished from model inference warm check). */
-export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promise<{
-  agent: boolean;
-  tts: boolean;
-  wakeGreeting: boolean;
-  appWarmOnly: boolean;
-}> {
+/** Warm agent + TTS endpoints; returns ready flag. */
+export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promise<{ agent: boolean; tts: boolean; wakeGreeting: boolean }> {
   voiceTimelineMark("warmup_start");
-  const out = { agent: false, tts: false, wakeGreeting: false, appWarmOnly: true };
+  const out = { agent: false, tts: false, wakeGreeting: false };
   try {
     const h = await fetch(`${BASE}/healthz`, { credentials: "include" });
     out.agent = h.ok;
   } catch { /* ignore */ }
   try {
+    // Warm probe only — real word, never play audio, never punctuation-only
     const r = await fetch(`${BASE}/api/agent/speak`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1310,34 +1372,18 @@ export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promi
       body: JSON.stringify({ text: "Ready", language: "en" }),
     });
     const data = await r.json().catch(() => ({} as any));
-    if (data?.provider === "browser") {
-      setPreferBrowserTts(true);
-      out.tts = typeof window !== "undefined" && Boolean(window.speechSynthesis);
-    } else {
-      out.tts = r.ok && (Boolean(data?.audio) || data?.silent === true);
-    }
+    out.tts = r.ok && (Boolean(data?.audio) || data?.silent === true);
     if (!r.ok && (data?.reason === "circuit_open" || r.status === 502 || r.status === 503)) {
       markTtsDegraded(true);
     }
+    // Intentionally do not play the warm audio
   } catch { /* ignore */ }
+  // Pre-synthesize fixed wake greeting into memory (play later via speakText)
   try {
     out.wakeGreeting = await prepareWakeGreeting(opts?.wakeGreeting || _wakeGreetingPhrase);
   } catch { /* ignore */ }
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3000);
-    await fetch(`${BASE}/api/agent/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        messages: [{ role: "user", content: "ping" }],
-        warm: true,
-      }),
-      signal: ctrl.signal,
-    }).catch(() => null);
-    clearTimeout(t);
-  } catch { /* ignore */ }
+  // No model warm-up: the model server keeps the model loaded, and a "ping" turn only pushed the
+  // user's cached prompt out and queued next to their first real command (13–28 s turns).
   voiceTimelineMark("warmup_done", out);
   return out;
 }

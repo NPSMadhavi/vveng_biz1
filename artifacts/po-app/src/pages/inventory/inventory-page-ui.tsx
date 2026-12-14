@@ -110,3 +110,21 @@ export function formatCurrency(value: number, currency = "SGD") {
     minimumFractionDigits: 2,
   }).format(value);
 }
+
+/** Primary create / CTA button (used by the AI assistant settings page). */
+export const inventoryCreateButtonClass =
+  "h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95";
+
+export const inventoryCreateButtonStyle: import("react").CSSProperties = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+};
+
+/** Outline action buttons. */
+export const inventoryOutlineButtonClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
+
+/** Search / filter field look. */
+export const inventoryFieldClass =
+  "h-11 rounded-xl border-[#E2E8F0] bg-white placeholder:text-[#94A3B8] focus-visible:border-[#2B7BE8] focus-visible:ring-[#2B7BE8]/25";

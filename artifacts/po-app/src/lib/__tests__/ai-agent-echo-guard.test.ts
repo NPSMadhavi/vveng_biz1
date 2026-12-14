@@ -1,16 +1,20 @@
 /**
  * Echo half-duplex acceptance tests (fake recognizer).
- * Run: node --import tsx artifacts/po-app/src/lib/__tests__/ai-agent-echo-guard.test.ts
+ * Run: node --import tsx artifacts/po-app/src/lib/__tests__/veda-echo-guard.test.ts
  */
 import assert from "node:assert/strict";
+import { humanizeForSpeech } from "../ai-agent-speak-style.ts";
 import {
   classifyEchoDrop,
   ECHO_OVERLAP_WINDOW_MS,
   ECHO_TAIL_MS,
+  clearSpokenLines,
+  isPieceOfRecentSpeech,
+  isRepeatOfRecentSpeech,
   isWakeOnlyUtterance,
   overlapsSpokenText,
+  rememberSpokenLine,
 } from "../ai-agent-echo-guard.ts";
-import { setAssistantIdentity } from "../assistant-identity.ts";
 import {
   configureAssistantEmit,
   emitAssistantMessage,
@@ -80,14 +84,11 @@ assert.equal(overlapsSpokenText(GENDER_ASK, GENDER_ASK), true);
   );
 }
 
-assert.equal(ECHO_TAIL_MS, 250);
+assert.equal(ECHO_TAIL_MS, 500);
 assert.equal(ECHO_OVERLAP_WINDOW_MS, 15_000);
 
 // Bare wake must never be dropped as echo (even in tail / vs greeting overlap)
 {
-  assert.equal(isWakeOnlyUtterance("ai agent"), true);
-  assert.equal(isWakeOnlyUtterance("hey ai agent"), true);
-  setAssistantIdentity({ agentName: "Veda" });
   assert.equal(isWakeOnlyUtterance("veda"), true);
   assert.equal(isWakeOnlyUtterance("Veda"), true);
   assert.equal(isWakeOnlyUtterance("hey veda"), true);
@@ -228,4 +229,54 @@ function speakPhase(
   assert.equal(spoken[0], "Retry hint for gender");
 }
 
-console.log("ai-agent-echo-guard.test.ts: ALL PASS");
+// Tester log: her opening words caught by the mic as she began, cut off and misheard, then sent as
+// a command ("open projects you re on the ork"). Answers that only reuse her words are kept.
+{
+  clearSpokenLines();
+  rememberSpokenLine("Opened Projects — you're on the Organizations & Sites page. What would you like to do?");
+  assert.equal(isRepeatOfRecentSpeech("open projects you re on the ork"), true);
+  assert.equal(isRepeatOfRecentSpeech("opened projects you're on the"), true);
+  assert.equal(isRepeatOfRecentSpeech("open projects please"), false);
+  assert.equal(isRepeatOfRecentSpeech("open projects and show the sites list"), false);
+  assert.equal(isRepeatOfRecentSpeech("can you open the payroll"), false);
+  clearSpokenLines();
+  rememberSpokenLine("Shall I create a new invoice for Acme?");
+  assert.equal(isRepeatOfRecentSpeech("yes create a new invoice for acme"), false);
+  clearSpokenLines();
+}
+
+// Tester log: a piece from the middle of her line, numbers split differently by recognition.
+{
+  const her = "Dashboard opened. Here it is — current FY 2026-2028, showing Total Income, Expenses, Net Profit, and outstanding balances all at zero so far. What would you like to do?";
+  clearSpokenLines();
+  rememberSpokenLine(her);
+  // Caught while she spoke (barge-in): her own voice.
+  assert.equal(isPieceOfRecentSpeech("fy20 262028 showing total income"), true);
+  assert.equal(isPieceOfRecentSpeech("net profit and outstanding balances"), true);
+  // Real interruptions are kept.
+  assert.equal(isPieceOfRecentSpeech("stop"), false);
+  assert.equal(isPieceOfRecentSpeech("open the payroll page"), false);
+  assert.equal(isPieceOfRecentSpeech("show me last year's income"), false);
+  // Just after she finished: the same piece is dropped as overlap.
+  assert.equal(overlapsSpokenText("fy20 262028 showing total income", her), true);
+  assert.equal(overlapsSpokenText("show total income for this year", her), false);
+  clearSpokenLines();
+}
+
+// Live test: her own "Saved — journal entry JE-0001 is posted" heard back as "save journal entry
+// j oh oh oh one is posted" (the id read digit by digit, recognised as words). Her own voice.
+{
+  const said = humanizeForSpeech("Saved — journal entry JE-0001 is posted, debiting Accounts Receivable 500 and crediting Cash at Bank 500.");
+  clearSpokenLines();
+  rememberSpokenLine(said);
+  assert.equal(isRepeatOfRecentSpeech("save journal entry j oh oh oh one is posted"), true);
+  assert.equal(isRepeatOfRecentSpeech("saved journal entry je 0001 is posted"), true);
+  assert.equal(overlapsSpokenText("save journal entry j oh oh oh one is posted", said), true);
+  // The user's own requests about it are kept.
+  assert.equal(isRepeatOfRecentSpeech("open journal entry one"), false);
+  assert.equal(isRepeatOfRecentSpeech("post another journal of 500"), false);
+  assert.equal(overlapsSpokenText("oh okay create an invoice", said), false);
+  clearSpokenLines();
+}
+
+console.log("veda-echo-guard.test.ts: ALL PASS");

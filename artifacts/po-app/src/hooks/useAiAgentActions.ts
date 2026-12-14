@@ -64,7 +64,7 @@ function handlerFor(reg: VedaPageActions, action: PendingRecordAction): Handler 
   if (action.entity === "vendors") return action.mode === "edit" ? reg.editVendor : reg.viewVendor;
   if (action.entity === "assets") return action.mode === "edit" ? reg.editAsset : reg.viewAsset;
   if (action.entity === "stock_items") return action.mode === "edit" ? reg.editStockItem : reg.viewStockItem;
-  if (action.entity === "ir8a_employers") return action.mode === "edit" ? reg.editEmployer : reg.viewEmployer;
+  if (action.entity === "employers") return action.mode === "edit" ? reg.editEmployer : reg.viewEmployer;
   return undefined;
 }
 

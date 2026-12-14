@@ -126,6 +126,8 @@ function Section({
         return (
           <div key={r.code} className="border-b border-gray-100 transition-all">
             <div
+              data-veda-account={r.name}
+              data-veda-account-code={r.code}
               onClick={() => {
                 if (isClickable && onToggleRow) onToggleRow(r);
               }}
@@ -146,7 +148,7 @@ function Section({
                   />
                 )}
               </span>
-              <span className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(r.amount, normalSide)}</span>
+              <span data-veda-account-amount className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(r.amount, normalSide)}</span>
             </div>
             {isExpanded && renderExpandedRow && (
               <div className="bg-slate-50/80 p-3 border-t border-gray-200 animate-in fade-in duration-200">

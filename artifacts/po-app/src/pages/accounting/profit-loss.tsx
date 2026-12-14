@@ -101,6 +101,9 @@ function PnlRow({ label, code, amount, side, bold, indent, highlight, clickable,
   return (
     <div
       onClick={clickable ? onClick : undefined}
+      data-veda-account={label}
+      data-veda-account-code={code}
+      data-veda-figure={label}
       className={cn("flex items-center justify-between py-1.5 px-2 rounded text-sm transition-colors",
         indent && "pl-8",
         highlight === "green" && "bg-emerald-50",
@@ -122,7 +125,7 @@ function PnlRow({ label, code, amount, side, bold, indent, highlight, clickable,
           />
         )}
       </div>
-      <span className={cn("tabular-nums font-mono text-sm text-gray-900",
+      <span data-veda-account-amount data-veda-figure-value className={cn("tabular-nums font-mono text-sm text-gray-900",
         bold && "font-semibold",
         isZero && !bold ? "text-muted-foreground/50" : "",
         highlight ? "font-bold" : "",

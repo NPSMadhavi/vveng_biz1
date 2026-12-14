@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-05  
 **Scope:** Phases 1–12 (wake-up, barge-in, VAD, STT/TTS, state machine, ERP interrupt safety, metrics)  
-**Build under test:** `ai-agent-voice-engine.ts`, `ai-agent-voice.ts`, `agent-panel.tsx`
+**Build under test:** `veda-voice-engine.ts`, `veda-voice.ts`, `agent-panel.tsx`
 
 ## Evidence classes
 
@@ -42,7 +42,7 @@
 | 8 | ERP form interrupt | **PARTIAL** | CODE AUDIT safety; live BizOne form pending |
 | 9 | Rapid concurrency | **PARTIAL** | UNIT dup/stale; REAL MIC pending |
 | 10 | Performance metrics | **PARTIAL** | API present; measured times need browser |
-| 11 | Automated tests | **PASS** | `ai-agent-voice-engine.test.ts` |
+| 11 | Automated tests | **PASS** | `veda-voice-engine.test.ts` |
 | 12 | This report | **DONE** | |
 
 ---
@@ -146,8 +146,8 @@ Collect: `mic_acquire`, `mic_reuse`, `vad_onset.ms`, `barge_in_stop.ms`, `stt_*`
 ## Phase 11 — Automated tests
 
 ```
-node --import tsx artifacts/po-app/src/lib/__tests__/ai-agent-voice-engine.test.ts
-→ ai-agent-voice-engine tests passed
+node --import tsx artifacts/po-app/src/lib/__tests__/veda-voice-engine.test.ts
+→ veda-voice-engine tests passed
 ```
 
 Coverage added: VAD frames, sensitivity sweep, TTS invalidate, stale/dup guards, state recovery, metrics.

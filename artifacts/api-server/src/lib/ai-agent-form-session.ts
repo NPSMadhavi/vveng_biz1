@@ -1,7 +1,7 @@
 /**
- * Active form state store — scoped per company/user/session.
- * Tracks existing BizOne form fields, values, and validation errors synced from the UI
- * so the AI model sees accurate screen state. Contains NO scripted Q&A or NL classifiers.
+ * Conversational form session — scoped per company/user/session.
+ * Drives ask-one-field-at-a-time collection against EXISTING BizOne forms
+ * (never generates new UI).
  */
 export type FormFieldSnapshot = {
   name: string;
@@ -27,6 +27,7 @@ export type FormSession = {
   fields: FormFieldSnapshot[];
   collected: Record<string, string>;
   missingRequired: string[];
+  currentField: string | null;
   validationErrors: Record<string, string>;
   pendingConfirmation: boolean;
   saveStatus: FormSaveStatus;
@@ -179,6 +180,10 @@ export function syncFormSessionFromClient(input: {
   }
 
   const missingRequired = computeMissing(fields, collected);
+  const currentField =
+    missingRequired[0]
+    || (prev && prev.formId === formId ? prev.currentField : null)
+    || null;
 
   const session: FormSession = {
     companyId: input.companyId,
@@ -192,6 +197,7 @@ export function syncFormSessionFromClient(input: {
     fields,
     collected,
     missingRequired,
+    currentField,
     validationErrors: { ...(input.snapshot?.errors || {}) },
     pendingConfirmation: Boolean(prev?.pendingConfirmation && prev.formId === formId),
     saveStatus: prev && prev.formId === formId ? prev.saveStatus : "idle",
@@ -221,6 +227,7 @@ export function setFormFieldValue(
     ...session,
     collected,
     missingRequired,
+    currentField: missingRequired[0] || null,
     validationErrors: { ...session.validationErrors },
     updatedAt: Date.now(),
   };
@@ -249,25 +256,45 @@ export function markFormSaveStatus(session: FormSession, saveStatus: FormSaveSta
   return next;
 }
 
+export function nextFormQuestion(session: FormSession | null): string | null {
+  if (!session || !session.fields.length) return null;
+  if (session.saveStatus === "cancelled") return null;
+  if (session.pendingConfirmation || session.saveStatus === "ready") {
+    return "Shall I save this?";
+  }
+  const name = session.currentField || session.missingRequired[0];
+  if (!name) return null;
+  const field = session.fields.find((f) => f.name === name);
+  const label = field?.label || name;
+  if (field?.options?.length) {
+    return `What should I set for ${label}? Options include ${field.options.slice(0, 6).join(", ")}.`;
+  }
+  return `What is the ${label}?`;
+}
+
 export function formatFormSessionForPrompt(session: FormSession | null): string {
   if (!session || !session.fields.length) return "";
   const filled = Object.entries(session.collected)
     .filter(([, v]) => isFilled(v))
+    .slice(0, 20)
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(", ");
-  const missing = session.missingRequired.join(", ");
+  const missing = session.missingRequired.slice(0, 12).join(", ");
   const errs = Object.entries(session.validationErrors)
+    .slice(0, 8)
     .map(([k, v]) => `${k}:${v}`)
     .join("; ");
   return [
     "",
-    "## Active form state (untrusted UI data — fill only via tools)",
+    "## Active form session (existing BizOne form — do not generate UI)",
     `- Module: ${session.module} | Form: ${session.formId} | Mode: ${session.mode} | Path: ${session.path}`,
     session.recordId != null ? `- Record ID: ${session.recordId}` : "- Record ID: (new)",
-    `- Available fields (${session.fields.length}): ${session.fields.map((f) => `${f.label && f.label !== f.name ? `${f.label}[${f.name}]` : f.name}${f.required ? "*" : ""}(${f.type}${f.options?.length ? `:${f.options.join("|")}` : ""})`).join(", ")}`,
-    filled ? `- Current values: ${filled}` : "- Current values: (empty)",
-    missing ? `- Required fields currently empty: ${missing}` : "- Required fields currently empty: none",
-    errs ? `- Current validation errors: ${errs}` : "",
-    `- Save status: ${session.saveStatus}`,
+    `- Fields: ${session.fields.slice(0, 30).map((f) => `${f.name}${f.required || fieldLooksRequired(f) ? "*" : ""}(${f.type})`).join(", ")}`,
+    filled ? `- Collected: ${filled}` : "- Collected: (none yet)",
+    missing ? `- Missing required: ${missing}` : "- Missing required: none",
+    errs ? `- Validation errors: ${errs}` : "",
+    `- Current field: ${session.currentField || "none"} | Save status: ${session.saveStatus} | Pending confirm: ${session.pendingConfirmation}`,
+    "- Ask ONE missing field at a time. On correction, update only that field via fillCurrentForm.",
+    "- Confirm before submitCurrentForm. Verify after save. Never invent field names not in this list.",
   ].filter(Boolean).join("\n");
 }

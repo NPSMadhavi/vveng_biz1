@@ -1,6 +1,7 @@
 import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import { useAiAgentActions } from "@/hooks/useAiAgentActions";
+import { registerSampleImport } from "@/lib/ai-agent-page-action";
 import {
   ManagementPageHeader,
   ManagementTableCard,
@@ -34,6 +35,7 @@ import {
   exportEmployeesToPdf,
   downloadEmployeeImportTemplate,
   parseEmployeeImportExcel,
+  sampleEmployeeCsvFile,
 } from "@/operations-8june/lib/employee-export";
 import { apiRequest } from "@/operations-8june/lib/queryClient";
 
@@ -199,10 +201,8 @@ export default function EmployeesPage() {
   const [importFileName, setImportFileName] = useState("");
   const [importPreviewRows, setImportPreviewRows] = useState<Record<string, any>[]>([]);
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  /** Read a file (picked, or the built-in sample) into the import preview. Returns the row count. */
+  const loadImportFile = async (file: File): Promise<number> => {
     try {
       const rows = await parseEmployeeImportExcel(file);
       if (rows.length === 0) {
@@ -211,19 +211,39 @@ export default function EmployeesPage() {
           description: "The selected Excel file has no valid employee rows.",
           variant: "destructive",
         });
-        return;
+        return 0;
       }
       setImportFileName(file.name);
       setImportPreviewRows(rows);
       setImportModalOpen(true);
+      return rows.length;
     } catch {
       toast({
         title: "Import failed",
         description: "Unable to read the Excel file. Please use the provided template.",
         variant: "destructive",
       });
+      return 0;
     }
   };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await loadImportFile(file);
+  };
+
+  /** The built-in 3-row sample CSV, without the computer's file window. */
+  const loadSampleImport = () => loadImportFile(sampleEmployeeCsvFile());
+
+  // The assistant's "import sample employees" (pageAction import, source sample) loads it here.
+  const loadImportFileRef = useRef(loadImportFile);
+  loadImportFileRef.current = loadImportFile;
+  useEffect(() => registerSampleImport(async () => {
+    const rows = await loadImportFileRef.current(sampleEmployeeCsvFile());
+    return { ok: rows > 0, rows, label: "sample employee CSV" };
+  }), []);
 
   const confirmImport = async () => {
     if (importPreviewRows.length === 0) return;
@@ -231,7 +251,9 @@ export default function EmployeesPage() {
     try {
       let successCount = 0;
       let failCount = 0;
-      const BATCH_SIZE = 5;
+      // Rows without an Employee ID take the next number from the company's sequence: one at a
+      // time, so parallel requests never claim the same number.
+      const BATCH_SIZE = importPreviewRows.some((r) => !r.employeeId) ? 1 : 5;
       for (let i = 0; i < importPreviewRows.length; i += BATCH_SIZE) {
         const batch = importPreviewRows.slice(i, i + BATCH_SIZE);
         const results = await Promise.allSettled(
@@ -303,7 +325,19 @@ export default function EmployeesPage() {
               </TableBody>
             </Table>
           </div>
-          <DialogFooter className="pt-2">
+          <DialogFooter className="pt-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-[#2563EB]"
+              disabled={importing}
+              onClick={() => void loadSampleImport()}
+            >
+              <FileText className="mr-2 h-4 w-4" />
+              Use Sample Employee CSV
+            </Button>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
             <Button
               type="button"
               variant="outline"
@@ -321,6 +355,7 @@ export default function EmployeesPage() {
               <Upload className="mr-2 h-4 w-4" />
               {importing ? "Importing..." : `Import (${importPreviewRows.length})`}
             </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -355,6 +390,12 @@ export default function EmployeesPage() {
                   className="cursor-pointer px-2.5 py-1.5 text-sm"
                 >
                   Excel
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => void loadSampleImport()}
+                  className="cursor-pointer px-2.5 py-1.5 text-sm"
+                >
+                  Use Sample Employee CSV
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

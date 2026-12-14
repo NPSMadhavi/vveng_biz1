@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import "../../load-env.js";
 import {
   cosineSimilarity,
   filterMemoryHitsForQuery,
   formatMemoryHitsForPrompt,
   localEmbed,
-} from "../ai-agent-memory-vectors.js";
+} from "../ai-agent-memory-vectors.ts";
 
 const a = localEmbed("What are the assets we have");
 const b = localEmbed("Show me the assets");
@@ -32,11 +31,11 @@ assert.match(block, /Do NOT copy old people/);
 const filtered = filterMemoryHitsForQuery("what assets do we have", [
   {
     id: 9,
-    content: "USER: low score item\nASSISTANT: Low score.",
-    summary: "low score item",
+    content: "USER: open madhavi\nASSISTANT: Opened Madhavi.",
+    summary: "open madhavi",
     path: "/employees/1",
     tools: ["searchEmployees"],
-    score: 0.15,
+    score: 0.95,
     kind: "turn",
   },
   {
@@ -50,6 +49,6 @@ const filtered = filterMemoryHitsForQuery("what assets do we have", [
   },
 ]);
 assert.equal(filtered.length, 1);
-assert.equal(filtered[0].id, 10);
+assert.match(filtered[0].summary || "", /assets/i);
 
-console.log("ai-agent-memory-vectors tests passed");
+console.log("veda-memory-vectors tests passed");

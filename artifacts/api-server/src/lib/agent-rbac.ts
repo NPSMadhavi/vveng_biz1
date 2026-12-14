@@ -1,6 +1,7 @@
 import { db, userCompaniesTable, companiesTable, APP_ALL_MODULES } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { loadAssignedModules } from "./assigned-modules.js";
+import { emailDocFromPath } from "./ai-agent-email-target.js";
 
 export type AgentAuthContext = {
   userId: number;
@@ -86,6 +87,8 @@ const DOC_TYPE_MODULE: Record<string, string> = {
   pi: "vendor_invoices",
   vpi: "vendor_proforma_invoices",
   grn: "grn",
+  cn: "credit_notes",
+  dn: "debit_notes",
 };
 
 const PATH_PREFIXES: { prefix: string; module: string }[] = [
@@ -117,6 +120,17 @@ const PATH_PREFIXES: { prefix: string; module: string }[] = [
   { prefix: "/inventory/reports", module: "inventory_reports" },
   { prefix: "/inventory/warehouses", module: "warehouses" },
   { prefix: "/inventory", module: "stock_items" },
+  { prefix: "/manpower/customers/employee-deployment", module: "employees" },
+  { prefix: "/manpower/customers/timesheets", module: "employees" },
+  { prefix: "/manpower/customers/credit-notes", module: "credit_notes" },
+  { prefix: "/manpower/customers/tax-invoices", module: "invoices" },
+  { prefix: "/manpower/customers/sales-orders", module: "sales_orders" },
+  { prefix: "/manpower/customers/quotations", module: "quotations" },
+  { prefix: "/manpower/suppliers/employee-deployment", module: "employees" },
+  { prefix: "/manpower/suppliers/timesheets", module: "employees" },
+  { prefix: "/manpower/suppliers/vendor-invoices", module: "vendor_invoices" },
+  { prefix: "/manpower/suppliers/purchase-orders", module: "purchase_orders" },
+  { prefix: "/manpower/suppliers/quotations", module: "purchase_quotations" },
   { prefix: "/purchase-quotations", module: "purchase_quotations" },
   { prefix: "/purchase-orders", module: "purchase_orders" },
   { prefix: "/vendor-invoices", module: "vendor_invoices" },
@@ -138,6 +152,9 @@ const PATH_PREFIXES: { prefix: string; module: string }[] = [
   { prefix: "/point-of-sale", module: "point_of_sale" },
   { prefix: "/bill-of-materials", module: "bill_of_materials" },
   { prefix: "/multi-price-level", module: "multi_price_level" },
+  // Projects > Organizations & Sites: open to everyone who can sign in, like its sidebar link, its
+  // route and its /api/organizations endpoints. Must come before "/projects" (first match wins).
+  { prefix: "/projects/organizations-sites", module: "dashboard" },
   { prefix: "/projects", module: "projects" },
   { prefix: "/assets", module: "assets" },
   { prefix: "/licenses", module: "licenses" },
@@ -184,14 +201,8 @@ const STATIC_TOOL_ACCESS: Record<string, { module: string; action: string }> = {
   getFinancialStats: { module: "invoices", action: "view" },
   createInvoice: { module: "invoices", action: "create" },
   createQuotation: { module: "quotations", action: "create" },
-  createSalesOrder: { module: "sales_orders", action: "create" },
   createPurchaseOrder: { module: "purchase_orders", action: "create" },
   createDeliveryOrder: { module: "delivery_orders", action: "create" },
-  createExpense: { module: "accounting_expenses", action: "create" },
-  createIncome: { module: "accounting_income", action: "create" },
-  createProject: { module: "projects", action: "create" },
-  createJournalEntry: { module: "accounting_je", action: "create" },
-  getTimesheets: { module: "employees", action: "view" },
   searchEmployees: { module: "employees", action: "view" },
   createEmployee: { module: "employees", action: "create" },
   updateEmployee: { module: "employees", action: "edit" },
@@ -205,6 +216,15 @@ const STATIC_TOOL_ACCESS: Record<string, { module: string; action: string }> = {
   updateVendor: { module: "vendors", action: "edit" },
   voidInvoice: { module: "invoices", action: "edit" },
   knockOffInvoice: { module: "invoices", action: "edit" },
+  // Projects > Organizations & Sites
+  // Opening the page and selecting a row: open to all, like the page (Projects > Organizations & Sites).
+  openOrganization: { module: "dashboard", action: "view" },
+  findOrganizations: { module: "projects", action: "view" },
+  listOrganizationSites: { module: "projects", action: "view" },
+  listSiteLevels: { module: "projects", action: "view" },
+  updateOrganization: { module: "projects", action: "edit" },
+  updateSite: { module: "projects", action: "edit" },
+  updateSiteLevel: { module: "projects", action: "edit" },
 };
 
 export function moduleLabel(module: string): string {
@@ -273,10 +293,11 @@ export async function loadAgentAuthContext(
   const role = String(req.session.userRole || "user");
   const admin = isAdminRole(req.session);
 
-  // Admins: full module surface (including role-authorized delete). Non-admins: assigned modules + exact role permissions.
+  // Admins: full module surface except delete. Non-admins: assigned company modules + session permissions.
+  // Delete remains denied for everyone via hasPermission / authorizeTool.
   if (admin) {
     const allModules = [...APP_ALL_MODULES];
-    const allPermissions = allModules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`, `${m}:delete`]);
+    const allPermissions = allModules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`]);
     return {
       userId,
       role,
@@ -300,9 +321,9 @@ export async function loadAgentAuthContext(
   const sessionPerms = Array.isArray(req.session.permissions)
     ? req.session.permissions.map(String)
     : [];
-  // Ensure view/create/edit for assigned modules; delete MUST be explicitly granted by role permissions (never auto-granted).
+  // Ensure view/create/edit for assigned modules so chatbot can operate within the user's modules.
   const modulePerms = modules.flatMap((m) => [`${m}:view`, `${m}:create`, `${m}:edit`]);
-  const permissions = [...new Set([...sessionPerms, ...modulePerms])];
+  const permissions = [...new Set([...sessionPerms, ...modulePerms])].filter((p) => !p.endsWith(":delete"));
 
   return {
     userId,
@@ -330,14 +351,11 @@ export function hasModuleAccess(auth: AgentAuthContext, module: string): boolean
 }
 
 export function hasPermission(auth: AgentAuthContext, module: string, action: string): boolean {
-  if (auth.isAdmin) {
-    return action === "delete" ? auth.permissions.includes(`${module}:delete`) || auth.isAdmin : true;
-  }
+  if (action === "delete") return false;
+  if (auth.isAdmin) return true;
   // Assigned company modules are the source of truth — role permissions cannot grant an unassigned module.
   if (!hasModuleAccess(auth, module)) return false;
-  if (action === "delete") {
-    return auth.permissions.includes(`${module}:delete`);
-  }
+  // Assigned module → chatbot may view/summarize. Mutations still need role actions when present.
   if (action === "view") return true;
   if (auth.permissions.length === 0) return false;
   return auth.permissions.includes(`${module}:${action}`);
@@ -362,66 +380,34 @@ export function authorizeTool(
   args: Record<string, any> = {},
   currentPath?: string,
 ): { error: string; denied: true } | null {
-  if (name === "deleteRecord") {
-    const entity = String(args?.entity || "").trim();
-    if (!entity) {
-      if (auth.isAdmin || auth.permissions.some((p) => p.endsWith(":delete"))) return null;
-      return {
-        denied: true,
-        error: "You do not have permission to delete records.",
-      };
-    }
-    const entityModuleMap: Record<string, string> = {
-      customer: "customers", customers: "customers",
-      vendor: "vendors", vendors: "vendors",
-      employee: "employees", employees: "employees",
-      invoice: "invoices", invoices: "invoices",
-      quotation: "quotations", quotations: "quotations",
-      sales_order: "sales_orders", sales_orders: "sales_orders",
-      purchase_order: "purchase_orders", purchase_orders: "purchase_orders",
-      delivery_order: "delivery_orders", delivery_orders: "delivery_orders",
-      purchase_quotation: "purchase_quotations", purchase_quotations: "purchase_quotations",
-      vendor_invoice: "vendor_invoices", vendor_invoices: "vendor_invoices",
-      proforma_invoice: "proforma_invoices", proforma_invoices: "proforma_invoices",
-      vendor_proforma_invoice: "vendor_proforma_invoices", vendor_proforma_invoices: "vendor_proforma_invoices",
-      grn: "grn",
-      credit_note: "credit_notes", credit_notes: "credit_notes",
-      debit_note: "debit_notes", debit_notes: "debit_notes",
-      stock_item: "stock_items", stock_items: "stock_items",
-      asset: "assets", assets: "assets",
-      license: "licenses", licenses: "licenses",
-      project: "projects", projects: "projects",
-      expense: "accounting_expenses", expenses: "accounting_expenses",
-      income_record: "accounting_income", income_records: "accounting_income", income: "accounting_income",
-      journal_entry: "accounting_je", journal_entries: "accounting_je",
+  if (name.toLowerCase().includes("delete") || String(args?.action || "").toLowerCase() === "delete") {
+    return {
+      denied: true,
+      error: "Delete actions are disabled. The AI assistant has full access except delete.",
     };
-    const module = entityModuleMap[entity.toLowerCase()];
-    if (!module) return { denied: true, error: `Delete is not supported or unrecognized for "${entity}".` };
-    if (hasPermission(auth, module, "delete")) return null;
-    return accessDenied(module);
   }
-  if (name === "getCompanySettings" || name === "getCompanyDefaults") {
+  if (name === "getCompanySettings") {
     const canViewSettings = hasPermission(auth, "settings", "view");
     const canCreateDocs = ["invoices", "quotations", "purchase_orders", "delivery_orders", "sales_orders"].some((m) =>
       hasPermission(auth, m, "create"),
     );
-    if (canViewSettings || canCreateDocs || hasPermission(auth, "dashboard", "view")) return null;
+    if (canViewSettings || canCreateDocs) return null;
     return accessDenied("settings");
   }
 
-  if (
-    name === "fillCurrentForm" ||
-    name === "set_field" ||
-    name === "setField" ||
-    name === "selectOption" ||
-    name === "submitCurrentForm" ||
-    name === "save_form" ||
-    name === "previewCurrentDocument" ||
-    name === "downloadCurrentDocument" ||
-    name === "selectDropdownValue" ||
-    name === "addFormLineItem" ||
-    name === "removeFormLineItem"
-  ) {
+  // The page's own Export / Print need what viewing the page needs; Import adds records, so create or edit.
+  if (name === "pageAction") {
+    const access = pathAccess(currentPath || "");
+    if (!access) return null;
+    if (["import", "confirm_import"].includes(String(args?.action || ""))) {
+      if (hasPermission(auth, access.module, "create") || hasPermission(auth, access.module, "edit")) return null;
+      return accessDenied(access.module);
+    }
+    if (hasPermission(auth, access.module, "view")) return null;
+    return accessDenied(access.module);
+  }
+
+  if (name === "fillCurrentForm" || name === "submitCurrentForm" || name === "previewCurrentDocument" || name === "downloadCurrentDocument") {
     const access = pathAccess(currentPath || "");
     if (!access) return null;
     if (name === "previewCurrentDocument" || name === "downloadCurrentDocument") {
@@ -432,15 +418,22 @@ export function authorizeTool(
     return accessDenied(access.module);
   }
 
-  if (name === "navigateTo" || name === "navigate") {
-    const access = pathAccess(String(args.path || ""));
+  if (name === "navigateTo") {
+    const path = String(args.path || "");
+    if (path.split("?")[0] === "/accounting/income-expenses") {
+      return ["accounting_pl", "accounting_income", "accounting_expenses"].some((module) => hasModuleAccess(auth, module))
+        ? null : { error: "You don't have access to Income & Expenses Reports.", denied: true };
+    }
+    const access = pathAccess(path);
     if (!access) return null;
     if (hasPermission(auth, access.module, access.action)) return null;
     return accessDenied(access.module, true);
   }
 
   if (name === "confirmDocument" || name === "sendDocumentEmail" || name === "updateDocumentFields") {
-    const module = DOC_TYPE_MODULE[String(args.docType || "")] || "invoices";
+    // "Send email" on a document's page names no type: the page's document decides.
+    const docType = String(args.docType || (name === "sendDocumentEmail" ? emailDocFromPath(currentPath || "")?.docType || "" : ""));
+    const module = DOC_TYPE_MODULE[docType] || "invoices";
     const action = name === "sendDocumentEmail" ? "view" : "edit";
     if (hasPermission(auth, module, action)) return null;
     return accessDenied(module);
@@ -456,26 +449,7 @@ export function filterTools<T extends { function?: { name?: string } }>(tools: r
   return tools.filter((tool) => {
     const name = tool.function?.name;
     if (!name) return true;
-    if (
-      name === "navigateTo" ||
-      name === "navigate" ||
-      name === "get_screen_state" ||
-      name === "readScreen" ||
-      name === "set_field" ||
-      name === "selectOption" ||
-      name === "updateTaskState" ||
-      name === "confirmPendingAction" ||
-      name === "openDirectoryForm" ||
-      name === "fillCurrentForm" ||
-      name === "submitCurrentForm" ||
-      name === "save_form" ||
-      name === "previewCurrentDocument" ||
-      name === "downloadCurrentDocument" ||
-      name === "updateDocumentFields" ||
-      name === "confirmDocument" ||
-      name === "sendDocumentEmail" ||
-      name === "getCompanySettings"
-    ) {
+    if (name === "navigateTo" || name === "openDirectoryForm" || name === "fillCurrentForm" || name === "submitCurrentForm" || name === "previewCurrentDocument" || name === "downloadCurrentDocument" || name === "updateDocumentFields" || name === "confirmDocument" || name === "sendDocumentEmail" || name === "getCompanySettings") {
       return true;
     }
     return authorizeTool(auth, name) === null;
@@ -487,13 +461,14 @@ export function deniedModuleList(auth: AgentAuthContext): string[] {
 }
 
 export function permissionContextBlock(auth: AgentAuthContext): string {
-  const canDelete = auth.isAdmin || auth.permissions.some((p) => p.endsWith(":delete"));
   return JSON.stringify(
     {
       userId: auth.userId,
       role: auth.role,
       companyId: auth.companyId,
-      allowedActions: canDelete ? ["view", "create", "edit", "delete (via user approval)"] : ["view", "create", "edit"],
+      access: "full_except_delete",
+      allowedActions: ["view", "create", "edit"],
+      deniedActions: ["delete"],
       moduleCount: auth.modules.length,
     },
     null,

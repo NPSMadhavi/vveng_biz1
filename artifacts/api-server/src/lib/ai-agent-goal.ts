@@ -1,35 +1,43 @@
-import type { ToolSpec } from "./ai-agent-tool-registry.js";
+/**
+ * The goal record kept for each agent turn (run log, plan event).
+ */
+import type { VedaIntent } from "./ai-agent-agent-route.js";
+
+export type VedaRisk = "low" | "medium" | "high";
+export type VedaSkillHint = "erp" | "ui_dom" | "ui_code" | "infra" | "chitchat" | "unclear";
+
+export type VedaGoal = {
+  objective: string;
+  intent: VedaIntent | "ui_design";
+  skill: VedaSkillHint;
+  slots: Record<string, string>;
+  missing: string[];
+  steps: string[];
+  risk: VedaRisk;
+  multiPart: boolean;
+  needsClarification: boolean;
+  clarificationAsk?: string;
+};
 
 /**
- * Structured turn state for the model-driven Veda agent.
- * Contains zero regex-based NL intent/slot heuristics; the configured AI model
- * controls intent, planning, tool selection, arguments, and responses.
+ * The turn's goal as recorded for the run log. Code does not work out what the user meant: the
+ * objective is their words, and the model decides intent, steps and when to ask.
  */
-export interface VedaTurnState {
-  objective: string;
-  companyId: number;
-  userId: number;
-  currentPath?: string;
-}
-
-export function createTurnState(input: {
-  userText: string;
-  companyId: number;
-  userId: number;
-  currentPath?: string;
-}): VedaTurnState {
+export function goalFromTurn(text: string): VedaGoal {
+  const raw = String(text || "").split(/\r?\n/)[0].trim();
   return {
-    objective: String(input.userText || "").trim().slice(0, 400),
-    companyId: input.companyId,
-    userId: input.userId,
-    currentPath: input.currentPath,
+    objective: raw.slice(0, 240) || "Help the user",
+    intent: "unclear",
+    skill: "unclear",
+    slots: {},
+    missing: [],
+    steps: ["Decide from the screen and conversation", "Act through tools", "Verify before claiming success"],
+    risk: "low",
+    multiPart: false,
+    needsClarification: false,
   };
 }
 
-/**
- * Risk classification is strictly driven by the structured tool registry,
- * never by natural-language regexes on user input.
- */
-export function isToolConsequential(tool: Pick<ToolSpec, "consequential"> | undefined): boolean {
-  return Boolean(tool?.consequential);
+export function planFromGoal(goal: VedaGoal): Array<{ id: string; title: string }> {
+  return goal.steps.map((title, i) => ({ id: `s${i + 1}`, title }));
 }

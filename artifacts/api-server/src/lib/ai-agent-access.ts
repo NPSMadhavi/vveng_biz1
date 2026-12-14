@@ -18,7 +18,7 @@ type CompanyTxnRow = {
 /**
  * Code path:
  *   session.companyId (validates company exists)
- *     → getProductTxnMode()  // shared constant with shell; currently always "manpower"
+ *     → getProductTxnMode()  // shared constant with shell; general is the base module
  *     → canAccessEntity(auth, entity, txnMode)
  */
 export async function loadCompanyTxnMode(companyId: number): Promise<{ txnMode: ProductTxnMode; company: CompanyTxnRow | null }> {

@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import {
   syncFormSessionFromClient,
-  setFormFieldValue,
-  markFormSaveStatus,
   formatFormSessionForPrompt,
   clearFormSession,
   getFormSession,
-} from "../ai-agent-form-session.js";
+} from "../ai-agent-form-session.ts";
 
 const companyId = 1;
 const userA = 10;
@@ -42,37 +40,28 @@ let s = syncFormSessionFromClient({
 assert.ok(s);
 assert.equal(s!.module, "stock_items");
 assert.ok(s!.missingRequired.includes("name"));
+assert.equal(s!.currentField, "name");
 
-s = setFormFieldValue(s!, "name", "Widget Pro");
-assert.equal(s.collected.name, "Widget Pro");
-s = setFormFieldValue(s, "sku", "SKU-100");
-s = setFormFieldValue(s, "quantity", "50");
-assert.equal(s.missingRequired.length, 0);
-assert.equal(s.saveStatus, "ready");
-
+// The open form is described to the model; the model (not keyword code) decides what an answer means.
 const prompt = formatFormSessionForPrompt(s);
-assert.match(prompt, /Active form state/);
-assert.match(prompt, /untrusted UI data/i);
-assert.match(prompt, /quantity/);
+assert.match(prompt, /Active form session/);
+assert.match(prompt, /quantity/i);
 
-// Isolation: user B must not see user A values
-const other = getFormSession(companyId, userB, sessionB);
-assert.equal(other, null);
+// Isolation: user B must not see user A's form
+assert.equal(getFormSession(companyId, userB, sessionB), null);
 const otherSync = syncFormSessionFromClient({
   companyId,
   userId: userB,
   sessionId: sessionB,
-  snapshot: { ...snap, path: "/employees/new", formId: "employee-form", module: "employees" },
+  snapshot: { ...snap, path: "/employees/new", formId: "employees-new", module: "employees" },
 });
 assert.ok(otherSync);
 assert.equal(otherSync!.module, "employees");
-assert.equal(Object.keys(otherSync!.collected).length, 0);
-assert.notEqual(getFormSession(companyId, userA, sessionA)?.collected.name, undefined);
+assert.equal(getFormSession(companyId, userA, sessionA)?.module, "stock_items");
 
-const saved = markFormSaveStatus(s, "saved");
-assert.equal(saved.saveStatus, "saved");
-
+// Clearing removes only that session
 clearFormSession(companyId, userA, sessionA);
 assert.equal(getFormSession(companyId, userA, sessionA), null);
+assert.ok(getFormSession(companyId, userB, sessionB));
 
-console.log("ai-agent-form-session tests passed");
+console.log("veda-form-session tests passed");

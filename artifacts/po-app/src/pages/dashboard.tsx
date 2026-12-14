@@ -961,6 +961,7 @@ export default function Dashboard() {
             <button
               type="button"
               key={card.title}
+              data-veda-metric={card.title}
               onClick={() => setSelectedCard(card.title)}
               className={`flex h-[128px] w-full min-w-0 flex-col justify-between rounded-[16px] p-5 text-left shadow-[0_4px_16px_rgba(47,79,196,0.08)] transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2B7BE8]/40 ${
                 highlighted
@@ -990,6 +991,7 @@ export default function Dashboard() {
                     highlighted ? "text-white" : "text-[#0F1C33]"
                   }`}
                   title={card.value}
+                  data-veda-metric-value
                 >
                   {card.value}
                 </p>

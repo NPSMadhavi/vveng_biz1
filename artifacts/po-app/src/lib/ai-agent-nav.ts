@@ -41,7 +41,13 @@ export const NAV_ROUTES: NavRouteEntry[] = [
   { key: "grn", label: "Goods Receipt Notes", path: "/grn", newPath: "/grn/new", aliases: ["grn", "goods receipt", "goods receipt note", "goods receipt notes", "goods received"], module: "grn", group: "transactions" },
 
   // Projects / POS / BOM
-  { key: "projects", label: "Projects", path: "/projects/organizations-sites", newPath: "/projects/new", aliases: ["project", "projects", "organizations", "sites"], module: "projects" },
+  // "Projects" is the sidebar's Projects page: Organizations & Sites. The project expense list
+  // (vouchers) at /projects stays reachable by its own name. Vouchers first, so "back" from
+  // /projects/new returns to that list.
+  { key: "project_vouchers", label: "Project Vouchers", path: "/projects", newPath: "/projects/new", aliases: ["project vouchers", "project voucher", "projects list", "project list", "project expenses", "project expense", "projects vouchers"], module: "projects", exactOnly: true },
+  // No module: the sidebar shows Projects to everyone and the router does not gate this page, so the
+  // assistant must not refuse it either ("You don't have access to Projects" for an Admin).
+  { key: "projects", label: "Projects", path: "/projects/organizations-sites", newPath: "/projects/organizations-sites?vedaNew=1", aliases: ["project", "projects", "organization", "organisation", "new organization", "organizations and sites", "organisations and sites", "organizations sites", "projects organizations"] },
   { key: "point_of_sale", label: "Point of Sale", path: "/point-of-sale", aliases: ["point of sale", "pos"], module: "point_of_sale" },
   { key: "pos_reports", label: "POS Reports", path: "/point-of-sale/reports", aliases: ["pos report", "pos reports"], module: "pos_reports" },
   { key: "bill_of_materials", label: "Bill of Materials", path: "/bill-of-materials", aliases: ["bill of materials", "bom"], module: "bill_of_materials" },
@@ -83,6 +89,7 @@ export const NAV_ROUTES: NavRouteEntry[] = [
   { key: "accounting_tb", label: "Trial Balance", path: "/accounting/trial-balance", aliases: ["trial balance", "trail balance", "tb"], module: "accounting_tb", group: "accounting" },
   { key: "accounting_bs", label: "Balance Sheet", path: "/accounting/balance-sheet", aliases: ["balance sheet", "bs"], module: "accounting_bs", group: "accounting" },
   { key: "accounting_pl", label: "Profit and Loss", path: "/accounting/profit-loss", aliases: ["profit and loss", "profit loss", "p and l", "pl", "income statement"], module: "accounting_pl", group: "accounting" },
+  { key: "accounting_income_expenses", label: "Income & Expenses Reports", path: "/accounting/income-expenses", aliases: ["income and expenses reports", "income expenses reports", "income and expense report"], group: "income_expenses" },
   { key: "accounting_cf", label: "Cash Flow", path: "/accounting/cash-flow", aliases: ["cash flow", "cf"], module: "accounting_cf", group: "accounting" },
   { key: "accounting_expenses", label: "Expenses", path: "/accounting/expenses", newPath: "/accounting/expenses/new", aliases: ["expense", "expenses"], module: "accounting_expenses", group: "accounting" },
   { key: "accounting_income", label: "Income", path: "/accounting/income", newPath: "/accounting/income/new", aliases: ["income", "income records"], module: "accounting_income", group: "accounting" },
@@ -199,18 +206,11 @@ export const NAV_GROUPS: NavGroupEntry[] = [
   },
 ];
 
-// ── Pages discovered from the sidebar and router (see ai-agent-page-catalog.ts) ─────────────────
+// ── Pages discovered from the sidebar and router (see veda-page-catalog.ts) ─────────────────
 // The hand-written entries above keep their keys, aliases and modules. Every other page in the
 // sidebar or router is added here, so a page added later is known without editing this file.
 {
-  const norm = (s: string) =>
-    String(s || "")
-      .toLowerCase()
-      .replace(/&/g, " and ")
-      .replace(/[^\w\s]/g, " ")
-      .replace(/\b(a|an|the)\b/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+  const norm = (s: string) => normalizeNavSpeech(s).replace(/\b(a|an|the)\b/g, " ").replace(/\s+/g, " ").trim();
   const byPath = new Map(NAV_ROUTES.map((r) => [r.path, r]));
   const claimed = new Set<string>();
   for (const r of NAV_ROUTES) { claimed.add(r.label.toLowerCase()); r.aliases.forEach((a) => claimed.add(a)); }
@@ -295,8 +295,157 @@ export const NAV_GROUPS: NavGroupEntry[] = [
   }
 }
 
+export type ResolveNavResult =
+  | { type: "route"; entry: NavRouteEntry; isNew: boolean; normalized: string }
+  | { type: "group"; group: NavGroupEntry; children: NavRouteEntry[]; normalized: string }
+  | { type: "ambiguous"; options: NavRouteEntry[]; normalized: string }
+  | { type: "none"; suggestions: NavRouteEntry[]; normalized: string };
+
+export function normalizeNavSpeech(raw: string): string {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/['’]s\b/g, "s")
+    .replace(/&/g, " and ")
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\bdelivar(?:y|ies)\b/g, "delivery")
+    .replace(/\bquat(?:at)?ions?\b/g, "quotations")
+    .replace(/\bp\s+and\s+l\b/g, "profit and loss")
+    .replace(/\b(can you|could you|please|veda|hey veda|hi veda)\b/g, " ")
+    // "projects list" / "list of projects" is the project expense list, not the Projects page
+    // (Organizations & Sites): keep it apart before "list" is dropped as a filler word.
+    .replace(/\b(?:projects? list|list of projects?)\b/g, "project vouchers")
+    .replace(/\b(open|go to|goto|show|take me to|navigate to|switch to|launch|visit|page|screen|section|menu|folder|list)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function similarityScore(query: string, target: string): number {
+  if (!query || !target) return 0;
+  if (query === target) return 1;
+  const qTokens = query.split(" ");
+  const tTokens = target.split(" ");
+  let tokenMatches = 0;
+  for (const qt of qTokens) {
+    if (tTokens.some((tt) => tt === qt || (qt.length >= 4 && levenshtein(qt, tt) <= 1))) {
+      tokenMatches += 1;
+    }
+  }
+  const tokenRatio = tokenMatches / Math.max(qTokens.length, tTokens.length);
+  const maxLen = Math.max(query.length, target.length);
+  const levRatio = 1 - levenshtein(query, target) / maxLen;
+  return Math.max(tokenRatio, levRatio);
+}
+
 export function findNavByKey(key: string): NavRouteEntry | undefined {
   return NAV_ROUTES.find((r) => r.key === key);
+}
+
+export function resolveNav(
+  spokenText: string,
+  opts?: { restrictToGroupKey?: string | null },
+): ResolveNavResult {
+  const rawLower = String(spokenText || "").toLowerCase();
+  const isNew = /\b(create|new|add|make)\b/.test(rawLower);
+  const normalized = normalizeNavSpeech(spokenText).replace(/\b(create|new|add|make|a|an|the|form)\b/g, " ").replace(/\s+/g, " ").trim();
+  // "form" is part of some page names ("Form C-S"): try those with the word kept first.
+  const withForm = normalizeNavSpeech(spokenText).replace(/\b(create|new|add|make|a|an|the)\b/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized && !withForm) return { type: "none", suggestions: [], normalized };
+
+  const routeMap = new Map(NAV_ROUTES.map((r) => [r.key, r]));
+
+  // 1. Check group match first (unless restricted to a group already)
+  if (!opts?.restrictToGroupKey) {
+    for (const g of NAV_GROUPS) {
+      if (g.label.toLowerCase() === normalized || g.aliases.includes(normalized)) {
+        const children = g.children.map((k) => routeMap.get(k)).filter(Boolean) as NavRouteEntry[];
+        return { type: "group", group: g, children, normalized };
+      }
+    }
+  }
+
+  const pool: NavRouteEntry[] = opts?.restrictToGroupKey
+    ? (NAV_GROUPS.find((g) => g.key === opts.restrictToGroupKey)?.children.map((k) => routeMap.get(k)).filter(Boolean) as NavRouteEntry[]) || NAV_ROUTES
+    : NAV_ROUTES;
+
+  // 2. Exact label or alias match
+  for (const entry of pool) {
+    if (entry.label.toLowerCase() === normalized || entry.aliases.includes(normalized)) {
+      return { type: "route", entry, isNew, normalized };
+    }
+  }
+  if (withForm !== normalized && /\bform\b/.test(withForm)) {
+    for (const entry of pool) {
+      if (entry.label.toLowerCase() === withForm || entry.aliases.includes(withForm)) {
+        return { type: "route", entry, isNew, normalized: withForm };
+      }
+    }
+  }
+  if (!normalized) return { type: "none", suggestions: [], normalized };
+
+  // 2b. Part of one page's name ("disposal report" → "Asset Disposal Report", "organizations and
+  // sites" → "Organizations & Sites"): every word said is in that page's name, and in no other's.
+  {
+    const qTok = normalized.split(" ").filter((w) => w && !/^(?:and|of|to|for|in|on|my|me)$/.test(w));
+    if (qTok.length >= 2) {
+      const same = (a: string, b: string) => a === b || `${a}s` === b || a === `${b}s`;
+      const contains = (name: string) => {
+        const words = normalizeNavSpeech(name).split(" ");
+        return qTok.every((w) => words.some((x) => same(w, x)));
+      };
+      const hits = new Map<string, NavRouteEntry>();
+      for (const entry of pool) {
+        if ([entry.label, ...entry.aliases].some(contains)) hits.set(entry.path, entry);
+      }
+      if (hits.size === 1) return { type: "route", entry: [...hits.values()][0], isNew, normalized };
+    }
+  }
+  // If restricted to a group failed exact match, try full pool exact match
+  if (opts?.restrictToGroupKey) {
+    for (const entry of NAV_ROUTES) {
+      if (entry.label.toLowerCase() === normalized || entry.aliases.includes(normalized)) {
+        return { type: "route", entry, isNew, normalized };
+      }
+    }
+  }
+
+  // 3. Fuzzy match against pool
+  const scored = pool
+    .filter((entry) => !entry.exactOnly)
+    .map((entry) => {
+      const best = Math.max(
+        similarityScore(normalized, entry.label.toLowerCase()),
+        ...entry.aliases.map((a) => similarityScore(normalized, a)),
+      );
+      return { entry, score: best };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  if (scored.length > 0 && scored[0].score >= 0.72) {
+    if (scored.length > 1 && scored[0].score - scored[1].score < 0.06 && scored[1].score >= 0.72) {
+      return { type: "ambiguous", options: scored.slice(0, 3).map((s) => s.entry), normalized };
+    }
+    return { type: "route", entry: scored[0].entry, isNew, normalized };
+  }
+
+  const suggestions = scored.filter((s) => s.score >= 0.70).slice(0, 3).map((s) => s.entry);
+  return { type: "none", suggestions, normalized };
 }
 
 /** Resolve the parent list route for a form page (/invoices/new, /accounting/expenses/new, /invoices/12/edit, /customers?vedaNew=1). */
@@ -318,4 +467,20 @@ export function getParentListRoute(currentPath: string): string | null {
     return matched ? matched.path : clean;
   }
   return null;
+}
+
+/**
+ * May the assistant open this page for the user? Only a page the app itself gates by a module is
+ * refused; everything else opens (Projects > Organizations & Sites is open to all, like its link).
+ */
+export function navPathAccess(path: string, hasModuleAccess: (m: any) => boolean): { allowed: boolean; label?: string } {
+  const clean = path.split("?")[0].replace(/\/new$/, "");
+  const entry = NAV_ROUTES.find(r => r.path === clean || r.newPath === path.split("?")[0]);
+  if (clean === "/accounting/income-expenses") {
+    return { allowed: ["accounting_pl", "accounting_income", "accounting_expenses"].some(hasModuleAccess), label: "Income & Expenses Reports" };
+  }
+  if (entry?.module && !hasModuleAccess(entry.module)) {
+    return { allowed: false, label: entry.label };
+  }
+  return { allowed: true };
 }

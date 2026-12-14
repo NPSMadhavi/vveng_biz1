@@ -10,11 +10,16 @@ import {
   resolveTransactionMode,
   SHELL_VISIBILITY,
 } from "../ai-agent-entity-registry.ts";
+import { getProductTxnMode } from "../product-txn-mode.ts";
+
+// The routing rules, tested with every area switched on; which areas a product shows is its own setting.
+const ALL_AREAS_ON = { ...SHELL_VISIBILITY, generalTransactions: true, manpowerTransactions: true, inventory: true };
 
 describe("resolveTransactionMode", () => {
-  it("defaults to manpower when General sidebar is hidden (current product)", () => {
+  it("uses general as the base module and manpower only when General is turned off", () => {
     assert.equal(resolveTransactionMode({ generalSidebarEnabled: false }), "manpower");
-    assert.equal(resolveTransactionMode({}), "manpower");
+    assert.equal(resolveTransactionMode({}), getProductTxnMode());
+    assert.equal(resolveTransactionMode({ generalSidebarEnabled: true }), "general");
   });
   it("honors explicit mode", () => {
     assert.equal(resolveTransactionMode({ explicitMode: "general" }), "general");
@@ -32,17 +37,17 @@ describe("mode-aware routes", () => {
     assert.match(openRecordPath("sales_orders", 7, "manpower", "view") || "", /manpower\/customers\/sales-orders\/7/);
     assert.equal(openRecordPath("stock_items", 9, "manpower", "view"), "/stock/9/edit");
   });
-  it("blocks general invoice nav when general sidebar hidden", () => {
+  it("allows general and manpower invoice nav while both sidebars are on", () => {
     const inv = getEntity("invoices")!;
-    const denied = canNavigateEntity(inv, () => true, "general", SHELL_VISIBILITY);
-    assert.equal(denied.allowed, false);
-    const ok = canNavigateEntity(inv, () => true, "manpower", SHELL_VISIBILITY);
-    assert.equal(ok.allowed, true);
+    assert.equal(canNavigateEntity(inv, () => true, "general", ALL_AREAS_ON).allowed, true);
+    assert.equal(canNavigateEntity(inv, () => true, "manpower", ALL_AREAS_ON).allowed, true);
+    const hidden = canNavigateEntity(inv, () => true, "general", { ...ALL_AREAS_ON, generalTransactions: false });
+    assert.equal(hidden.allowed, false);
   });
-  it("denies stock navigate when inventory sidebar hidden", () => {
+  it("allows stock navigate while inventory is on and blocks it when inventory is hidden", () => {
     const stock = getEntity("stock_items")!;
-    assert.equal(canNavigateEntity(stock, () => true, "manpower", SHELL_VISIBILITY).allowed, false);
-    assert.equal(canNavigateEntity(stock, () => true, "manpower", { ...SHELL_VISIBILITY, inventory: true }).allowed, true);
+    assert.equal(canNavigateEntity(stock, () => true, "general", ALL_AREAS_ON).allowed, true);
+    assert.equal(canNavigateEntity(stock, () => true, "manpower", { ...ALL_AREAS_ON, inventory: false }).allowed, false);
   });
   it("denies without module access", () => {
     const emp = getEntity("employees")!;

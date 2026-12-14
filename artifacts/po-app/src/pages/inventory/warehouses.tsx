@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { useSearch } from "wouter";
 import { inventoryApi } from "@/lib/inventory-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,7 @@ export default function WarehousesPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const query = useSearch();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editRow, setEditRow] = useState<any>(null);
   const [form, setForm] = useState({ ...EMPTY });
@@ -89,6 +91,11 @@ export default function WarehousesPage() {
     setForm({ ...EMPTY });
     setDialogOpen(true);
   }
+
+  // The assistant opens the New Warehouse dialog with ?vedaNew=1.
+  useEffect(() => {
+    if (new URLSearchParams(query).get("vedaNew") === "1") openCreate();
+  }, [query]);
 
   function openEdit(row: any) {
     setEditRow(row);

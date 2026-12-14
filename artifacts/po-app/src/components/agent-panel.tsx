@@ -1,3 +1,4 @@
+import { navChipLabel } from "@/lib/ai-agent-nav-label";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { currencyEcho, speakCurrency } from "@/lib/ai-agent-money";
 import {
@@ -6,44 +7,42 @@ import {
   voiceStateLabel,
   type VoiceConvState,
 } from "@/lib/ai-agent-voice";
-import { cleanForSpeech } from "@/lib/ai-agent-speak-style";
+import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
+import { runScroll, type ScrollDirection, type ScrollTarget } from "@/lib/ai-agent-scroll";
+import { FILE_PICKER_HINT, installFilePickerWatch, isDanglingFragment, fixCommonSlips, isFilePickerFollowUp, writeSpokenEmails } from "@/lib/ai-agent-voice-text";
+import { matchVoiceControl, logVoiceControl } from "@/lib/voice-controls";
 import {
-  beginVoiceTurnPerf,
-  getActiveVoiceTraceId,
   installVoiceTimelineGlobals,
-  markVoicePerfEvent,
-  snapshotVoiceTurnPerf,
   voiceTimelineMark,
-  voiceTimelinePrint,
 } from "@/lib/ai-agent-voice-timeline";
 import {
   attachVoiceVisibilityHandlers,
-  cancelPendingCompletenessCheck,
   cancelSpeak as runtimeCancelSpeak,
+  holdSpeakForBargeIn,
+  resumeHeldSpeak,
+  setBargeListenerActive,
   classifyTranscriptEcho,
   configureVoiceRuntime,
-  defaultCheckUtteranceComplete,
+  clearPendingSpeech,
   endSessionToIdle,
   enterListening,
-  enterThinking,
+  releaseSpeaking,
   getLastSpokenText,
   getMicPhase,
-  getSilenceTimeoutMs,
   isSpeakingNow,
-  mergeTranscriptFragments,
   subscribeSpeaking,
   isVoiceUnlocked,
   needsVoiceUnlock,
   playWakeChime as runtimePlayWakeChime,
   setTtsDegradedHandler,
   setVoiceUnavailableHandler,
-  speakText as runtimeSpeakText,
   startVoiceRuntime,
   stopVoiceRuntime,
+  stopIdleVoiceListening,
   unlockVoiceAudio,
   warmVoiceServices,
   prepareWakeGreeting,
-  prefetchSpeech,
+  getWakeGreetingPhrase,
   lastHeardSpeechAt,
 } from "@/lib/ai-agent-voice-runtime";
 import {
@@ -56,11 +55,26 @@ import {
 import {
   classifyEchoDrop,
   ECHO_TAIL_MS as ECHO_TAIL_MS_SHARED,
+  isRepeatOfRecentSpeech,
+  isPieceOfRecentSpeech,
   isWakeOnlyUtterance,
   overlapsSpokenText,
 } from "@/lib/ai-agent-echo-guard";
+import { isDuplicateNotice, lateTurnEventAllowed } from "@/lib/ai-agent-turn-guard";
 
 installVoiceTimelineGlobals();
+// Any file window (Upload Statement, Import…) arms the "open = pick the file yourself" answer;
+// the server is told too, so it answers the same way. Installed once per page load.
+if (typeof document !== "undefined" && !(window as any).__vedaFilePickerWatch) {
+  (window as any).__vedaFilePickerWatch = installFilePickerWatch(document, (open) => {
+    try {
+      void fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/agent/ui-ack`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({ action: "file_window", open }),
+      }).catch(() => { /* the browser-side check still works */ });
+    } catch { /* ignore */ }
+  });
+}
 import {
   acquireSharedMic,
   getSharedMicStream,
@@ -72,6 +86,23 @@ import {
   vadConfigForSensitivity,
   ResponseGenerationGuard,
   MIC_CONSTRAINTS,
+  BargeInGate,
+  sttUploadDecision,
+  sttRetryable,
+  STT_TIMEOUT_MS,
+  bargeInCutPlan,
+  bargeInDelivery,
+  evaluateBargeInFrame,
+  newBargeInVadState,
+  isLikelyEcho,
+  sttCutAllowed,
+  repeatsOwnCommand,
+  isSilentReply,
+  speakingWatchdogMs,
+  replyWaitLimitMs,
+  worthInterruptingThinking,
+  adaptiveEndpointMs,
+  ENDPOINT_CUT_OFF_MS,
 } from "@/lib/ai-agent-voice-engine";
 
 const _responseGen = new ResponseGenerationGuard();
@@ -84,24 +115,43 @@ try {
 } catch { /* ignore */ }
 import {
   Send, Mic, Volume2, Loader2, Sparkles, ExternalLink,
-  Square, BarChart2, Navigation, X, CheckCircle2, Plus, Radio,
-  PanelRightClose, Columns, Maximize2, Minimize2, Activity,
+  Square, Navigation, X, CheckCircle2, Plus, Radio,
+  PanelRightClose, Columns, MicOff, ChevronDown,
 } from "lucide-react";
+import { completedStepsSummary, groupedSteps, liveStepStatus, userInitial } from "@/lib/ai-agent-tool-steps";
+import { historyForServer } from "@/lib/ai-agent-turn-history";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
-import { NAV_ROUTES, findNavByKey, getParentListRoute } from "@/lib/ai-agent-nav";
-import { CATALOG_PAGES, pageCatalogForServer, speakableLabel, labelFromPath, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
-import { collectRichScreenContext } from "@/lib/ai-agent-screen-context";
-import { markHistoryCleared, useVedaHistorySync } from "@/lib/ai-agent-history-sync";
-import { queueVedaFormFill, fillVedaFormWithResult, clearVedaFormFillQueue, scanVisibleFormFields } from "@/hooks/useAiAgentFormFill";
+import { NAV_ROUTES, findNavByKey, getParentListRoute, navPathAccess } from "@/lib/ai-agent-nav";
+import { CATALOG_PAGES, matchesAppRoute, pageCatalogForServer, speakableLabel, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
+import {
+  collectVisibleScreenContext,
+  inferEntityFromPath,
+  preloadEntityNames,
+} from "@/lib/ai-agent-stt-names";
+import { useVedaHistorySync } from "@/lib/ai-agent-history-sync";
+import { queueVedaFormFill, clearVedaFormFillQueue, waitForVedaFormFill, recentFillProblems, scanVisibleFormFields, scrollToAskedField } from "@/hooks/useAiAgentFormFill";
 import { getActiveVedaForm } from "@/hooks/useAiAgentForm";
 import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useAiAgentActions";
 import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useAiAgentFormActions";
-import { clickControl } from "@/lib/ai-agent-ui";
-import { matchAssistantWake, getAssistantIdentity, canonicalAssistantText } from "@/lib/assistant-identity";
+import {
+  clickControl,
+  findOpenDialogRoot as findTopMostOpenDialog,
+  setPendingDestructiveControl,
+} from "@/lib/ai-agent-ui";
+import { matchAssistantWake, getAssistantIdentity, getAssistantName, canonicalAssistantText, standbyMessage } from "@/lib/assistant-identity";
 import { useAssistantName } from "@/contexts/ai-assistant-context";
-import { assertSpeakerForVoice } from "@/lib/speaker-gate";
+import { joinReplyChunk } from "@/lib/ai-agent-reply-join";
+import { wakeWhileActive } from "@/lib/ai-agent-standby-repair";
+import { idleCheckIn } from "@/lib/ai-agent-idle-checkin";
+import { settledConvState, settleMessage } from "@/lib/ai-agent-status-settle";
+import {
+  isGuidedCreatePath,
+  sanitizeGuidedAnswer,
+  isWakeWordDetected,
+} from "@/lib/ai-agent-optimistic-fill";
+import { applySpeechChoiceBias } from "@/lib/ai-agent-choice-resolve";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getGetPurchaseOrderQueryKey,
@@ -113,36 +163,27 @@ import {
   getGetDeliveryOrderQueryKey,
   getListDeliveryOrdersQueryKey,
 } from "@workspace/api-client-react";
-import { vedaAutoSendDocumentEmail, type VedaEmailDocType } from "@/lib/ai-agent-send-email";
+import { VEDA_EMAIL_DOC_TYPES, vedaAutoSendDocumentEmail, type VedaEmailDocType } from "@/lib/ai-agent-send-email";
 import { collectFormSnapshot } from "@/lib/ai-agent-form-snapshot";
+import { describeScreen, openMenu, settledScreen, visibleSections } from "@/lib/ai-agent-screen-report";
+import { judgeSave, SAVE_CHECK_MAX_MS } from "@/lib/ai-agent-save-check";
+import { runPageAction, visiblePageActions, type PageActionFormat, type PageActionKind } from "@/lib/ai-agent-page-action";
 import { useToast } from "@/hooks/use-toast";
 
 /** Page or record an answer is about (sent by the server as a "show" event). */
 type ShowTarget = { path: string; label: string; entity?: string; id?: number; name?: string };
-
-export interface PendingActionUI {
-  id: string;
-  tool: string;
-  args: Record<string, unknown>;
-  argsHash: string;
-  summary: string;
-  targetLabel?: string;
-  risk: string;
-  expiresAt: string;
-  status?: "pending" | "approving" | "rejecting" | "executed" | "rejected" | "failed";
-  statusMessage?: string;
-}
 
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   toolCalls?: string[];
+  /** The server's specific line for each step ('Clicking "Import"'), "" when it sent none. */
+  stepLabels?: string[];
   complete?: boolean;
   docRef?: { number: string; path: string };
   navigated?: { path: string; label: string };
   showTarget?: ShowTarget;
-  pendingActions?: PendingActionUI[];
   recordMatches?: Array<{
     id: number;
     name: string;
@@ -162,6 +203,10 @@ interface Message {
   progressNote?: string;
   verified?: boolean;
   verifyClaim?: string;
+  /** A quiet status line in the log ("Ignored voice (speaker did not match)"); never sent to the model. */
+  notice?: boolean;
+  /** The user cut this reply off (barge-in): shown as "Interrupted", sent as the interrupted marker. */
+  interrupted?: boolean;
 }
 
 // ── Memory ────────────────────────────────────────────────────────────────────
@@ -178,123 +223,34 @@ function appendMemory(fact: string) {
 }
 
 // ── Markdown ──────────────────────────────────────────────────────────────────
-function renderInlineMarkdown(text: string): React.ReactNode {
-  const parts: React.ReactNode[] = [];
-  let k = 0, last = 0;
-  const re = /(\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+?)`)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    if (m[0].startsWith("**")) {
-      parts.push(<strong key={k++} className="font-semibold">{m[2]}</strong>);
-    } else if (m[0].startsWith("`")) {
-      parts.push(<code key={k++} className="px-1 py-0.5 rounded bg-muted/60 font-mono text-[11px]">{m[4]}</code>);
-    } else {
-      parts.push(<em key={k++}>{m[3]}</em>);
-    }
-    last = re.lastIndex;
-  }
-  if (last < text.length) parts.push(text.slice(last));
-  return parts.length ? parts : text;
-}
-
-function parseTableRow(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-}
-
-function isTableSeparatorLine(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
-  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed);
-}
-
 function MarkdownText({ text }: { text: string }) {
   if (!text) return null;
-  const lines = text.split("\n");
-  const blocks: React.ReactNode[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    // Detect Markdown table: header line with pipes followed by separator line (| --- | --- |)
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      isTableSeparatorLine(lines[i + 1])
-    ) {
-      const headers = parseTableRow(line);
-      const rows: string[][] = [];
-      let j = i + 2;
-      while (j < lines.length && lines[j].trim().includes("|") && !isTableSeparatorLine(lines[j])) {
-        rows.push(parseTableRow(lines[j]));
-        j++;
-      }
-      blocks.push(
-        <div key={`tbl-${i}`} className="my-1.5 overflow-x-auto max-w-full rounded-md border border-border/60 bg-background/60">
-          <table className="w-full border-collapse text-left text-[11.5px]">
-            <thead>
-              <tr className="border-b border-border/60 bg-muted/40">
-                {headers.map((h, hi) => (
-                  <th key={hi} className="px-2 py-1 font-semibold whitespace-nowrap text-foreground">
-                    {renderInlineMarkdown(h)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, ri) => (
-                <tr key={ri} className="border-b border-border/40 last:border-b-0">
-                  {headers.map((_, ci) => (
-                    <td key={ci} className="px-2 py-1 align-top text-foreground/90">
-                      {renderInlineMarkdown(r[ci] ?? "")}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-      i = j - 1;
-      continue;
-    }
-
-    const headingMatch = line.match(/^\s*(#{1,3})\s+(.+)$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const cls = level === 1 ? "text-sm font-semibold mt-1" : level === 2 ? "text-[13px] font-semibold mt-1" : "text-xs font-semibold mt-0.5";
-      blocks.push(
-        <div key={i} className={`min-w-0 break-words [overflow-wrap:anywhere] ${cls}`}>
-          {renderInlineMarkdown(headingMatch[2])}
-        </div>
-      );
-      continue;
-    }
-
-    const isBullet = /^[\s]*[-•*]\s+/.test(line);
-    const content = isBullet ? line.replace(/^[\s]*[-•*]\s+/, "") : line;
-    if (!line.trim()) {
-      blocks.push(<div key={i} className="h-1.5" />);
-      continue;
-    }
-    if (isBullet) {
-      blocks.push(
-        <div key={i} className="flex gap-2 items-baseline min-w-0">
-          <span className="shrink-0 w-1 h-1 rounded-full bg-current opacity-40 mt-[9px]" />
-          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{renderInlineMarkdown(content)}</span>
-        </div>
-      );
-      continue;
-    }
-    blocks.push(
-      <div key={i} className="min-w-0 break-words [overflow-wrap:anywhere]">
-        {renderInlineMarkdown(line)}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
-      {blocks}
+    <div className="space-y-1">
+      {text.split("\n").map((line, li) => {
+        const isBullet = /^[\s]*[-•*]\s+/.test(line);
+        const content = isBullet ? line.replace(/^[\s]*[-•*]\s+/, "") : line;
+        const parts: React.ReactNode[] = [];
+        let k = 0, last = 0;
+        const re = /(\*\*(.+?)\*\*|\*(.+?)\*)/g;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(content)) !== null) {
+          if (m.index > last) parts.push(content.slice(last, m.index));
+          parts.push(m[0].startsWith("**")
+            ? <strong key={k++} className="font-semibold">{m[2]}</strong>
+            : <em key={k++}>{m[3]}</em>);
+          last = re.lastIndex;
+        }
+        if (last < content.length) parts.push(content.slice(last));
+        if (!line.trim()) return <div key={li} className="h-1.5" />;
+        if (isBullet) return (
+          <div key={li} className="flex gap-2 items-baseline">
+            <span className="shrink-0 w-1 h-1 rounded-full bg-current opacity-40 mt-[9px]" />
+            <span>{parts.length ? parts : content}</span>
+          </div>
+        );
+        return <div key={li}>{parts.length ? parts : line}</div>;
+      })}
     </div>
   );
 }
@@ -332,7 +288,7 @@ const TOOL_LABELS: Record<string, string> = {
   downloadCurrentDocument: "Downloading PDF",
   updateDocumentFields: "Updating document",
   navigateTo: "Navigating",
-  clickUiControl: "Clicking",
+  clickUiControl: "Clicking a button",
   openDirectoryForm: "Opening form",
   searchEmployees: "Searching employees",
   createEmployee: "Creating employee",
@@ -353,19 +309,6 @@ const TOOL_LABELS: Record<string, string> = {
   voidInvoice: "Voiding invoice",
   knockOffInvoice: "Marking invoice paid",
   sendDocumentEmail: "Preparing email",
-  getTimesheets: "Loading timesheets",
-  createSalesOrder: "Creating sales order",
-  createExpense: "Recording expense",
-  createIncome: "Recording income",
-  createProject: "Creating project",
-  createJournalEntry: "Posting journal entry",
-  deleteRecord: "Deleting record",
-  selectTab: "Switching tab",
-  applyFilter: "Applying filter",
-  selectDropdownValue: "Selecting option",
-  refreshData: "Refreshing data",
-  addFormLineItem: "Adding line item",
-  removeFormLineItem: "Removing line item",
 };
 
 /** Store navigation prefill for supported new-document pages (and legacy invoice key). */
@@ -410,21 +353,11 @@ function resolveAccessiblePath(path: string, hasModuleAccess: (m: any) => boolea
   return page.path;
 }
 
-/** Route entry with its path swapped for the accessible sidebar page, when resolveAccessiblePath finds one. */
-function accessibleNavEntry<T extends { path: string; module?: string }>(entry: T, isNew: boolean, hasModuleAccess: (m: any) => boolean): T {
-  if (isNew) return entry;
-  const alt = resolveAccessiblePath(entry.path, hasModuleAccess);
-  return alt === entry.path ? entry : { ...entry, path: alt, module: undefined };
-}
 
-function checkPathAccess(path: string, hasModuleAccess: (m: any) => boolean): { allowed: boolean; label?: string } {
-  const clean = path.split("?")[0].replace(/\/new$/, "");
-  const entry = NAV_ROUTES.find(r => r.path === clean || r.newPath === path.split("?")[0]);
-  if (entry?.module && !hasModuleAccess(entry.module)) {
-    return { allowed: false, label: entry.label };
-  }
-  return { allowed: true };
-}
+const checkPathAccess = navPathAccess;
+
+
+
 
 const PATH_ALIASES: Record<string, string> = {
   "/warehouses": "/inventory/warehouses",
@@ -604,62 +537,44 @@ function normalizeNavPath(path: string): string {
   return search ? `${clean}?${search}` : clean;
 }
 
-function findTopMostOpenDialog(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '[role="dialog"]:not([aria-hidden="true"]), [aria-modal="true"]:not([aria-hidden="true"]), [data-radix-popper-content-wrapper], [data-state="open"][role="listbox"]'
-    )
-  ).filter((el) => {
-    if (el.closest("[data-veda-panel]")) return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  });
-  return candidates.length > 0 ? candidates[candidates.length - 1] : null;
+
+
+
+
+
+function matchClosePanelCommand(text: string): boolean {
+  return matchVoiceControl(text, ["closePanel"]) === "closePanel";
 }
 
-/** Close ONLY the top-most open dialog, popover, picker, or drawer. Never navigates or closes Veda. */
-function closeDialog(): { closed: boolean; message: string; closedWhat?: string } {
+
+async function closeDialog(): Promise<{ closed: boolean; message: string; closedWhat?: string }> {
+  setPendingDestructiveControl(null);
   const top = findTopMostOpenDialog();
-  if (!top) {
-    return { closed: false, message: "There's nothing to close." };
+  if (!top) return { closed: false, message: "There's nothing to close." };
+  const title = top.querySelector("h1, h2, h3, [data-slot='dialog-title']")?.textContent?.trim() || "popup";
+  const isClosed = () => !top.isConnected || top.getAttribute("data-state") === "closed" || top.getClientRects().length === 0;
+  const closeButton = Array.from(top.querySelectorAll<HTMLButtonElement>("button")).find((button) => {
+    if (button.matches(':disabled, [aria-disabled="true"]') || !button.getClientRects().length) return false;
+    return /^(?:close|cancel|dismiss)$/i.test((button.getAttribute("aria-label") || button.textContent || "").trim());
+  });
+  if (closeButton) {
+    closeButton.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
   }
-
-  const titleEl = top.querySelector<HTMLElement>("h1, h2, h3, [id*='title'], [data-slot='dialog-title']");
-  const titleText = (titleEl?.textContent || "").trim();
-  const closedWhat = titleText || "dialog";
-
-  // 1. Prefer clicking its own Close / Cancel button
-  const closeBtn =
-    top.querySelector<HTMLElement>('button[aria-label="Close"], button:has(svg.lucide-x)') ||
-    Array.from(top.querySelectorAll<HTMLElement>("button")).find((b) =>
-      /^(?:close|cancel|dismiss)$/i.test((b.textContent || "").trim())
-    ) ||
-    null;
-
-  if (closeBtn) {
-    try { closeBtn.click(); } catch {}
-  } else {
-    // 2. Fallback: Escape keydown on the dialog & document
-    try {
-      const escEvent = new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        keyCode: 27,
-        which: 27,
-        bubbles: true,
-        cancelable: true,
-      });
-      top.dispatchEvent(escEvent);
-      document.dispatchEvent(escEvent);
-    } catch {}
-    window.dispatchEvent(new CustomEvent("veda:close-modal"));
+  if (!isClosed() && findTopMostOpenDialog() === top) {
+    const active = document.activeElement;
+    (active && top.contains(active) ? active : top).dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape", code: "Escape", bubbles: true, cancelable: true,
+    }));
   }
-
-  const friendlyMsg = titleText ? `Closed ${titleText.toLowerCase()}.` : "Closed the popup.";
-
-  return { closed: true, message: friendlyMsg, closedWhat };
+  for (let attempt = 0; attempt < 10 && !isClosed(); attempt++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 30));
+  }
+  return isClosed()
+    ? { closed: true, message: "Closed " + title + ".", closedWhat: title }
+    : { closed: false, message: "I couldn't close " + title + ". Check whether it is asking for confirmation." };
 }
+
 
 /** Leave the current form page and return to its parent list page. Never closes dialogs or Veda. */
 function cancelForm(
@@ -702,6 +617,7 @@ function cancelForm(
   };
 }
 
+
 function hasUnsavedFormChanges(): boolean {
   if (typeof document === "undefined") return false;
   if (document.querySelector('[data-dirty="true"]')) return true;
@@ -720,6 +636,16 @@ function hasUnsavedFormChanges(): boolean {
   });
 }
 
+
+/** Developer mode (localStorage vedaDebug = "1" or window.__VEDA_DEBUG__): shows internals in chat. */
+function vedaDebugOn(): boolean {
+  try {
+    return Boolean((typeof window !== "undefined" && (window as any).__VEDA_DEBUG__) || localStorage.getItem("vedaDebug") === "1");
+  } catch {
+    return false;
+  }
+}
+
 function logNavTrace(payload: Record<string, unknown>) {
   try {
     if ((typeof window !== "undefined" && (window as any).__VEDA_DEBUG__) || localStorage.getItem("vedaDebug") === "1") {
@@ -728,13 +654,9 @@ function logNavTrace(payload: Record<string, unknown>) {
   } catch {}
 }
 
-/** A request with no reply text or event for this long is cancelled, so Veda never hangs. */
-const TURN_STALL_MS = 25_000;
-
-/** Voice conversation idle timings: listen actively -> ask once -> shut down cleanly after grace period. */
+/** Voice conversation: silence this long → "What should I do?"; the same again → shut down. */
 const VEDA_IDLE_MS = 10_000;
-const VOICE_IDLE_ASK_MS = 20_000;
-const VOICE_IDLE_SHUTDOWN_GRACE_MS = 10_000;
+
 
 const PATH_LABELS: Record<string, string> = {
   "/ai-agent-preview": "Preview",
@@ -832,6 +754,7 @@ const PATH_LABELS: Record<string, string> = {
   "/accounting/expenses/new": "New Expense",
   "/accounting/income": "Income",
   "/accounting/income/new": "New Income",
+  "/projects": "Project Vouchers",
   "/projects/organizations-sites": "Projects",
   "/projects/new": "New Project",
   "/admin": "User Management",
@@ -854,10 +777,6 @@ function catalogLabelForPath(path: string): string {
   return page ? speakableLabel(page.label) : "";
 }
 
-function labelForPath(path: string): string {
-  const clean = String(path || "").split("?")[0];
-  return PATH_LABELS[path] || PATH_LABELS[clean] || catalogLabelForPath(clean) || labelFromPath(clean) || path;
-}
 
 const SUGGESTIONS = [
   { label: "Create new invoice", icon: "📄" },
@@ -883,6 +802,11 @@ function applyVedaDocumentCache(
     : docType === "qt" ? getGetQuotationQueryKey(id)
     : docType === "do" ? getGetDeliveryOrderQueryKey(id)
     : null;
+  if (docType === "cn" || docType === "dn") {
+    // Credit / Debit Notes pages read their own query keys: refetch them so Status / Sent To update.
+    void queryClient.invalidateQueries({ queryKey: [docType === "cn" ? "credit-notes" : "debit-notes"] });
+    return;
+  }
   const listKey =
     docType === "po" ? getListPurchaseOrdersQueryKey()
     : docType === "inv" ? getListInvoicesQueryKey()
@@ -998,7 +922,6 @@ configureAssistantEmit({
     _ttsFinishedTimestamp = Date.now();
   },
 });
-const SHORT_AFFIRM_ECHO_RE = /^(?:ok|okay|yes|yeah|yep|yup|sure|ready|right|got it|listening|uh huh|mm+hm+|hmm+)[.!]?$/i;
 let _ttsTurnId = 0;
 let _activeTtsTurnId = 0;
 let _sttAbort: AbortController | null = null;
@@ -1083,12 +1006,44 @@ function stripTtsEcho(transcript: string, lastSpoken: string): string {
 
 let _activeUtterance: SpeechSynthesisUtterance | null = null;
 
-// Removed dead legacy speakBrowser() and speakGateway() — all TTS goes through emitAssistantMessage -> speakOnce -> ai-agent-voice-runtime.ts
+// Removed dead legacy speakBrowser() and speakGateway() — all TTS goes through emitAssistantMessage -> speakOnce -> veda-voice-runtime.ts
 let _gatewayAudioEl: HTMLAudioElement | null = null;
 let _ttsFetchAbort: AbortController | null = null;
 
 function readSpeechOverride(): string | null {
   try { return localStorage.getItem("vedaSpeechLang"); } catch { return null; }
+}
+
+
+/**
+ * Fast wake acknowledgment. No login name (read oddly, and heard back as a command) and no
+ * assistant name: hearing "Maya" in her own voice could wake her again.
+ */
+function wakeGreeting(_fullName?: string | null): string {
+  return "Hi! How can I help you?";
+}
+
+async function speakWakeGreeting(
+  text: string,
+  signal: AbortSignal,
+): Promise<{ interrupted: boolean; answer?: string; stop?: boolean }> {
+  _userHasInteracted = true;
+  if (typeof window !== "undefined" && window.speechSynthesis?.paused) {
+    try { window.speechSynthesis.resume(); } catch {}
+  }
+  const phrase = text || getWakeGreetingPhrase();
+  // Single speak() path; if audio locked, speak queues + shows "Tap to enable voice"
+  try {
+    // The greeting is ~1 second: don't listen over it (that is where Veda heard herself).
+    // The mic opens the moment it ends.
+    // force: calling "Veda" again a few seconds later must still get an answer, not silence.
+    return await speakAndMaybeCapture(phrase, { signal, captureAnswer: false, force: true });
+  } catch (err) {
+    if (err instanceof Error && err.message === "VOICE_LOCKED") {
+      return { interrupted: false };
+    }
+    throw err;
+  }
 }
 
 function isEchoOfAssistant(transcript: string, lastReply: string, spokenAt = _lastTtsSpokenAt): boolean {
@@ -1110,8 +1065,10 @@ function isEchoOfAssistant(transcript: string, lastReply: string, spokenAt = _la
   const r = norm(lastReply);
   if (!t) return false;
 
-  // Mic bleed: short affirmations / crumbs right after Veda finishes speaking
-  if ((_isSpeakingTts || age < 1400) && SHORT_AFFIRM_ECHO_RE.test(t)) return true;
+  // Echo of validation / guided prompts (STT often re-hears these)
+  if (/(?:that\s+)?(?:e\s*mail|email)\s+isn\s*t\s+valid/i.test(t)) return true;
+  if (/name\s+at\s+gmail\s+dot\s+com/i.test(t) && age < 6000) return true;
+  if (/say\s+it\s+again/i.test(t) && age < 6000) return true;
   if (!r) return false;
 
   if (currencyEcho(t, r)) return true;
@@ -1140,32 +1097,26 @@ function isEchoOfAssistant(transcript: string, lastReply: string, spokenAt = _la
   return overlap / tTokens.length >= 0.55;
 }
 
+const KNOWN_VEDA_ACK_RE = /^(?:ready|listening|okay,?\s*stopped|done|went\s*back|(?:hi|hey|love\s+you|thank\s+you)(?:\s+[\p{L}][\p{L}\p{M}'’-]{0,39})?[, ]+i\s*(?:'?m|am)\s+(?:here|listening)|i\s*(?:'?m|am)\s+here|sorr(?:y)?|sorry[,.]?\s*i\s+didn'?t\s+quite\s+catch)[.!?]?$/iu;
+
+function isKnownVedaEcho(text: string): boolean {
+  const t = String(text || "").trim();
+  if (!t) return true;
+  if (KNOWN_VEDA_ACK_RE.test(t)) return true;
+  const greet = getWakeGreetingPhrase();
+  if (greet && t.toLowerCase().replace(/[^a-z0-9\s]/g, "").includes(
+    greet.toLowerCase().replace(/[^a-z0-9\s]/g, "").slice(0, 12),
+  )) return true;
+  if (/(?:that\s+)?(?:e\s*mail|email)\s+isn\s*t\s+valid/i.test(t)) return true;
+  return isEchoRun(t, _lastTtsSpokenText);
+}
+
 /**
  * Singleton speak path — always goes through emitAssistantMessage / runtimeSpeakText.
  * Callers that also need a chat bubble should use emitAssistantMessage({ appendChat: true }).
  */
 let _lastSpokenKey = "";
 let _lastSpokenAtMs = 0;
-
-function stripMarkdownTablesForSpeech(text: string): string {
-  if (!text) return "";
-  const lines = text.split("\n");
-  const kept: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
-      let j = i + 2;
-      while (j < lines.length && lines[j].trim().includes("|") && !isTableSeparatorLine(lines[j])) {
-        j++;
-      }
-      i = j - 1;
-      continue;
-    }
-    if (isTableSeparatorLine(line)) continue;
-    kept.push(line.replace(/^#{1,3}\s+/, ""));
-  }
-  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
 
 async function speak(
   text: string,
@@ -1177,8 +1128,7 @@ async function speak(
     voiceTimelineMark("tts_speak_aborted_before_start");
     return;
   }
-  const speakable = stripMarkdownTablesForSpeech(text);
-  const clean = cleanForSpeech(speakCurrency(speakable || text)).slice(0, 1200);
+  const clean = humanizeForSpeech(speakCurrency(text)).slice(0, 600);
   if (!clean) return;
   const now = Date.now();
   if (!opts?.force && !opts?.messageId && clean === _lastSpokenKey && (_isSpeakingTts || now - _lastSpokenAtMs < 6000)) {
@@ -1207,12 +1157,21 @@ async function speak(
     // speakAssistant waits the echo tail before resolving — safe to open the mic UI now.
     if (!isStaleTtsTurn(turnId)) {
       _lastSpokenAtMs = Date.now();
-      _ttsFinishedTimestamp = Date.now();
       _isSpeakingTts = false;
       recordVoiceMetric({ kind: "tts_end", ms: Date.now() - t0, detail: signal?.aborted ? "aborted" : "done" });
     }
   }
 }
+
+/** Stashed barge-in command from interruptible TTS that callers did not await. */
+let _pendingBargeAnswer: string | null = null;
+
+function takePendingBargeAnswer(): string | null {
+  const v = _pendingBargeAnswer;
+  _pendingBargeAnswer = null;
+  return v;
+}
+
 
 /** Replies currently being read out sentence by sentence (so an interrupt can stop all of them). */
 const _activeSentenceSpeakers = new Set<{ stop: () => void }>();
@@ -1225,47 +1184,90 @@ function stopAllSentenceSpeakers() {
   _activeSentenceSpeakers.clear();
 }
 
-/** Sentence-coalesced streaming speaker for low-latency, gap-free voice replies. */
-function createSentenceSpeaker(signal?: AbortSignal, onInterrupt?: (command: string) => void) {
+/** Sentence-by-sentence streaming speaker for human-like low-latency voice replies. */
+function createSentenceSpeaker(
+  signal?: AbortSignal,
+  onInterrupt?: (command: string) => void,
+  // Called the moment the user is confirmed talking over her (before their sentence is finished):
+  // the turn stops its request at once so nothing more runs on the server for it.
+  onCut?: () => void,
+  // The request this reply answers (filtered out of what the listener hears).
+  ownCommand?: string,
+) {
   let buf = "";
   let queue = Promise.resolve();
   let spokeAny = false;
   let stopped = false;
+  // ONE listener for the whole reply. A new recogniser per sentence spent most of each short
+  // sentence starting up and dropped words said across sentence boundaries, so talking over
+  // Veda often did nothing and she kept speaking.
+  let spokenSoFar = "";
+  let bargeCtrl: AbortController | null = null;
+  let interruptHandled = false;
+  // Set once the user starts talking over her: resolves after what they said has been handed on.
+  let capture: Promise<void> | null = null;
+  // The user's words are being captured after a cut: stopping must not drop them.
+  let cutting = false;
+
+  const startBargeListener = () => {
+    if (bargeCtrl || !onInterrupt || !bargeInAllowed(signal)) return;
+    const ctrl = new AbortController();
+    bargeCtrl = ctrl;
+    // The turn ending stops the listener, except when the user's own barge-in cancelled it: then
+    // the listener must keep capturing their words (they are the next command).
+    signal?.addEventListener("abort", () => { if (!cutting) ctrl.abort(); }, { once: true });
+    setBargeListenerActive(true);
+    ctrl.signal.addEventListener("abort", () => setBargeListenerActive(false), { once: true });
+    let cut = false;
+    // Assigned right below, before any speech event can call the cut handler.
+    let handled: Promise<void> | null = null;
+    const plan = bargeInCutPlan();
+    const heardPromise = listenForBargeIn(() => spokenSoFar || lastSpokenForEcho(), ctrl.signal, () => {
+      // Words that are not her own: she stops talking now (no network wait).
+      cut = true;
+      cutting = true;
+      stopped = true;
+      capture = handled;
+      cancelSpeech({ bargeIn: true });
+      if (plan.cancelRequestNow) { try { onCut?.(); } catch { /* ignore */ } }
+    }, {
+      // Before she has said anything (still working on it), "okay" / "hmm" does not stop the request.
+      accept: (words) => Boolean(spokenSoFar) || worthInterruptingThinking(words),
+      ownCommand,
+    });
+    handled = heardPromise.then(async (heard) => {
+      // Listener done (interrupt captured or reply over): let the normal listener have the mic.
+      setBargeListenerActive(false);
+      // Not signal.aborted: the barge-in itself cancels the turn, and its words must still go on.
+      if (bargeInDelivery({ cut, heard, alreadyHandled: interruptHandled }) === "ignore") { cutting = false; return; }
+      interruptHandled = true;
+      const result = await interpretBargeIn(heard.trim());
+      onInterrupt(result.stop ? "stop" : result.answer || "");
+    });
+  };
+  const stopBargeListener = () => {
+    try { bargeCtrl?.abort(); } catch { /* ignore */ }
+  };
 
   const enqueue = (sentence: string) => {
-    const speakable = stripMarkdownTablesForSpeech(sentence);
-    const clean = cleanForSpeech(speakCurrency(speakable));
+    const clean = humanizeForSpeech(sentence);
     if (!clean || stopped || signal?.aborted) return;
     spokeAny = true;
-    prefetchSpeech(clean);
+    spokenSoFar = `${spokenSoFar} ${clean}`.trim().slice(-2000);
+    startBargeListener();
     queue = queue.then(async () => {
       if (stopped || signal?.aborted) return;
-      if (!onInterrupt) return speak(clean, signal);
-      const result = await speakAndMaybeCapture(clean, { signal, captureAnswer: true });
-      if (result.interrupted) {
-        stopped = true;
-        onInterrupt(result.stop ? "stop" : result.answer || "");
-      }
+      await speak(clean, signal);
     });
   };
 
   const push = (chunk: string) => {
     if (stopped || signal?.aborted || !chunk) return;
     buf += chunk;
-    // Start speaking ASAP once the first full natural clause/sentence (>= 20 chars) arrives;
-    // coalesce subsequent text until flush() (or >= 320 chars) and prefetch queued audio.
-    if (!spokeAny) {
-      const m = buf.match(/^([\s\S]{20,}?[.!?:;])(?:\s+)([\s\S]*)$/);
-      if (m) {
-        enqueue(m[1]);
-        buf = m[2] || "";
-      }
-    } else if (buf.length >= 320) {
-      const m = buf.match(/^([\s\S]{160,}?[.!?\n])(?:\s+)([\s\S]*)$/);
-      if (m) {
-        enqueue(m[1]);
-        buf = m[2] || "";
-      }
+    const match = buf.match(/^([\s\S]*?[.!?\n])(?:\s+|$)([\s\S]*)$/);
+    if (match && match[1].trim().length >= 12) {
+      enqueue(match[1]);
+      buf = match[2] || "";
     }
   };
 
@@ -1273,7 +1275,15 @@ function createSentenceSpeaker(signal?: AbortSignal, onInterrupt?: (command: str
     stopped = true;
     buf = "";
     _activeSentenceSpeakers.delete(handle);
+    // Called from the interrupt handler too: the listener has already captured what they said.
+    if (!interruptHandled && !cutting) stopBargeListener();
     cancelSpeech();
+  };
+  /** The user cut in: wait until their words are handed on (bounded), instead of dropping them. */
+  const waitForInterrupt = async (): Promise<boolean> => {
+    if (!capture) return false;
+    await Promise.race([capture, new Promise<void>((r) => setTimeout(r, ENDPOINT_CUT_OFF_MS + 8000))]);
+    return true;
   };
   const handle = { stop };
   _activeSentenceSpeakers.add(handle);
@@ -1285,23 +1295,50 @@ function createSentenceSpeaker(signal?: AbortSignal, onInterrupt?: (command: str
     }
     try {
       await queue;
+      // They talked over her: the reply is over only once their words are handed on. The listener
+      // waits for them to finish their sentence, so without this the caller read the interrupt
+      // before it existed and their words were lost (voice conversation went deaf after replies).
+      if (capture) {
+        await Promise.race([capture, new Promise<void>((r) => setTimeout(r, ENDPOINT_CUT_OFF_MS + 8000))]);
+      }
     } finally {
       _activeSentenceSpeakers.delete(handle);
+      // Reply finished: hand the mic back to the normal listener (unless an interrupt is being captured).
+      if (!stopped) stopBargeListener();
     }
     return spokeAny;
   };
 
-  return { push, flush, stop, get spokeAny() { return spokeAny; } };
+  // listenNow: open the barge-in listener while she is still working on the request.
+  return { push, flush, stop, waitForInterrupt, listenNow: startBargeListener, get spokeAny() { return spokeAny; }, get interrupting() { return cutting; } };
+}
+
+/** Her last spoken line, for telling her own voice apart from the user's while she is between sentences. */
+function lastSpokenForEcho(): string {
+  return _lastTtsSpokenText || getLastSpokenText() || "";
+}
+
+/** "voice" while a spoken turn is being sent; else "text". */
+let _turnInputMode: "voice" | "text" = "text";
+
+/** Set when the user cut her off; the next request tells the server so (veda interrupted marker). */
+let _previousInterrupted = false;
+function notePreviousInterrupted(): void { _previousInterrupted = true; }
+function takePreviousInterrupted(): boolean {
+  const v = _previousInterrupted;
+  _previousInterrupted = false;
+  return v;
 }
 
 function cancelSpeech(opts?: { bargeIn?: boolean; abortStt?: boolean }) {
+  const wasSpeaking = _isSpeakingTts || isSpeakingNow();
   if (opts?.bargeIn) {
     _activeTtsTurnId += 1; // invalidate in-flight speak() finally tails
     recordVoiceMetric({ kind: "barge_in_stop", detail: "cancelSpeech" });
   }
   runtimeCancelSpeak(opts?.bargeIn ? "barge_in" : "cancelSpeech");
   _isSpeakingTts = false;
-  _ttsFinishedTimestamp = Date.now();
+  if (wasSpeaking) _ttsFinishedTimestamp = Date.now();
   try { _ttsFetchAbort?.abort(); } catch {}
   _ttsFetchAbort = null;
   if (opts?.abortStt || opts?.bargeIn) {
@@ -1368,53 +1405,76 @@ function collapseRepeatedWords(text: string): string {
   return words.join(" ");
 }
 
+/** Tidy the transcript (spacing, words heard twice). The words are left as heard: the model
+ *  works out mishearings ("cotations", "pairol") from the screen and the conversation. */
 function normalizeVoiceTranscript(raw: string): string {
-  return collapseRepeatedWords(String(raw || "").replace(/\s+/g, " ").trim());
+  // Addresses first: spelled letters ("p r e e m") must not be collapsed as repeated words.
+  return collapseRepeatedWords(writeSpokenEmails(fixCommonSlips(String(raw || "").replace(/\s+/g, " ").trim())));
 }
 
-/** Pick the highest-confidence SpeechRecognition alternative (no domain keyword boosting). */
+const ERP_SCORE_WORDS = [
+  "quotation", "quotations", "quote", "invoice", "invoices", "purchase", "order", "orders",
+  "delivery", "customer", "vendor", "supplier", "employee", "create", "open", "form",
+  "save", "preview", "download", "veda", "new", "edit", "asset", "assets", "stock", "items",
+];
+
+/** Prefer the SpeechRecognition alternative that best matches ERP vocabulary. */
 function pickBestSpeechAlternative(result: SpeechRecognitionResult | any): { text: string; conf: number } {
-  let bestText = "";
-  let bestConf = -1;
+  const alts: Array<{ text: string; conf: number; score: number }> = [];
   const n = result?.length ?? 0;
   for (let j = 0; j < n; j++) {
     const raw = String(result[j]?.transcript || "").trim();
     if (!raw) continue;
     const text = normalizeVoiceTranscript(raw);
     const conf = typeof result[j]?.confidence === "number" ? result[j].confidence : 0;
-    if (!bestText || conf > bestConf) {
-      bestText = text;
-      bestConf = conf;
+    const lower = text.toLowerCase();
+    let score = conf * 10;
+    for (const w of ERP_SCORE_WORDS) {
+      if (lower.includes(w)) score += 1.5;
     }
+    alts.push({ text, conf, score });
   }
-  return { text: bestText, conf: Math.max(0, bestConf) };
+  if (!alts.length) return { text: "", conf: 0 };
+  alts.sort((a, b) => b.score - a.score || b.conf - a.conf);
+  return { text: alts[0].text, conf: alts[0].conf };
 }
 
-// Local audio barge-in stop/pause control while TTS playback is active
-const HARD_STOP_RE =
-  /\b(stop\s+it|stop\s+talking|quiet|cancel\s+that)\b/i;
-const HARD_STOP_ONLY_RE =
-  /^\s*(stop(\s+it)?)\s*[.!]?\s*$/i;
-
+// Only clear stop intents — do NOT match "thank you" / "done" / "close" (causes false auto-stop)
 function isStopCommand(text: string) {
-  const t = canonicalAssistantText(String(text || "")).trim();
-  if (!t) return false;
-  return HARD_STOP_ONLY_RE.test(t) || HARD_STOP_RE.test(t);
+  return matchVoiceControl(text, ["stop"]) === "stop";
 }
 
-/** Ignore empty audio or pure filler sounds so legitimate user utterances reach the AI model. */
+function isPauseCommand(text: string) {
+  return matchVoiceControl(text, ["pause"]) === "pause";
+}
+
+function isShutdownCommand(text: string): boolean {
+  return matchVoiceControl(text, ["shutdown"]) === "shutdown";
+}
+
+/** Ignore empty / filler / wake-only — never drop real short answers (names, IT, HR, phones). */
 function isLikelyNoise(text: string): boolean {
   const t = String(text || "").trim().toLowerCase();
   if (!t) return true;
+  if (isStopCommand(t)) return false;
+  if (/^(close|cancel|exit|dismiss|save|preview|download)$/i.test(t)) return false;
+  // Digits, emails, yes/no, currencies, common form answers are always real
   if (/\d/.test(t) || /@/.test(t)) return false;
+  if (/^(yes|yeah|yep|yup|ok|okay|sure|no|nope|nah|skip|later|none|sgd|usd|eur|inr|myr|gbp|active|singapore|foreigner|pr)$/i.test(t)) return false;
   const words = t.split(/\s+/).filter(Boolean);
-  if (isWakeOnlyUtterance(t)) return true;
-  if (words.length === 1 && /^(um|uh|ah|oh|hmm|ha|eh)$/i.test(words[0])) return true;
+  // Wake word alone (or repeated) is never a field answer
+  if (isWakeOnlyUtterance(t) || words.every(w => /^(veda|veeda|vida|vita|veta|veja|beda|vetta|weda|weeder|veeder|vader|feder|vedha|veyda|veida|beeda|bheda|hey)$/i.test(w))) {
+    return true;
+  }
+  // Pure filler tokens only
+  if (words.length === 1 && /^(um|uh|ah|oh|hmm|ha|la|na|aa|ee|the|a|an|so|and|then|please|hey|hi)$/i.test(words[0])) return true;
   if (t.replace(/\s+/g, "").length < 2) return true;
+  // After stripping wake/filler, nothing left → noise
+  if (!sanitizeGuidedAnswer(t)) return true;
   return false;
 }
 
-const PAUSE_RE = /^(?:wait|hold\s+on|hang\s+on|one\s+(?:sec|second|moment)|excuse\s+me|sorry)\b[.!?\s]*$/i;
+
 
 /**
  * Is this transcript Veda hearing herself? Only right after (or while) she speaks, and only when it
@@ -1468,29 +1528,124 @@ function bargeInWords(transcript: string, spoken: string): string {
   const t = norm(transcript);
   const r = norm(spoken);
   if (!t) return "";
-  const shortCommand = isStopCommand(t) || PAUSE_RE.test(canonicalAssistantText(t));
+  const shortCommand = isShutdownCommand(t) || isStopCommand(t) || isPauseCommand(t) || matchVoiceControl(t, ["interrupt"]) === "interrupt";
   if (shortCommand) return (" " + r + " ").includes(" " + t + " ") ? "" : t;
-  // Echo of her own voice comes back as a continuous piece of what she is saying.
-  // A question that merely reuses her words ("how many employees are active") is the user.
-  if (longestSharedRun(t, r) >= Math.max(2, Math.ceil(t.split(/\s+/).length * 0.6))) return "";
-  if (t === r || (t.length >= 6 && r.includes(t))) return "";
+  if ((" " + r + " ").includes(" " + t + " ")) return "";
   const spokenWords = new Set(r.split(/\s+/).filter(Boolean));
-  const words = t.split(/\s+/).filter(Boolean);
+  const heardWords = t.split(/\s+/).filter(Boolean);
+  const words = [...heardWords];
   while (words.length && spokenWords.has(words[0])) words.shift();
+  // Commands often repeat the account or record name just spoken by Veda.
+  if (words.length >= 2 && /^(?:add|create|open|expand|collapse|pick|choose|select|click|press|tap|show|new|make|record|edit|change|update|rename|search|find|go|close|delete|remove|print|download|email|send|submit)$/.test(words[0])) {
+    return words.join(" ");
+  }
+  if (longestSharedRun(t, r) >= Math.max(2, Math.ceil(heardWords.length * 0.6))) return "";
   const fresh = words.filter(w => !spokenWords.has(w) && ![...spokenWords].some(sw => sw.length >= 3 && sw.includes(w)));
   if (!fresh.length) return "";
-  // One word during playback counts only when it is a local audio stop control.
+  // One word only counts when it is a real short reply. A single odd word is usually Veda's own
+  // voice misheard ("Madhu" → "Matthew") and must never cut her off.
   if (fresh.length === 1) {
-    if (isStopCommand(fresh[0]) && words.length <= 2) return words.join(" ");
+    if (/^(?:yes|yeah|yep|no|nope|ok|okay|stop|wait|cancel|next|skip|save|hello|veda|sorry|pause|quiet|enough|hold|thanks)$/.test(canonicalAssistantText(fresh[0]))
+      && words.length <= 2) return words.join(" ");
     return "";
   }
   if (fresh.length >= 2 && fresh.length / Math.max(words.length, 1) >= 0.4) return words.join(" ");
   return "";
 }
 
-/** Listen while Veda speaks. Local VAD cuts TTS immediately; STT captures the utterance. */
-function listenForBargeIn(spoken: string, signal: AbortSignal, onCut: () => void): Promise<string> {
+/** Pause every way she may be talking (runtime audio, this panel's audio, device voice). */
+function holdAllSpeech(): boolean {
+  let held = holdSpeakForBargeIn();
+  try { if (_gatewayAudioEl && !_gatewayAudioEl.paused) { _gatewayAudioEl.pause(); held = true; } } catch { /* ignore */ }
+  return held;
+}
+function resumeAllSpeech(): void {
+  resumeHeldSpeak();
+  try { if (_gatewayAudioEl?.paused && _gatewayAudioEl.src) void _gatewayAudioEl.play().catch(() => { /* ignore */ }); } catch { /* ignore */ }
+}
+
+/**
+ * Speech energy on the (echo-cancelled) mic while she talks: pause her within a frame.
+ * Returns a stop function. Does nothing where Web Audio or the mic stream is unavailable
+ * (speech-to-text still cuts her off then, a little later).
+ */
+/** What the energy meter saw: is it running, and when did it last hear sustained speech. */
+type BargeInMeter = { active: boolean; lastOnsetAt: number };
+
+function watchBargeInEnergy(gate: BargeInGate, signal: AbortSignal, onHold: () => void, onResume: () => void, meter?: BargeInMeter): () => void {
+  let stopped = false;
+  let raf = 0;
+  let ctx: AudioContext | null = null;
+  let acquired = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (raf) cancelAnimationFrame(raf);
+    try { void ctx?.close(); } catch { /* ignore */ }
+    if (acquired) releaseSharedMic();
+  };
+  const run = (stream: MediaStream) => {
+    if (stopped || signal.aborted) { stop(); return; }
+    try {
+      const AC = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.2;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      const startedAt = Date.now();
+      let vad = newBargeInVadState();
+      if (meter) meter.active = true;
+      const tick = () => {
+        if (stopped || signal.aborted) return;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
+        const now = Date.now();
+        const r = evaluateBargeInFrame(vad, Math.sqrt(sum / data.length), now, startedAt);
+        vad = r.state;
+        if (r.onset && meter) meter.lastOnsetAt = now;
+        if (r.onset && gate.onset(now, isSpeakingNow() || _isSpeakingTts) === "hold") onHold();
+        if (gate.tick(now) === "resume") onResume();
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    } catch { /* no Web Audio: STT path only */ }
+  };
+  const shared = getSharedMicStream();
+  if (shared) run(shared);
+  else if (typeof navigator !== "undefined" && "mediaDevices" in navigator && typeof navigator.mediaDevices?.getUserMedia === "function") {
+    void acquireSharedMic().then((s) => { acquired = true; run(s); }).catch(() => { /* STT path only */ });
+  }
+  return stop;
+}
+
+/**
+ * Listen while Veda speaks (or works on a request). Speech energy pauses her at once; she stops
+ * for good when speech-to-text hears words that are not her own; otherwise she resumes.
+ * accept: extra filter for the words (e.g. "okay" while she is thinking does not stop the request).
+ */
+function listenForBargeIn(
+  spokenText: string | (() => string),
+  signal: AbortSignal,
+  onCut: () => void,
+  opts?: {
+    accept?: (words: string) => boolean;
+    // The request the user just sent: the listener that opens while she works re-hears its end.
+    ownCommand?: string;
+  },
+): Promise<string> {
+  const spokenNow = () => (typeof spokenText === "function" ? spokenText() : spokenText);
   return new Promise(resolve => {
+    const gate = new BargeInGate();
+    const listenStartedAt = Date.now();
+    const meter: BargeInMeter = { active: false, lastOnsetAt: 0 };
+    const stopEnergy = watchBargeInEnergy(gate, signal,
+      () => { if (holdAllSpeech()) logEchoDebug("barge-in hold", {}); },
+      () => { logEchoDebug("barge-in resume (not the user)", {}); resumeAllSpeech(); },
+      meter);
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     let rec: any = null;
     let heard = "";
@@ -1498,66 +1653,42 @@ function listenForBargeIn(spoken: string, signal: AbortSignal, onCut: () => void
     let settle: ReturnType<typeof setTimeout> | undefined;
     let maxWait: ReturnType<typeof setTimeout> | undefined;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
-    let vad: { stop: () => void } | null = null;
-    let micOwned = false;
+    let finished = false;
+    let lastWordsAt = 0;
+    // The user may still be talking: wait for their pause, not the first word.
+    // Adaptive: a finished-sounding sentence ends sooner than one that trails off ("open the").
+    const pauseMs = () => adaptiveEndpointMs(heard);
+    const maxCheck = () => {
+      if (heard && Date.now() - lastWordsAt < pauseMs()) maxWait = setTimeout(maxCheck, pauseMs());
+      else finish();
+    };
     const fireCut = (reason: string) => {
       if (cutFired || signal.aborted) return;
       cutFired = true;
+      gate.words();
       logEchoDebug("barge-in cut", { reason });
       onCut();
-      if (!maxWait) maxWait = setTimeout(finish, 8000);
+      if (!maxWait) maxWait = setTimeout(maxCheck, Math.max(2500, pauseMs() * 2));
     };
     const release = () => {
       clearTimeout(startTimer); clearTimeout(settle); clearTimeout(maxWait);
-      try { vad?.stop(); } catch {}
-      vad = null;
+      // Paused on a sound that never became words: carry on speaking.
+      if (gate.isHeld && !cutFired && !signal.aborted) resumeAllSpeech();
+      stopEnergy();
       if (rec && _activeSpeechRec === rec) killSpeechMic();
-      if (micOwned) {
-        releaseSharedMic();
-        micOwned = false;
-      }
     };
-    const finish = () => { release(); resolve(heard); };
-    signal.addEventListener("abort", () => { release(); resolve(heard); }, { once: true });
-
-    // Local VAD on shared mic — kept warm only; STT bargeInWords triggers the cut so speaker TTS never self-aborts.
-    void (async () => {
-      try {
-        const stream = await acquireSharedMic();
-        micOwned = true;
-        if (signal.aborted) {
-          releaseSharedMic();
-          micOwned = false;
-          return;
-        }
-        const cfg = vadConfigForSensitivity();
-        vad = startLocalVad(stream, {
-          echoGuardFrom: Date.now(),
-          config: { ...cfg, onsetHoldMs: Math.max(120, cfg.onsetHoldMs) },
-          onSpeech: () => {
-            logEchoDebug("barge-in vad energy detected");
-            fireCut("vad");
-          },
-        });
-      } catch {
-        // VAD optional — SR path still works
-      }
-    })();
-
-    if (!SR) {
-      // No browser SR: wait for VAD cut then whisper briefly
-      startTimer = setTimeout(() => {
-        if (signal.aborted) return finish();
-        if (!cutFired) {
-          // Still allow whisper fallback listen without cutting if user never spoke
-          finish();
-        }
-      }, 30_000);
-      return;
-    }
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      signal.removeEventListener("abort", finish);
+      release();
+      resolve(heard);
+    };
+    if (!SR || signal.aborted) { stopEnergy(); return finish(); }
+    signal.addEventListener("abort", finish, { once: true });
 
     const start = () => {
-      if (signal.aborted) return;
+      if (signal.aborted || finished) return;
       rec = new SR();
       rec.continuous = true;
       rec.interimResults = true;
@@ -1570,25 +1701,47 @@ function listenForBargeIn(spoken: string, signal: AbortSignal, onCut: () => void
           text += (evt.results[i][0]?.transcript || "") + " ";
           if (!evt.results[i].isFinal) final = false;
         }
-        const words = bargeInWords(normalizeVoiceTranscript(text), spoken);
+        const raw = normalizeVoiceTranscript(text);
+        // Her own reply coming back through the speaker is never an interruption.
+        if (isLikelyEcho(raw, spokenNow())) return;
+        // Any line she said in the last seconds (a notice, the previous reply) coming back.
+        if (isRepeatOfRecentSpeech(raw) || isPieceOfRecentSpeech(raw)) return;
+        // The end of their own request, heard again by a listener that just opened.
+        if (!heard && opts?.ownCommand && repeatsOwnCommand(raw, opts.ownCommand)) return;
+        const words = bargeInWords(raw, spokenNow());
         if (!words) return;
+        // Words alone never cut her off: the mic must have heard someone talk (250 ms of speech
+        // energy since the listener opened). Otherwise it is her voice, a speaker click, or noise.
+        if (!heard && !sttCutAllowed({ energyActive: meter.active, lastOnsetAt: meter.lastOnsetAt, now: Date.now(), startedAt: listenStartedAt })) {
+          logEchoDebug("barge-in words ignored: no sustained speech", { words });
+          return;
+        }
+        if (!heard && opts?.accept && !opts.accept(words)) return;
+        if (heard === words && !final) return;
+        // Words that are not her own: stop her now.
         if (!heard) {
           logEchoDebug("barge-in", { words });
           fireCut("stt");
         }
         heard = words;
+        lastWordsAt = Date.now();
         clearTimeout(settle);
-        settle = setTimeout(finish, final ? 280 : 900);
+        // Stop/pause act at once; anything else waits for the user's own pause.
+        settle = setTimeout(finish, isPauseCommand(words) || isStopCommand(words) ? 150 : adaptiveEndpointMs(words));
       };
-      rec.onerror = () => {};
+      rec.onerror = (event: { error?: string }) => {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") finish();
+      };
       rec.onend = () => {
         if (_activeSpeechRec === rec) _activeSpeechRec = null;
         if (heard) finish();
-        else if (!signal.aborted) setTimeout(start, 40);
+        else if (!signal.aborted && !finished) startTimer = setTimeout(start, 40);
       };
-      try { rec.start(); } catch { if (_activeSpeechRec === rec) _activeSpeechRec = null; }
+      try { rec.start(); } catch {
+        if (_activeSpeechRec === rec) _activeSpeechRec = null;
+        startTimer = setTimeout(start, 80);
+      }
     };
-    // Start SR immediately (0ms) so the opening words of an interruption aren't lost.
     start();
   });
 }
@@ -1598,15 +1751,41 @@ function listenForBargeIn(spoken: string, signal: AbortSignal, onCut: () => void
  * anything that matches what Veda is saying.
  * Disable with localStorage vedaBargeIn=0.
  */
+/** May the user talk over Veda right now? (company "Allow interruptions", browser support, opt-out). */
+function bargeInAllowed(signal?: AbortSignal): boolean {
+  if (typeof window === "undefined" || signal?.aborted) return false;
+  if (window.localStorage?.getItem("vedaBargeIn") === "0") return false;
+  return getAssistantIdentity().allowInterruptions
+    && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+}
+
+/** What the user said over Veda: end the conversation, just hush, or a new command. */
+async function interpretBargeIn(heard: string): Promise<{ interrupted: true; stop?: boolean; answer?: string }> {
+  if (isShutdownCommand(heard)) {
+    logVoiceControl("shutdown", heard);
+    window.dispatchEvent(new Event("veda:shutdown"));
+    return { interrupted: true, stop: true };
+  }
+  // Like Google: "stop / wait / no / quiet" while she talks = stop talking and keep listening.
+  // Only a clear goodbye ends the conversation.
+  // Leading assistant name (whatever the company calls her) is not part of the command.
+  const lead = matchAssistantWake(heard);
+  const bare = (lead.hit ? (lead.followOn || "") : heard).trim();
+  const isEnd = /^(?:stop\s+listening|go\s+to\s+sleep|good\s*bye|bye(?:\s+bye)?|that'?s\s+(?:all|it)|end\s+(?:the\s+)?(?:conversation|chat)|exit)[.!]?$/i.test(bare);
+  const isHush = /^(?:stop(?:\s+(?:it|talking|speaking|please|now))?|ok(?:ay)?\s+stop|wait|hold\s+on|hang\s+on|one\s+(?:sec|second|moment)|quiet|be\s+quiet|shut\s+up|enough|no(?:[,\s]+no)*|cancel|never\s*mind|pause|excuse\s+me|sorry)[.!]?$/i.test(bare);
+  if (isEnd) return { interrupted: true, stop: true };
+  if (isHush || !bare) {
+    voiceTimelineMark("user_interrupt", { via: "voice_hush", text: heard.slice(0, 40) });
+    return { interrupted: true };
+  }
+  return { interrupted: true, answer: heard };
+}
+
 async function speakAndMaybeCapture(
   text: string,
   opts?: { signal?: AbortSignal; captureAnswer?: boolean; fast?: boolean; force?: boolean },
 ): Promise<{ interrupted: boolean; stop?: boolean; answer?: string }> {
-  const bargeDisabled = typeof window !== "undefined" && window.localStorage?.getItem("vedaBargeIn") === "0";
-  // Company setting "Allow interruptions" off: she finishes every sentence.
-  const canBarge = Boolean(opts?.captureAnswer) && !bargeDisabled && !opts?.signal?.aborted
-    && getAssistantIdentity().allowInterruptions
-    && typeof window !== "undefined" && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const canBarge = Boolean(opts?.captureAnswer) && bargeInAllowed(opts?.signal);
 
   if (!canBarge) {
     await speak(text, opts?.signal, "other", { force: opts?.force });
@@ -1630,46 +1809,153 @@ async function speakAndMaybeCapture(
       cancelSpeech({ bargeIn: true });
       ttsCtrl.abort();
     });
-  }, 120);
+  }, 40);
 
+  let heard = "";
   try {
     await speak(text, ttsCtrl.signal, "other", { force: opts?.force });
+    if (cut) heard = (await bargePromise).trim();
+    else bargeCtrl.abort();
   } finally {
     clearTimeout(graceTimer);
+    bargeCtrl.abort();
     opts?.signal?.removeEventListener("abort", onParentAbort);
   }
-
-  if (!cut) {
-    bargeCtrl.abort();
-    return { interrupted: false };
-  }
-
-  const heard = (await bargePromise).trim();
-  // Like Google: "stop / wait / no / quiet" while she talks = stop talking and keep listening.
-  // Only a clear goodbye ends the conversation.
-  // Leading assistant name (whatever the company calls her) is not part of the command.
-  const lead = matchAssistantWake(heard);
-  const bare = (lead.hit ? (lead.followOn || "") : heard).trim();
-  const isEnd = /^(?:stop\s+listening|go\s+to\s+sleep|good\s*bye|bye(?:\s+bye)?|end\s+(?:the\s+)?(?:conversation|chat))[.!]?$/i.test(bare);
-  const isHush = /^(?:stop(?:\s+(?:it|talking|speaking))?|quiet|be\s+quiet|mute)[.!]?$/i.test(bare);
-  if (isEnd) return { interrupted: true, stop: true };
-  if (isHush || !bare) {
-    voiceTimelineMark("user_interrupt", { via: "voice_hush", text: heard.slice(0, 40) });
-    return { interrupted: true };
-  }
-  // Personal / restricted voice access: a command said over her goes through the same speaker
-  // check as the wake listener; an unknown voice only gets her to stop talking.
-  if (getAssistantIdentity().voiceAccessMode !== "standard" && !(await assertSpeakerForVoice())) {
-    voiceTimelineMark("transcript_dropped", { reason: "speaker_not_verified", via: "barge_in" });
-    return { interrupted: true };
-  }
-  return { interrupted: true, answer: heard };
+  if (!cut || opts?.signal?.aborted) return { interrupted: cut };
+  return interpretBargeIn(heard);
 }
+
+
+const AI_UNREACHABLE = "I can't reach the AI right now.";
+
+
+
 
 /** The record the panel has in focus, sent with each chat turn (the server re-verifies it). */
 let _focusRecordForServer: () => { entity: string; id: number; name: string } | null = () => null;
 
+
 // ── SSE stream ────────────────────────────────────────────────────────────────
+/** UI events after which the screen may look different: the server is told what it now shows. */
+/** Longest wait for a newly opened page to finish loading its data before it is reported. */
+const POST_NAV_SETTLE_MS = 2000;
+
+const SCREEN_CHANGING_EVENTS = new Set([
+  "navigate", "open_form", "open_directory_form", "go_back", "close_dialog", "cancel_form",
+  "ui_click", "fill_form", "form_action", "open_record", "page_action",
+]);
+
+/** Labels of the enabled buttons in the open dialog, else the page (not the Veda panel). */
+function visibleButtonLabels(): string[] {
+  if (typeof document === "undefined") return [];
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'));
+  const root = dialogs[dialogs.length - 1] || document.querySelector("main") || document.body;
+  const seen = new Set<string>();
+  for (const b of Array.from(root.querySelectorAll<HTMLElement>('button, [role="button"], a[role="tab"], [role="tab"]'))) {
+    if ((b as HTMLButtonElement).disabled || b.closest("[data-veda-panel]")) continue;
+    if (!b.offsetParent && b.getClientRects().length === 0) continue;
+    const label = (b.getAttribute("aria-label") || b.innerText || "").replace(/\s+/g, " ").trim();
+    if (label && label.length <= 40) seen.add(label);
+    if (seen.size >= 30) break;
+  }
+  return [...seen];
+}
+
+/**
+ * The tabs the user can see ("Email", "AI Assistant" on Settings), sent with every message: "open AI
+ * Assistant" there means that tab, and the server can switch to it at once.
+ */
+function visibleTabLabels(): string[] {
+  if (typeof document === "undefined") return [];
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'));
+  const root = dialogs[dialogs.length - 1] || document.querySelector("main") || document.body;
+  const seen = new Set<string>();
+  for (const t of Array.from(root.querySelectorAll<HTMLElement>('[role="tab"]'))) {
+    if (t.closest("[data-veda-panel]") || t.getAttribute("aria-disabled") === "true") continue;
+    if (!t.offsetParent && t.getClientRects().length === 0) continue;
+    const label = (t.getAttribute("aria-label") || t.innerText || "").replace(/\s+/g, " ").trim();
+    if (label && label.length <= 40) seen.add(label);
+    if (seen.size >= 30) break;
+  }
+  return [...seen];
+}
+
+/** Toasts on screen now (Radix or Sonner), never Veda's own panel. */
+function visibleToasts(): Array<{ text: string; error?: boolean }> {
+  if (typeof document === "undefined") return [];
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-sonner-toast], li[role="status"][data-state="open"], [data-radix-toast-viewport] li[data-state="open"]'))
+    .filter((el) => !el.closest("[data-veda-panel]"))
+    .map((el) => ({
+      text: String(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160),
+      error: el.getAttribute("data-type") === "error" || /\bdestructive\b/.test(el.className || ""),
+    }))
+    .filter((t, i, all) => t.text && all.findIndex((x) => x.text === t.text) === i);
+}
+
+/**
+ * After Save is clicked: watch until the save shows its result (form closed, moved off the create
+ * screen, a success or error message) or SAVE_CHECK_MAX_MS passes. A form still open is reported
+ * as NOT saved, with what blocks it (errors shown, required fields still empty).
+ */
+async function waitForSaveResult(before: { path: string; dialog: string | null; formOpen: boolean }) {
+  const end = Date.now() + SAVE_CHECK_MAX_MS;
+  const seen = new Map<string, { text: string; error?: boolean }>();
+  let after = describeScreen();
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 250));
+    after = describeScreen();
+    for (const t of visibleToasts()) seen.set(t.text, t);
+    const quick = judgeSave({ before, after, toasts: [...seen.values()], fieldErrors: after.fieldErrors });
+    if (quick.saved || quick.blockers?.length || Date.now() >= end) break;
+  }
+  const emptyRequired = after.formOpen
+    ? scanVisibleFormFields().filter((f) => f.required && !String(f.value ?? "").trim()).map((f) => f.label || f.name).slice(0, 12)
+    : [];
+  return judgeSave({ before, after, toasts: [...seen.values()], fieldErrors: after.fieldErrors, emptyRequired });
+}
+
+function reportScreenAfter(eventType: string, action?: string) {
+  const startedAt = Date.now();
+  // Save: look before the click lands, then wait for the result (not just a settled screen).
+  const saving = eventType === "form_action" && action === "save";
+  const before = saving ? describeScreen() : null;
+  const saveCheckP = before ? waitForSaveResult(before).catch(() => null) : Promise.resolve(null);
+  // A fill opens dropdowns one by one: report the screen once it has finished, with what did not take.
+  const filling = eventType === "fill_form" ? waitForVedaFormFill() : Promise.resolve();
+  // A page change loads its data after the heading shows: give it up to POST_NAV_SETTLE_MS.
+  const maxMs = eventType === "navigate" || eventType === "go_back" || eventType === "open_record" ? POST_NAV_SETTLE_MS : 1800;
+  const send = (screen: Awaited<ReturnType<typeof settledScreen>>, saveCheck: Awaited<typeof saveCheckP>) => {
+    const fillProblems = eventType === "fill_form" ? recentFillProblems(startedAt) : [];
+    // The fields (with their current values and choices) and buttons the user can see: the model
+    // reads these to decide its next step instead of code guessing it.
+    const fields = scanVisibleFormFields().map((f) => ({
+      key: f.name, label: f.label, type: f.type, value: f.value ?? "",
+      ...(f.options?.length ? { options: f.options } : {}),
+      ...(f.required ? { required: true } : {}),
+    }));
+    // A list page's table (headings and rows), so "open Employers and read it" works in one request.
+    const table = collectVisibleScreenContext(window.location.pathname);
+    postVedaUiAck({
+      action: "screen", ok: true, after: eventType, at: Date.now(),
+      screen: {
+        ...screen,
+        ...(fields.length ? { fields } : {}),
+        ...(table?.visibleRows?.length ? { table: { columns: table.columns || [], rows: table.visibleRows.slice(0, 30) } } : {}),
+        buttons: visibleButtonLabels(),
+        ...(fillProblems.length ? { fillProblems } : {}),
+        ...(saveCheck ? { saveCheck } : {}),
+      },
+    });
+  };
+  void filling.then(() => saveCheckP).then(async (saveCheck) => {
+    const screen = await settledScreen(maxMs);
+    send(screen, saveCheck);
+    // Still loading at the limit: report again once it has finished, so the server's second look
+    // (getScreenState) reads the numbers instead of the empty cards.
+    if (screen.loading) send(await settledScreen(POST_NAV_SETTLE_MS), saveCheck);
+  }).catch(() => { /* non-fatal: the server then says the screen was not confirmed */ });
+}
+
 function postVedaUiAck(payload: Record<string, unknown>) {
   try {
     let agentSessionId = "";
@@ -1689,48 +1975,48 @@ async function waitForClientPath(expected: string, timeoutMs = 2200): Promise<bo
   while (Date.now() - start < timeoutMs) {
     const here = window.location.pathname + window.location.search;
     if (here === expected || here.startsWith(want)) return true;
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 80));
   }
   return false;
 }
 
+/**
+ * A step she has finished while she is still writing her reply ("Opened Organizations & Sites"):
+ * shown in place of "Thinking…" so the page and the chat agree. For a page, its heading once it
+ * has rendered.
+ */
+function announceStepDone(text: string | null, path?: string): void {
+  const send = (t: string) => window.dispatchEvent(new CustomEvent("veda:step-done", { detail: { text: t } }));
+  if (text) { send(text); return; }
+  void (async () => {
+    if (path) await waitForClientPath(path);
+    const screen = await settledScreen(1200, 200);
+    send(screen.title ? `Opened ${screen.title}` : "Opened the page");
+  })();
+}
+
 const _processedSseTurnIds = new Set<string>();
-const _processedSseEventIds = new Set<string>();
+
+/** No data from the server for this long: the turn ends with a message instead of hanging. */
+const STREAM_IDLE_MS = 200_000;
 
 async function streamChat(
-  messages: { role: string; content: string; toolCalls?: string[] }[],
+  messages: { role: string; content: string }[],
   memory: string[],
   onText: (c: string) => void,
-  onTool: (n: string) => void,
-  onNav: (path: string, prefill: any, reason: string, key?: string) => boolean | Promise<boolean> | void,
+  onTool: (n: string, label?: string) => void,
+  onNav: (path: string, prefill: any, reason: string, key?: string) => void,
   signal: AbortSignal,
-  onFill?: (fields: Record<string, any>) => any,
-  onFormAction?: (action: "save" | "preview" | "download") => boolean | void,
+  onFill?: (fields: Record<string, any>) => void,
+  onFormAction?: (action: "save" | "preview" | "download") => void,
   onDocumentUpdated?: (payload: { docType: string; id: number; fields?: Record<string, any>; document?: any }) => void,
   onEmail?: (docType: string, id: number, recipients: string[], docNumber?: string) => void,
   currentPath?: string,
   selectedCompanyId?: number | null,
-  onUiEvent?: (ev: {
-    type: string;
-    direction?: string;
-    path?: string;
-    entity?: string;
-    label?: string;
-    confirmedDiscard?: boolean;
-    query?: string;
-    status?: string;
-    clear?: boolean;
-    field?: string;
-    value?: string;
-    item?: Record<string, unknown>;
-    index?: number;
-    description?: string;
-  }) => void,
+  onUiEvent?: (ev: { type: string; direction?: string; target?: string; path?: string; entity?: string; label?: string }) => void,
   onRecordEvent?: (ev: { type: string; entity?: string; matches?: any[]; record?: any; id?: number; mode?: VedaRecordMode; name?: string; path?: string; label?: string }) => void,
   onOrchEvent?: (ev: { type: string; [k: string]: unknown }) => void,
-  onTextDelta?: (delta: string) => void,
-  onPendingAction?: (action: PendingActionUI) => void,
-) {
+): Promise<"superseded" | void> {
   const formSnapshot = typeof document !== "undefined" ? collectFormSnapshot(currentPath || undefined) : null;
   const fields = formSnapshot?.fields?.length
     ? formSnapshot.fields
@@ -1742,7 +2028,7 @@ async function streamChat(
       isDirty: Boolean(formSnapshot?.isDirty),
     }
     : undefined;
-  const screenContext = typeof document !== "undefined" ? collectRichScreenContext(currentPath || "") : null;
+  const screenContext = typeof document !== "undefined" ? collectVisibleScreenContext(currentPath || "") : null;
   const dashboard = document.querySelector<HTMLElement>("[data-dashboard-company]")?.dataset;
   const dashboardRange = dashboard ? {companyId:Number(dashboard.dashboardCompany),
     from:dashboard.dashboardFrom,to:dashboard.dashboardTo} : undefined;
@@ -1755,127 +2041,109 @@ async function streamChat(
     }
   } catch { agentSessionId = `ui-${Date.now()}`; }
   const requestId = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const traceId = getActiveVoiceTraceId();
-  markVoicePerfEvent("chat_req");
   const r = await fetch(`${BASE}/api/agent/chat`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Request-Id": requestId, "X-Trace-Id": traceId },
+    method: "POST", headers: { "Content-Type": "application/json", "X-Request-Id": requestId },
     credentials: "include",
     body: JSON.stringify({
       messages, memory, currentPath, selectedCompanyId, formContext, formSnapshot, screenContext, dashboardRange,
-      agentSessionId, requestId, traceId,
+      // What this page offers (Import / Export / Print / Email), so "import" acts on this page.
+      pageActions: typeof document !== "undefined" ? visiblePageActions() : [],
+      // Sections the page adds rows to (Create Payroll "Earnings"), and a dropdown open now.
+      pageSections: typeof document !== "undefined" ? visibleSections() : [],
+      openMenu: typeof document !== "undefined" ? openMenu() : null,
+      agentSessionId, requestId,
+      // The user cut off her last reply: she answers the new message directly.
+      previousInterrupted: takePreviousInterrupted(),
+      inputMode: _turnInputMode,
       pageCatalog: pageCatalogForServer(),
+      // Tabs and buttons on screen now, so a name on screen is read as that control.
+      screenControls: { tabs: visibleTabLabels(), buttons: visibleButtonLabels() },
       focusRecord: _focusRecordForServer(),
     }),
     signal,
   });
-  if (!r.ok) {
-    const errJson = await r.json().catch(() => ({} as { error?: string; message?: string }));
-    throw new Error(errJson?.error || errJson?.message || `AI request failed (HTTP ${r.status}).`);
-  }
+  if (!r.ok) { await r.json().catch(() => ({})); throw new Error("SOFT_RECOVER"); }
   const reader = r.body!.getReader();
   const dec = new TextDecoder();
   let buf = "";
+  // A form the assistant submitted is saved by the page; refetch once the turn is over.
+  let submittedForm = false;
+  const refreshIfSubmitted = () => {
+    if (submittedForm) window.dispatchEvent(new CustomEvent("veda:data-changed", { detail: { tool: "submitCurrentForm" } }));
+  };
+  // Never wait forever (server stuck, connection half-open): after STREAM_IDLE_MS with no real
+  // event (the server's ": ping" keep-alives do not count) the turn ends with a clear message.
+  let lastEventAt = Date.now();
+  const readWithIdleLimit = () => new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      try { void reader.cancel(); } catch { /* ignore */ }
+      reject(new Error("STREAM_STALLED"));
+    }, Math.max(1000, STREAM_IDLE_MS - (Date.now() - lastEventAt)));
+    reader.read().then((r) => { clearTimeout(timer); resolve(r); }, (e) => { clearTimeout(timer); reject(e); });
+  });
   while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done, value } = await readWithIdleLimit();
+    if (done) { refreshIfSubmitted(); break; }
     buf += dec.decode(value, { stream: true });
     const lines = buf.split("\n"); buf = lines.pop() ?? "";
     for (const line of lines) {
+      // Cancelled (the user talked over her): nothing more from this turn may touch the screen.
+      if (signal.aborted) { refreshIfSubmitted(); return; }
       if (!line.startsWith("data: ")) continue;
+      lastEventAt = Date.now();
       try {
         const ev = JSON.parse(line.slice(6));
         const evTurnId = ev.turnId ? String(ev.turnId) : "";
-        const evId = ev.eventId ? String(ev.eventId) : "";
         if (evTurnId && _processedSseTurnIds.has(evTurnId)) continue;
-        if (evId) {
-          if (_processedSseEventIds.has(evId)) continue;
-          _processedSseEventIds.add(evId);
-          if (_processedSseEventIds.size > 1000) {
-            const firstEv = _processedSseEventIds.values().next().value;
-            if (firstEv) _processedSseEventIds.delete(firstEv);
-          }
-        }
         if (ev.type === "done" || ev.type === "final") {
           const dedupKey = evTurnId || requestId;
           if (_processedSseTurnIds.size > 200) _processedSseTurnIds.clear();
           _processedSseTurnIds.add(dedupKey);
+          refreshIfSubmitted();
           return;
         }
-        if (ev.type === "text_delta" && ev.delta) {
-          markVoicePerfEvent("first_token");
-          onTextDelta?.(String(ev.delta));
-        }
+        // A newer message from this user took over on the server: this turn ends with no reply.
+        if (ev.type === "superseded") { refreshIfSubmitted(); return "superseded"; }
+        // The same words were just sent from this session: the first request answers this.
+        if (ev.type === "duplicate") { refreshIfSubmitted(); return "superseded"; }
         if (ev.type === "text" && ev.content) onText(ev.content);
-        if (ev.type === "tool_call" && ev.name) onTool(ev.name);
-        if (ev.type === "pending_action" && ev.action) onPendingAction?.(ev.action as PendingActionUI);
+        if (ev.type === "tool_call" && ev.name) {
+          onTool(ev.name, typeof ev.label === "string" ? ev.label : undefined);
+          if (ev.name === "submitCurrentForm") submittedForm = true;
+          // Organizations & Sites page refreshes its lists (it listens for this).
+          if (ev.name === "updateOrganization" || ev.name === "updateSite" || ev.name === "updateSiteLevel") {
+            window.dispatchEvent(new CustomEvent("veda:organizations-changed"));
+          }
+        }
+        // The assistant saved, created or deleted something: pages refetch what they show.
+        if (ev.type === "data_changed") window.dispatchEvent(new CustomEvent("veda:data-changed", { detail: { tool: ev.tool } }));
         if (ev.type === "plan" || ev.type === "progress" || ev.type === "verify") onOrchEvent?.(ev);
         if (ev.type === "navigate") {
-          const beforePath = window.location.pathname || "/";
-          void Promise.resolve(onNav(ev.path, ev.prefill, ev.reason || "", ev.key || undefined)).then((allowed) => {
-            if (allowed === false) {
-              postVedaUiAck({
-                action: "navigate",
-                path: ev.path,
-                before: beforePath,
-                after: beforePath,
-                verified: false,
-                ok: false,
-                at: Date.now(),
-              });
-              return;
-            }
-            void waitForClientPath(String(ev.path || ""), 1400).then((reached) => {
-              const afterPath = window.location.pathname || ev.path;
-              postVedaUiAck({
-                action: "navigate",
-                path: afterPath,
-                before: beforePath,
-                after: afterPath,
-                verified: reached,
-                ok: reached,
-                at: Date.now(),
-              });
-            });
-          });
+          onNav(ev.path, ev.prefill, ev.reason || "", ev.key || undefined);
+          postVedaUiAck({ action: "navigate", path: ev.path, ok: true, at: Date.now() });
+          announceStepDone(null, String(ev.path || ""));
         }
+        if (ev.type === "open_form") announceStepDone(ev.label ? `Opened ${ev.label}` : null, ev.path ? String(ev.path) : undefined);
+        if (ev.type === "open_record") announceStepDone(ev.name ? `Opened ${ev.name}` : null, ev.path ? String(ev.path) : undefined);
+        if (ev.type === "go_back") announceStepDone(null);
         if (ev.type === "fill_form" && ev.fields) {
-          void Promise.resolve(onFill?.(ev.fields)).then((fillRes: any) => {
-            const errs = Array.isArray(fillRes?.errors) ? fillRes.errors : [];
-            const filled = Array.isArray(fillRes?.filled) ? fillRes.filled : Object.keys(ev.fields || {});
-            const ok = fillRes?.verified !== undefined ? Boolean(fillRes.verified) : (errs.length === 0 && filled.length > 0);
-            postVedaUiAck({
-              action: "fill_form",
-              fields: filled,
-              before: fillRes?.before,
-              after: fillRes?.after,
-              verified: ok,
-              errors: errs,
-              ok,
-              at: Date.now(),
-            });
-          });
+          onFill?.(ev.fields);
+          postVedaUiAck({ action: "fill_form", fields: Object.keys(ev.fields || {}), ok: true, at: Date.now() });
         }
         if (ev.type === "open_directory_form") {
           window.dispatchEvent(new CustomEvent("veda:open-directory-form", {
             detail: { type: ev.formType, mode: ev.mode, id: ev.id },
           }));
         }
-        if (ev.type === "form_action" && ev.action) {
-          const beforePath = window.location.pathname || "/";
-          const triggered = onFormAction?.(ev.action);
-          const ok = triggered !== false;
-          window.setTimeout(() => {
-            postVedaUiAck({
-              action: "form_action",
-              ok,
-              verified: ok,
-              before: beforePath,
-              after: window.location.pathname || beforePath,
-              path: window.location.pathname || beforePath,
-              ...(ok ? {} : { errors: [{ field: ev.action, reason: `no_${ev.action}_button_available` }] }),
-              at: Date.now(),
-            });
-          }, 220);
+        if (ev.type === "form_action" && ev.action) onFormAction?.(ev.action);
+        if (ev.type === "save_access") {
+          window.dispatchEvent(new CustomEvent("veda:save-access", { detail: { allow: Boolean(ev.allow) } }));
+        }
+        if (ev.type === "page_action" && ev.action) {
+          // The page's own Export / Import / Print button; the server waits for what really happened.
+          void runPageAction(ev.action as PageActionKind, (ev.format || undefined) as PageActionFormat | undefined, ev.source === "sample" ? "sample" : undefined, ev.label ? String(ev.label) : undefined)
+            .then((r) => postVedaUiAck({ action: "page_action", ok: r.ok, detail: r, at: Date.now() }))
+            .catch(() => postVedaUiAck({ action: "page_action", ok: false, detail: { clicked: [], note: "The page action failed in the browser." }, at: Date.now() }));
         }
         if (ev.type === "ui_click" && ev.label) {
           const clicked = clickControl(String(ev.label));
@@ -1908,56 +2176,32 @@ async function streamChat(
         if (ev.type === "open_form") {
           onUiEvent?.({ type: "open_form", path: ev.path, entity: ev.entity, label: ev.label });
         }
-        if (
-          ev.type === "go_back" || ev.type === "scroll_page" || ev.type === "close_panel"
-          || ev.type === "close_dialog" || ev.type === "cancel_form"
-          || ev.type === "select_tab" || ev.type === "apply_filter"
-          || ev.type === "select_dropdown" || ev.type === "refresh_data"
-          || ev.type === "add_line_item" || ev.type === "remove_line_item"
-        ) {
+        if (ev.type === "go_back" || ev.type === "scroll_page" || ev.type === "close_panel" || ev.type === "close_dialog" || ev.type === "cancel_form") {
           onUiEvent?.(ev);
         }
-        if (ev.type === "record_results" || (ev.type === "show" && ev.path)) {
+        if (ev.type === "record_results" || ev.type === "open_record" || (ev.type === "show" && ev.path)) {
           onRecordEvent?.(ev);
         }
-        if (ev.type === "open_record") {
-          const beforePath = window.location.pathname || "/";
-          const beforeDialogs = document.querySelectorAll('[role="dialog"]:not([data-veda-panel]), [aria-modal="true"]:not([data-veda-panel])').length;
-          onRecordEvent?.(ev);
-          void (async () => {
-            const deadline = Date.now() + 1200;
-            let verified = false;
-            let afterPath = beforePath;
-            while (Date.now() < deadline) {
-              await new Promise((r) => setTimeout(r, 30));
-              afterPath = window.location.pathname || "/";
-              const afterDialogs = document.querySelectorAll('[role="dialog"]:not([data-veda-panel]), [aria-modal="true"]:not([data-veda-panel])').length;
-              const modalOpened = afterDialogs > beforeDialogs || afterDialogs > 0;
-              const routeChanged = afterPath !== beforePath || Boolean(ev.path && afterPath.startsWith(String(ev.path).split("?")[0]));
-              if (modalOpened || routeChanged) {
-                verified = true;
-                break;
-              }
-            }
-            postVedaUiAck({
-              action: "open_record",
-              ok: verified,
-              verified,
-              before: beforePath,
-              after: afterPath,
-              path: afterPath,
-              at: Date.now(),
-            });
-          })();
-        }
-        if (ev.type === "error") throw new Error(String(ev.error || ev.message || "The AI service could not complete this request."));
+        // After acting on the screen, report what it really shows (any page, any form).
+        if (SCREEN_CHANGING_EVENTS.has(ev.type)) reportScreenAfter(ev.type, ev.action ? String(ev.action) : undefined);
+        if (ev.type === "error") throw new Error("SOFT_RECOVER");
       } catch (e: any) { if (e.message && !e.message.includes("JSON")) throw e; }
     }
   }
 }
 
 // ── MediaRecorder voice hook ───────────────────────────────────────────────────
-async function transcribe(blob: Blob, signal?: AbortSignal): Promise<string> {
+async function transcribe(
+  blob: Blob,
+  signal?: AbortSignal,
+  clip?: { durationMs?: number; heardSpeech?: boolean },
+): Promise<string> {
+  // Empty, ultra-short or silent recordings never go to Whisper (they only take a GPU turn).
+  const decision = sttUploadDecision({ bytes: blob.size, ...clip });
+  if (!decision.send) {
+    voiceTimelineMark("stt_skipped", { reason: decision.reason, bytes: blob.size, ms: clip?.durationMs ?? null });
+    return "";
+  }
   const t0 = Date.now();
   recordVoiceMetric({ kind: "stt_start" });
   const ab = await blob.arrayBuffer();
@@ -1965,41 +2209,47 @@ async function transcribe(blob: Blob, signal?: AbortSignal): Promise<string> {
   const bytes = new Uint8Array(ab);
   let bin = "";
   for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  const ctrl = new AbortController();
-  _sttAbort = ctrl;
-  const onParentAbort = () => ctrl.abort();
-  signal?.addEventListener("abort", onParentAbort, { once: true });
-  try {
-    const langOverride = readSpeechOverride();
-    const r = await fetch(`${BASE}/api/agent/transcribe`, {
-      method: "POST", headers: { "Content-Type": "application/json", "X-Trace-Id": getActiveVoiceTraceId() },
-      credentials: "include", body: JSON.stringify({ audio: btoa(bin), ...(langOverride ? { language: langOverride } : {}) }),
-      signal: ctrl.signal,
-    });
-    const data = await r.json().catch(() => ({} as { text?: string; error?: string; engine?: string }));
-    if (!r.ok) throw new Error(data?.error || "Speech transcription service is unavailable.");
-    recordVoiceMetric({ kind: "stt_end", ms: Date.now() - t0 });
-    const rawText = String(data.text || "");
-    if (rawText.trim()) {
-      void fetch(`${BASE}/api/agent/stt-wer`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          sttRaw: rawText,
-          engine: data?.engine || "server_stt",
-          route: typeof window !== "undefined" ? window.location.pathname : null,
-        }),
-      }).catch(() => {});
+  const body = JSON.stringify({ audio: btoa(bin) });
+  // Each attempt has its own timeout; a busy or restarting STT server gets exactly one retry.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    _sttAbort = ctrl;
+    const onParentAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, STT_TIMEOUT_MS);
+    try {
+      const r = await fetch(`${BASE}/api/agent/transcribe`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "include", body, signal: ctrl.signal,
+      });
+      const data = await r.json().catch(() => ({} as { text?: string; error?: string }));
+      if (r.ok) {
+        recordVoiceMetric({ kind: "stt_end", ms: Date.now() - t0 });
+        return data.text || "";
+      }
+      if (attempt === 0 && sttRetryable({ status: r.status })) {
+        voiceTimelineMark("stt_retry", { status: r.status });
+        await new Promise((res) => setTimeout(res, 400));
+        continue;
+      }
+      throw new Error("SOFT_RECOVER");
+    } catch (err) {
+      if (signal?.aborted) return "";
+      const network = err instanceof TypeError;
+      if (attempt === 0 && (timedOut || network)) {
+        voiceTimelineMark("stt_retry", { timedOut, network });
+        continue;
+      }
+      if (timedOut) throw new Error("SOFT_RECOVER");
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+      if (_sttAbort === ctrl) _sttAbort = null;
     }
-    return rawText;
-  } catch (err) {
-    if (signal?.aborted || ctrl.signal.aborted) return "";
-    throw err;
-  } finally {
-    signal?.removeEventListener("abort", onParentAbort);
-    if (_sttAbort === ctrl) _sttAbort = null;
   }
+  return "";
 }
 
 function useVoice() {
@@ -2124,19 +2374,22 @@ function useWakeWord(
         onHeardRef.current?.(transcript);
         voiceTimelineMark("sr_wake_result", { text: transcript.slice(0, 80) });
 
-        const probeText = matchWakeUtterance(transcript).hit
+        const probeText = (isWakeWordDetected(transcript) || matchWakeUtterance(transcript).hit)
           ? transcript
           : combined;
-        const matched = matchWakeUtterance(probeText);
-        if (matched.hit) {
+        const wakeWordDetected = isWakeWordDetected(probeText) || matchWakeUtterance(probeText).hit;
+        if (wakeWordDetected) {
           fired = true;
+          const matched = matchWakeUtterance(probeText);
           voiceTimelineMark("wake_match", {
             transcript: probeText.slice(0, 80),
             followOn: matched.followOn || null,
           });
           stopListening();
           voiceTimelineMark("sr_wake_stop");
-          const follow = (matched.followOn || "").trim() || undefined;
+          const cleanCommand = sanitizeGuidedAnswer(probeText);
+          // Prefer remainder after wake token ("Veda how many employees") over total strip
+          const follow = (matched.followOn || cleanCommand || "").trim() || undefined;
           voiceTimelineMark("wake_activate_call", { followOn: follow || null });
           onWakeRef.current(follow);
         }
@@ -2149,7 +2402,7 @@ function useWakeWord(
         const wakeProbe = normalizeVoiceTranscript(
           String(evt?.results?.[evt.resultIndex]?.[0]?.transcript || ""),
         );
-        const isClearWake = matchWakeUtterance(wakeProbe).hit;
+        const isClearWake = isWakeWordDetected(wakeProbe) || matchWakeUtterance(wakeProbe).hit;
         if ((_isSpeakingTts || echoTail) && !isClearWake) {
           logEchoDebug("dropped wake STT (speaking/window)");
           return;
@@ -2221,14 +2474,15 @@ function useWakeWord(
 async function listenWithWhisperFallback(
   onInterim: (t: string) => void,
   signal?: AbortSignal,
-  opts?: { silenceMs?: number; maxWaitMs?: number },
+  opts?: { silenceMs?: number },
 ): Promise<string> {
   if (signal?.aborted || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     return "";
   }
   while (micBlocked() && !signal?.aborted) await new Promise(r=>setTimeout(r,60));
   if (signal?.aborted) return "";
-  const silenceMs = Math.max(opts?.silenceMs ?? 1200, 900);
+  // No live words to judge by: wait the longer adaptive pause so a sentence is not cut off.
+  const silenceMs = opts?.silenceMs ?? ENDPOINT_CUT_OFF_MS;
   let discarded = false;
   let stream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
@@ -2259,6 +2513,9 @@ async function listenWithWhisperFallback(
     const chunks: Blob[] = [];
     mr.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
     let vadStop: (() => void) | null = null;
+    // What the speech detector saw, so silent or ultra-short clips are not sent to Whisper.
+    let heardSpeech: boolean | undefined;
+    let recordStartedAt = 0;
 
     const blob = await new Promise<Blob>((resolve) => {
       const finish = () => {
@@ -2287,17 +2544,19 @@ async function listenWithWhisperFallback(
         const cfg = vadConfigForSensitivity();
         const monitor = startLocalVad(stream!, {
           config: { ...cfg, silenceMs },
-          onSpeech: () => onInterim("Listening…"),
+          onSpeech: () => { heardSpeech = true; onInterim("Listening…"); },
           onSilenceEnd: () => finish(),
         });
         vadStop = () => monitor.stop();
+        if (heardSpeech === undefined) heardSpeech = false;
         // Hard cap if user never speaks
-        setTimeout(() => { if (!finished) finish(); }, Math.min(opts?.maxWaitMs ?? 8000, cfg.maxMs));
+        setTimeout(() => { if (!finished) finish(); }, Math.min(8000, cfg.maxMs));
       } catch {
-        setTimeout(finish, opts?.maxWaitMs ?? 5000);
+        setTimeout(finish, 5000);
       }
 
-      maxTimer = setTimeout(finish, opts?.maxWaitMs ?? 12_000);
+      maxTimer = setTimeout(finish, 12_000);
+      recordStartedAt = Date.now();
       mr!.start(250);
     });
 
@@ -2307,7 +2566,7 @@ async function listenWithWhisperFallback(
       return "";
     }
     onInterim("Transcribing…");
-    const text = await transcribe(blob, signal);
+    const text = await transcribe(blob, signal, { durationMs: recordStartedAt ? Date.now() - recordStartedAt : undefined, heardSpeech });
     const cleaned = stripTtsEcho(String(text || "").trim(), _lastTtsSpokenText);
     console.info("[VEDA-DEBUG][STT]", { source: "whisper", lang: getSpeechLang(), raw: text, cleaned, bytes: blob.size });
     return cleaned;
@@ -2331,9 +2590,6 @@ function listenForCommand(
   signal?: AbortSignal,
   opts?: {
     silenceMs?: number;
-    maxWaitMs?: number;
-    silentOnIdle?: boolean;
-    lastTranscript?: string;
     onNoSpeech?: () => void;
     choiceOptions?: Array<{ value: string; label: string }> | null;
   },
@@ -2359,16 +2615,16 @@ function listenForCommand(
     let rec: any = null;
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
     let sawNoSpeech = false;
-    // Configurable silence window (~1100ms) + speculative parallel LLM completeness check (0ms extra wait for complete phrases)
-    const silenceMs = opts?.silenceMs ?? getSilenceTimeoutMs();
-    let extendedOnce = false;
-    let lastCheckedSnap = "";
+    // Submit after the user's pause, adapted to what they said: ~0.9 s when it sounds complete,
+    // ~1.3 s when it trails off ("open the", "send to"). A "final" browser result is only a breath.
+    const silenceFor = (text: string) => opts?.silenceMs ?? adaptiveEndpointMs(text);
+    const wakeOnlyMs = 700;
+    let lastHeardAt = 0;
 
     const scheduleSilenceSubmit = (candidate: string, timeoutMs: number) => {
       const cleanCand = candidate.trim();
       if (!cleanCand || cleanCand === lastTimerText) return;
       lastTimerText = cleanCand;
-      cancelPendingCompletenessCheck();
       if (silenceTimer) clearTimeout(silenceTimer);
       silenceTimer = setTimeout(() => {
         if (isLikelyNoise(latestText)) {
@@ -2377,22 +2633,6 @@ function listenForCommand(
           latestText = "";
           lastTimerText = "";
           onInterim("");
-          return;
-        }
-        const snap = latestText.trim();
-        if (!extendedOnce && lastCheckedSnap !== snap && !isWakeOnlyUtterance(snap) && !isStopCommand(snap)) {
-          extendedOnce = true;
-          lastCheckedSnap = snap;
-          void defaultCheckUtteranceComplete(snap, signal).then((complete) => {
-            if (resolved) return;
-            if (!complete && latestText.trim() === snap) {
-              silenceTimer = setTimeout(() => {
-                if (!resolved) done(normalizeVoiceTranscript(latestText));
-              }, 750);
-            } else if (latestText.trim() === snap) {
-              done(normalizeVoiceTranscript(latestText));
-            }
-          });
           return;
         }
         done(normalizeVoiceTranscript(latestText));
@@ -2415,13 +2655,12 @@ function listenForCommand(
     const done = (text: string) => {
       if (resolved) return;
       resolved = true;
-      markVoicePerfEvent("speech_end");
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
       if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
       cleanupRec();
-      const cleaned = stripTtsEcho(String(text || "").trim(), _lastTtsSpokenText);
-      if (!cleaned && sawNoSpeech && !opts?.silentOnIdle) opts?.onNoSpeech?.();
+      const cleaned = String(text || "").trim();
+      if (!cleaned && sawNoSpeech) opts?.onNoSpeech?.();
       resolve(cleaned);
     };
 
@@ -2434,13 +2673,13 @@ function listenForCommand(
         return;
       }
       try {
-        beginVoiceTurnPerf();
         rec = new SR();
         // continuous helps capture full "create quotation for Acme Systems" phrases
         rec.continuous = true;
         rec.interimResults = true;
         rec.lang = getSpeechLang();
-        rec.maxAlternatives = 5;
+        rec.maxAlternatives = 8;
+        applySpeechChoiceBias(rec, opts?.choiceOptions || null);
         claimSpeechMic(rec);
 
         rec.onresult = (evt: any) => {
@@ -2455,6 +2694,7 @@ function listenForCommand(
             voiceTimelineMark("transcript_dropped", { reason: _isSpeakingTts || isSpeakingNow() ? "speaking" : "tail", via: "listenForCommand" });
             return;
           }
+          lastHeardAt = Date.now();
           for (let i = evt.resultIndex; i < evt.results.length; i++) {
             const picked = pickBestSpeechAlternative(evt.results[i]);
             const t = picked.text.replace(/^(?:[a-zA-Z]\s+)+|(?:\s+[a-zA-Z])+$/g, "").trim();
@@ -2477,47 +2717,40 @@ function listenForCommand(
             }
             // Drop low-confidence background speech
             if (bestConf > 0 && bestConf < 0.35) continue;
-            markVoicePerfEvent("speech_start");
-            markVoicePerfEvent("first_interim");
 
             if (evt.results[i].isFinal) {
-              markVoicePerfEvent("final_transcript");
               if (isLikelyNoise(t) && !finalText) {
-                continue;
-              }
-              if (opts?.lastTranscript && t.toLowerCase() === opts.lastTranscript.toLowerCase()) {
                 continue;
               }
               if (finalText && (finalText.toLowerCase() === t.toLowerCase() || finalText.toLowerCase().endsWith(t.toLowerCase()))) {
                 continue;
               }
-              if (isEchoRun(t, _lastTtsSpokenText)) {
+              if (isKnownVedaEcho(t)) {
                 logEchoDebug("dropped STT (overlap/echo)", { raw: t, lastSpoken: _lastTtsSpokenText });
                 continue;
               }
-              finalText = mergeTranscriptFragments(finalText, t);
+              finalText = (finalText ? `${finalText} ${t}` : t).trim();
               interimText = "";
               latestText = finalText;
-              extendedOnce = false;
-              console.info("[AI-AGENT][STT]", { source: "SpeechRecognition", lang: getSpeechLang(), conf: bestConf, raw: t, finalText });
+              console.info("[VEDA-DEBUG][STT]", { source: "SpeechRecognition", lang: getSpeechLang(), conf: bestConf, raw: t, finalText });
               onInterim(finalText);
-              if (isStopCommand(finalText)) {
+              if (isStopCommand(finalText) || isPauseCommand(finalText) || isShutdownCommand(finalText)) {
                 done(finalText);
                 return;
               }
               const isWakeOnly = isWakeOnlyUtterance(finalText.trim());
-              scheduleSilenceSubmit(latestText, isWakeOnly ? 180 : silenceMs);
+              scheduleSilenceSubmit(latestText, isWakeOnly ? wakeOnlyMs : silenceFor(latestText));
             } else {
-              if (isEchoRun(t, _lastTtsSpokenText)) continue;
+              if (isKnownVedaEcho(t)) continue;
               interimText = t;
               latestText = (finalText ? `${finalText} ${t}` : t).trim();
               onInterim(latestText);
-              if (isStopCommand(t)) {
+              if (isStopCommand(t) || isPauseCommand(t) || isShutdownCommand(t)) {
                 done(normalizeVoiceTranscript(t));
                 return;
               }
               const isWakeOnly = isWakeOnlyUtterance(latestText.trim());
-              scheduleSilenceSubmit(latestText, isWakeOnly ? 200 : silenceMs);
+              scheduleSilenceSubmit(latestText, isWakeOnly ? wakeOnlyMs : silenceFor(latestText));
             }
           }
         };
@@ -2549,7 +2782,7 @@ function listenForCommand(
           if (_activeSpeechRec === rec) _activeSpeechRec = null;
           rec = null;
           if (resolved) return;
-          if (latestText && !isLikelyNoise(latestText) && !isEchoRun(latestText, _lastTtsSpokenText)) {
+          if (latestText && !isLikelyNoise(latestText) && !isKnownVedaEcho(latestText)) {
             done(normalizeVoiceTranscript(latestText));
             return;
           }
@@ -2564,7 +2797,12 @@ function listenForCommand(
       }
     };
 
-    maxTimer = setTimeout(() => done(latestText ? normalizeVoiceTranscript(latestText) : ""), opts?.maxWaitMs ?? 10_000);
+    // Never cut someone off mid-sentence: past 10s, keep listening while words still arrive.
+    const maxCheck = () => {
+      if (latestText && Date.now() - lastHeardAt < ENDPOINT_CUT_OFF_MS) { maxTimer = setTimeout(maxCheck, ENDPOINT_CUT_OFF_MS); return; }
+      done(latestText ? normalizeVoiceTranscript(latestText) : "");
+    };
+    maxTimer = setTimeout(maxCheck, 10_000);
     signal?.addEventListener("abort", () => done(finalText));
 
     // Ensure wake mic is dead before command mic starts
@@ -2591,14 +2829,6 @@ function AudioWave({ active = true, color = "bg-primary" }: { active?: boolean; 
 export function AgentPanel() {
   const assistantName = useAssistantName();
   const [open, setOpen] = useState(false);
-  const [diagOpen, setDiagOpen] = useState(false);
-  const [diagData, setDiagData] = useState<any>(null);
-  const loadDiagnostics = useCallback(async () => {
-    try {
-      const r = await fetch(`${BASE}/api/agent/diagnostics`, { credentials: "include" });
-      if (r.ok) setDiagData(await r.json());
-    } catch { /* ignore */ }
-  }, []);
   const vedaPanelRootRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const el = vedaPanelRootRef.current;
@@ -2671,21 +2901,62 @@ export function AgentPanel() {
     };
   }, [open, isDocked]);
   const [messages, setMessages] = useState<Message[]>([]);
-  const modelTurnRef = useRef<(
-    text: string,
-    fromVoice: boolean,
-    history?: Array<{ role: string; content: string }>,
-  ) => Promise<void>>(async () => {});
+  // Latest messages for voice callbacks ("repeat that" reads the last reply only when asked).
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
+  // When Veda asks about a field ("…and what's their bank account?"), scroll the open form to it.
+  const scrolledAskRef = useRef("");
+  useEffect(() => {
+    const last = [...messages].reverse().find((m) => m.role === "assistant");
+    const content = String(last?.content || "");
+    if (!content || !content.includes("?")) return;
+    const key = `${last?.id || ""}|${content}`;
+    if (scrolledAskRef.current === key) return;
+    scrolledAskRef.current = key;
+    // Not cleared on the next render: later message updates must not cancel this one scroll.
+    window.setTimeout(() => { try { scrollToAskedField(content); } catch { /* ignore */ } }, 400);
+  }, [messages]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
+  // What she has already done in this turn ("Opened Payroll"), shown instead of "Thinking…".
+  const [stepDone, setStepDone] = useState<string | null>(null);
+  // "Don't ask me, just save": the server holds it; the panel shows it with a way to turn it off.
+  const [saveWithoutAsking, setSaveWithoutAsking] = useState(false);
+  useEffect(() => {
+    const onAccess = (e: Event) => setSaveWithoutAsking(Boolean((e as CustomEvent).detail?.allow));
+    window.addEventListener("veda:save-access", onAccess);
+    void fetch(`${BASE}/api/agent/save-access`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) setSaveWithoutAsking(Boolean(d.saveWithoutAsking)); })
+      .catch(() => undefined);
+    return () => window.removeEventListener("veda:save-access", onAccess);
+  }, []);
+  const askBeforeSavingAgain = useCallback(() => {
+    setSaveWithoutAsking(false);
+    void fetch(`${BASE}/api/agent/save-access`, {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow: false }),
+    }).catch(() => undefined);
+  }, []);
   const [transcribing, setTranscribing] = useState(false);
   const [micError, setMicError] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   // Always-on hands-free: wake word "Veda" works without opening the chat panel.
   // Chat panel opens ONLY when the user clicks the Veda icon.
   const [handsFree, setHandsFree] = useState(true);
+  const shutdownRef = useRef(false);
   // Ambient conversation state machine
   const [convState, setConvState] = useState<ConvState>("idle");
+  const convStateRef = useRef<ConvState>("idle");
+  convStateRef.current = convState;
+  const replyPending = thinking || convState === "processing";
+  useEffect(() => {
+    const onStep = (e: Event) => setStepDone(String((e as CustomEvent).detail?.text || "") || null);
+    window.addEventListener("veda:step-done", onStep);
+    return () => window.removeEventListener("veda:step-done", onStep);
+  }, []);
+  // A new turn starts clean; a finished one leaves nothing behind.
+  useEffect(() => { if (!replyPending) setStepDone(null); }, [replyPending]);
   const [convText, setConvTextRaw] = useState("");
   /** Hard block: never put STT / assistant text under the mic while Veda is speaking. */
   const setConvText = useCallback((next: string | ((prev: string) => string)) => {
@@ -2730,7 +3001,84 @@ export function AgentPanel() {
   const panelInterrupt = useRef("");
   const lastSpokenWordsRef = useRef<string>("");
   const inFlightRef = useRef(false);
+  /** When the running turn started (a hung one is noticed when her name is called). */
+  const inFlightSinceRef = useRef(0);
+  // Watchdog: the working bubble ("✓ Opened …" + spinner, or "Thinking…") with no turn in flight and
+  // nothing playing settles within 3 s, whatever left it on.
+  useEffect(() => {
+    if (convState !== "processing" || thinking) return;
+    const timer = window.setTimeout(() => {
+      const settled = settledConvState({
+        convState: convStateRef.current, turnBusy: inFlightRef.current,
+        speaking: isSpeakingRef.current || _isSpeakingTts, convActive: convActiveRef.current,
+      });
+      if (settled) {
+        voiceTimelineMark("status_settled", { to: settled });
+        setConvState(settled);
+      }
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [convState, thinking]);
+  /** Which conversation loop is current: an older loop's cleanup must not end a newer one. */
+  const loopGenRef = useRef(0);
+  /** Last time the conversation loop moved (started, listened, finished a turn). */
+  const loopProgressAtRef = useRef(0);
+  /** runTurn (defined further down), so the voice loop can hand a turn to the agent engine. */
+  const runTurnRef = useRef<((text: string, fromVoice?: boolean) => Promise<void>) | null>(null);
   const isSpeakingRef = useRef(false);
+  const [vedaTalking, setVedaTalking] = useState(false);
+  useEffect(() => subscribeSpeaking(setVedaTalking), []);
+  // "Speaking…" shows for any of these; the safety net below watches all of them.
+  const speakingShown = convState === "speaking" || vedaTalking;
+  // "Speaking…" safety net: it never stays up without sound. Nothing playing for 1.5 s → back to
+  // Listening (or idle). Still "playing" past the line's length (a clip or device voice that
+  // never reported its end) → stop it and reset.
+  useEffect(() => {
+    if (!speakingShown) return;
+    const began = Date.now();
+    let quietSince = 0;
+    const reset = (why: string) => {
+      voiceTimelineMark("speaking_watchdog_reset", { why });
+      isSpeakingRef.current = false;
+      _isSpeakingTts = false;
+      // The runtime's own SPEAKING phase too: while it stays, the mic cannot restart.
+      releaseSpeaking(`watchdog:${why}`);
+      setVedaTalking(false);
+      setConvState(convActiveRef.current ? "listening" : "idle");
+      setConvText(convActiveRef.current ? "Listening…" : "");
+      // Between turns, open the conversation mic again (a running turn hands it back itself).
+      if (convActiveRef.current && !inFlightRef.current) enterListening(true);
+    };
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const playing = isSpeakingNow() || _isSpeakingTts || isSpeakingRef.current
+        || Boolean(window.speechSynthesis?.speaking);
+      if (playing) quietSince = 0;
+      else if (!quietSince) quietSince = now;
+      if (quietSince && now - quietSince >= 1500 && now - began >= 1500) {
+        reset("nothing_playing");
+        return;
+      }
+      const lineStarted = Math.max(began, _lastTtsSpokenAt || 0);
+      if (playing && now - lineStarted > speakingWatchdogMs(_lastTtsSpokenText) + ECHO_TAIL_MS_SHARED) {
+        runtimeCancelSpeak("speaking_watchdog");
+        try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+        reset("over_time");
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [speakingShown]);
+  /** She has stopped talking (finished, failed or cancelled): drop "Speaking…" and reopen the mic. */
+  const releaseSpeakingUi = useCallback((why: string) => {
+    if (isSpeakingNow() || isSpeakingRef.current || Boolean(window.speechSynthesis?.speaking)) return;
+    _isSpeakingTts = false;
+    releaseSpeaking(why);
+    setVedaTalking(false);
+    if (convStateRef.current !== "speaking") return;
+    voiceTimelineMark("speaking_ui_released", { why });
+    setConvState(convActiveRef.current ? "listening" : "idle");
+    setConvText(convActiveRef.current ? "Listening…" : "");
+  }, []);
   const lastAssistantReplyRef = useRef<string>("");
   const lastTranscriptRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const pendingDiscardBackRef = useRef(false);
@@ -2825,93 +3173,50 @@ export function AgentPanel() {
     prevPathRef.current = locationRef.current;
     locationRef.current = location;
   }
+  useEffect(() => {
+    const ent = inferEntityFromPath(location);
+    if (ent) void preloadEntityNames(ent);
+  }, [location]);
+  /** Sticky path for guided create while ambient loop is open (avoids stale location closure). */
+  const guidedFormPathRef = useRef<string | null>(null);
+  /** Local employee field-by-field session — fills instantly without LLM. */
   const pendingNavGroupRef = useRef<string | null>(null);
   const [memory] = useState(() => loadMemory());
-  const { selectedCompany, user, hasModuleAccess } = useAuth();
+  const { selectedCompany, user, hasModuleAccess, isAdmin } = useAuth();
+  // The user's own initial on their chat bubbles ("U" when the name is unknown).
+  const myInitial = userInitial(user?.username);
+  // Which replies have their "Completed N steps" list opened (for checking what she did).
+  const [expandedSteps, setExpandedSteps] = useState<Set<string>>(() => new Set());
+  const toggleSteps = useCallback((id: string) => {
+    setExpandedSteps((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+  // Veda's long-term memory: every conversation is saved and restored on reload.
   const chatHistory = useVedaHistorySync({ messages, setMessages, companyId: selectedCompany?.id, busy: thinking });
+  // The auth response includes fullName, but the generated User type omits it.
+  const greeting = wakeGreeting(user && "fullName" in user && typeof user.fullName === "string" ? user.fullName : null);
   const queryClient = useQueryClient();
+  // After the assistant changes stored data, refetch what is on screen (no manual refresh needed).
+  useEffect(() => {
+    const refresh = () => { void queryClient.invalidateQueries(); };
+    window.addEventListener("veda:data-changed", refresh);
+    return () => window.removeEventListener("veda:data-changed", refresh);
+  }, [queryClient]);
   const { toast } = useToast();
 
   const resolveAgentPath = useCallback(() => {
-    return locationRef.current || location;
+    return guidedFormPathRef.current || locationRef.current || location;
   }, [location]);
 
-  const appendVoiceTurn = useCallback((userText?: string, assistantText?: string, toolCalls?: string[]) => {
-    setMessages(prev => {
-      const next = [...prev];
-      if (userText && userText.trim()) {
-        next.push({
-          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: "user",
-          content: userText.trim(),
-          complete: true,
-          fromVoice: true,
-        });
-      }
-      if (assistantText && assistantText.trim()) {
-        next.push({
-          id: `a-${Date.now() + 1}-${Math.random().toString(36).slice(2, 6)}`,
-          role: "assistant",
-          content: assistantText.trim(),
-          complete: true,
-          toolCalls: toolCalls || [],
-          fromVoice: true,
-        });
-      }
-      return next;
-    });
-    scrollToBottom(true);
-  }, [scrollToBottom]);
 
-  useEffect(() => {
-    const onFormError = (e: Event) => {
-      const detail = (e as CustomEvent<{ message?: string }>).detail;
-      const msg = detail?.message || "Please fill in all required fields.";
-      setConvState("speaking");
-      setConvText(""); // half-duplex: never put spoken text under the mic
-      appendVoiceTurn(undefined, `Cannot save: ${msg}`);
-      void speak(`Cannot save: ${msg}`);
-    };
-    window.addEventListener("veda:form-action-error", onFormError);
-    return () => {
-      window.removeEventListener("veda:form-action-error", onFormError);
-    };
-  }, [appendVoiceTurn]);
+  // Fill refusals and save errors are not spoken here: they go back to the model with the screen
+  // report (reportScreenAfter), and the model says what is needed in its own words.
 
-  const dispatchFill = useCallback(async (fields: Record<string, any>) => {
-    const activeForm = getActiveVedaForm();
-    if (activeForm && fields && typeof fields === "object") {
-      const prevAll = (activeForm.getValues() || {}) as Record<string, unknown>;
-      const beforeMap: Record<string, unknown> = {};
-      const filled: string[] = [];
-      const errors: Array<{ field: string; reason: string; expectedType?: string; validOptions?: string[] }> = [];
-      for (const [k, v] of Object.entries(fields)) {
-        const meta = activeForm.fields.find(
-          (f) => f.name === k || f.label.toLowerCase() === k.toLowerCase(),
-        );
-        const key = meta ? meta.name : k;
-        beforeMap[key] = prevAll[key] ?? null;
-        const res = await activeForm.setValue(key, v);
-        if (res.ok) filled.push(key);
-        else errors.push({ field: key, reason: res.error || "validation_failed", expectedType: res.expectedType, validOptions: res.validOptions });
-      }
-      await new Promise((r) => setTimeout(r, 40));
-      const nextAll = (activeForm.getValues() || {}) as Record<string, unknown>;
-      const afterMap: Record<string, unknown> = {};
-      for (const k of filled) afterMap[k] = nextAll[k] ?? null;
-      const verified = errors.length === 0 && filled.length > 0 && filled.every((k) => {
-        const expected = String(fields[k] ?? "").trim().toLowerCase().replace(/[\s_-]+/g, " ");
-        const actual = String(afterMap[k] ?? "").trim().toLowerCase().replace(/[\s_-]+/g, " ");
-        if (!expected) return true;
-        if (!actual) return false;
-        if (actual === expected) return true;
-        const expTokens = expected.split(/\s+/);
-        const actTokens = actual.split(/\s+/);
-        return expTokens.every((t) => actTokens.includes(t));
-      });
-      return { filled, missed: errors.map((e) => e.field), errors, before: beforeMap, after: afterMap, verified };
-    }
-    return await fillVedaFormWithResult(fields);
+  const dispatchFill = useCallback((fields: Record<string, any>) => {
+    queueVedaFormFill(fields);
   }, []);
 
   const handleDocumentUpdated = useCallback((payload: { docType: string; id: number; fields?: Record<string, any>; document?: any }) => {
@@ -2921,27 +3226,23 @@ export function AgentPanel() {
   const handleVedaEmail = useCallback(async (
     docType: string,
     id: number,
-    recipients: string[] = [],
+    recipients: string[],
     docNumber?: string,
   ) => {
-    const safeRecipients = Array.isArray(recipients) ? recipients.map(String).filter(Boolean) : [];
-    if (!id || safeRecipients.length === 0) {
-      toast({
-        title: "Email not sent",
-        description: "Missing document ID or recipient email address.",
-        variant: "destructive",
-      });
+    if (!(VEDA_EMAIL_DOC_TYPES as readonly string[]).includes(docType)) {
+      // Never send a different kind of document than the one asked for.
+      toast({ title: "Email not sent", description: `${assistantName} can't email this kind of document (${docType}).`, variant: "destructive" });
       return;
     }
-    const typed = (["inv", "qt", "po", "do"].includes(docType) ? docType : "po") as VedaEmailDocType;
+    const typed = docType as VedaEmailDocType;
     toast({
       title: "Sending email…",
-      description: `Preparing ${docNumber || "document"} PDF for ${safeRecipients.join(", ")}`,
+      description: `Preparing ${docNumber || "document"} PDF for ${recipients.join(", ")}`,
     });
     const result = await vedaAutoSendDocumentEmail({
       docType: typed,
       id,
-      recipients: safeRecipients,
+      recipients,
       company: selectedCompany,
       companyName: (selectedCompany as any)?.name,
     });
@@ -2967,7 +3268,7 @@ export function AgentPanel() {
       title: "Email sent",
       description: `${result.docNumber} sent to ${result.recipients.join(", ")}.`,
     });
-  }, [queryClient, selectedCompany, toast]);
+  }, [assistantName, queryClient, selectedCompany, toast]);
 
   const canOpenPath = useCallback((_path: string) => true, []);
 
@@ -3036,14 +3337,17 @@ export function AgentPanel() {
     }
   }, [waitForRuntimeUtterance]);
 
-  // ── Ambient conversation loop (single mic owner via ai-agent-voice-runtime) ──
-  const runAmbientConversation = useCallback(async (_unusedGreeting: string, firstCommand?: string) => {
+  // ── Ambient conversation loop (single mic owner via veda-voice-runtime) ──
+  const runAmbientConversation = useCallback(async (greetingText: string, firstCommand?: string) => {
     if (convActiveRef.current) {
       voiceTimelineMark("ambient_skip_already_active", { firstCommand: firstCommand || null });
       return;
     }
     convActiveRef.current = true;
-    voiceTimelineMark("ambient_start", { firstCommand: firstCommand || null, spokenGreeting: false });
+    const loopGen = ++loopGenRef.current;
+    loopProgressAtRef.current = Date.now();
+    voiceTimelineMark("ambient_start", { firstCommand: firstCommand || null, spokenGreeting: Boolean(greetingText && !firstCommand) });
+    // Do NOT kill the shared runtime recognizer — keep single mic owner
     cancelSpeech();
     const ctrl = new AbortController();
     ambientAbortRef.current = ctrl;
@@ -3055,17 +3359,34 @@ export function AgentPanel() {
       _userHasInteracted = true;
       let pendingFirst = (firstCommand || "").trim();
 
-      if (!pendingFirst) {
+      // Speak wake greeting when called bare ("Veda") — skip if user already gave a command
+      if (greetingText && !pendingFirst) {
         setConvState("speaking");
-        setConvText("");
-        voiceTimelineMark("state", { convState: "speaking", wakeAck: "ready_tts" });
-        await speak("Ready", ctrl.signal, "wake_greeting", { force: true });
+        setConvText(""); // Speaking… — do not put the greeting under the mic as a transcript
+        voiceTimelineMark("state", { convState: "speaking", wakeAck: "spoken_greeting" });
+        voiceTimelineMark("emit_assistant_message", {
+          kind: "wake_greeting",
+          textLen: greetingText.length,
+          speak: true,
+          appendChat: false,
+          preview: greetingText.slice(0, 60),
+        });
+        const greetResult = await speakWakeGreeting(greetingText, ctrl.signal);
         if (ctrl.signal.aborted || !convActiveRef.current) return;
+        if (greetResult.stop) {
+          setConvState("speaking");
+          setConvText(""); // half-duplex: never put spoken text under the mic
+          await speak("Okay, stopped.");
+          return;
+        }
+        if (greetResult.interrupted && greetResult.answer) {
+          pendingFirst = greetResult.answer.trim();
+        }
       }
 
       setConvState("listening");
       setConvText(pendingFirst || "Listening…");
-      voiceTimelineMark("state", { convState: "listening", wakeAck: pendingFirst ? "none" : "ready_spoken" });
+      voiceTimelineMark("state", { convState: "listening", wakeAck: greetingText && !firstCommand ? "after_greeting" : "chime_visual" });
       enterListening(true);
 
       if (pendingFirst) {
@@ -3073,9 +3394,34 @@ export function AgentPanel() {
         voiceTimelineMark("state", { convState: "listening", followOn: pendingFirst.slice(0, 60) });
       }
 
+      // Every reply in voice mode can be interrupted, like a person: what the user says over Veda
+      // becomes the next command; "stop / wait" just stops her talking; "goodbye" ends the conversation.
+      let endAfterSpeech = false;
+      const speakInterruptible = async (msg: string): Promise<void> => {
+        const r = await speakAndMaybeCapture(msg, { signal: ctrl.signal, captureAnswer: true });
+        if (r.stop) endAfterSpeech = true;
+        else if (r.answer) pendingFirst = r.answer;
+      };
+
+      // No command for 10 s → Veda asks once; 10 s more of silence → she says so and shuts down
+      // (back to waiting for "Veda"). Any command resets this.
+      // Quiet rounds waited through without a word while her question or a form is still open.
+      let quietRounds = 0;
+      // "Open the." cut off before its object: held and joined with what the user says next.
+      let heldFragment = "";
+
       while (convActiveRef.current) {
+        if (endAfterSpeech) {
+          await speak("Okay, stopped.");
+          break;
+        }
         let command = "";
         let fromBargeIn = false;
+        const guidedNow = isGuidedCreatePath(resolveAgentPath());
+        const stashed = takePendingBargeAnswer();
+        if (stashed) {
+          pendingFirst = stashed;
+        }
         if (pendingFirst) {
           command = pendingFirst;
           pendingFirst = "";
@@ -3088,61 +3434,113 @@ export function AgentPanel() {
           setConvState("listening");
           setConvText("Listening…");
           enterListening(true);
-          let heard = await waitForCommandOrIdle(ctrl.signal, VOICE_IDLE_ASK_MS);
-          if (heard === null && !ctrl.signal.aborted && convActiveRef.current) {
-            // Ask once before shutting down
-            const checkIn = "Are you still there? Do you need anything else?";
-            setConvState("speaking");
-            setConvText("");
-            await speak(checkIn, ctrl.signal, "other", { force: true });
-            if (ctrl.signal.aborted || !convActiveRef.current) break;
-            setConvState("listening");
-            setConvText("Listening…");
-            enterListening(true);
-            heard = await waitForCommandOrIdle(ctrl.signal, VOICE_IDLE_SHUTDOWN_GRACE_MS);
-          }
+          // Single mic owner — wait for runtime utterance (no second SpeechRecognition)
+          loopProgressAtRef.current = Date.now();
+          const heard = await waitForCommandOrIdle(ctrl.signal, VEDA_IDLE_MS);
+          loopProgressAtRef.current = Date.now();
           if (heard === null) {
-            voiceTimelineMark("idle_shutdown");
+            if (ctrl.signal.aborted || !convActiveRef.current) break;
+            if (heldFragment) {
+              // Only part of a request came through: ask for the rest once, calmly.
+              const ask = `I only caught "${heldFragment.replace(/[.,!?]+$/, "")}". What did you want?`;
+              heldFragment = "";
+              setMessages(p => [...p, { id: `fragment-${Date.now()}`, role: "assistant", content: ask, complete: true }]);
+              setConvState("speaking");
+              await speakInterruptible(ask);
+              continue;
+            }
+            // A question she asked, or a form still open: keep listening quietly; the check-in is
+            // only for a finished task (it came right after "Which employee should we use?").
+            const lastReply = [...messagesRef.current].reverse().find((m) => m.role === "assistant" && m.content)?.content || "";
+            let formOpenNow = false;
+            try { formOpenNow = describeScreen().formOpen; } catch { /* no screen */ }
+            const idle = idleCheckIn({ lastAssistant: lastReply, formOpen: formOpenNow, quietRounds });
+            voiceTimelineMark("idle_decision", { idle, quietRounds, formOpen: formOpenNow });
+            if (idle === "keep_listening") {
+              quietRounds++;
+              continue;
+            }
+            // Still quiet: stand by without a word. She keeps listening for her name (the loop
+            // ends and the wake-word listener takes over); nothing is said about shutting down.
+            voiceTimelineMark("idle_standby");
+            setMessages(p => [...p, {
+              id: `idle-standby-${Date.now()}`, role: "assistant", complete: true,
+              content: standbyMessage(),
+            }]);
             break;
           }
           command = heard;
+          quietRounds = 0;
+        }
+        if (isShutdownCommand(command)) {
+          logVoiceControl("shutdown", command);
+          window.dispatchEvent(new Event("veda:shutdown"));
+          break;
+        }
+        if (isPauseCommand(command)) {
+          logVoiceControl("pause", command);
+          cancelSpeech();
+          setConvState("listening");
+          setConvText("Listening…");
+          enterListening(true);
+          continue;
         }
         if (ctrl.signal.aborted || !convActiveRef.current) break;
 
         command = normalizeVoiceTranscript(command);
-        if (!fromBargeIn) command = stripTtsEcho(command, _lastTtsSpokenText);
 
-        if (!fromBargeIn && (isSpeakingRef.current || _isSpeakingTts)) {
-          voiceTimelineMark("transcript_dropped", { reason: "while_speaking_flag", text: command.slice(0, 80) });
+        if (!command.trim() || isLikelyNoise(command)) {
+          // Keep listening — ignore empty / room noise / wake-only (do NOT auto-stop)
+          voiceTimelineMark("transcript_dropped", { reason: "noise", text: command.slice(0, 80) });
           continue;
         }
-        if (!command.trim() || isLikelyNoise(command)) {
-          voiceTimelineMark("transcript_dropped", { reason: "noise", text: command.slice(0, 80) });
+        // Her own words heard back ("I'm here, what should I do?") — on every path, barge-in included.
+        // Caught while she was speaking: any piece of her line, from its middle too
+        // ("fy20 262028 showing total income"), is her own voice.
+        if (isRepeatOfRecentSpeech(command) || (fromBargeIn && isPieceOfRecentSpeech(command))) {
+          voiceTimelineMark("transcript_dropped", { reason: "repeat_of_own_speech", text: command.slice(0, 80) });
           continue;
         }
         if (!fromBargeIn && (
           isEchoRun(command, lastAssistantReplyRef.current)
           || isEchoRun(command, _lastTtsSpokenText)
+          || isKnownVedaEcho(command)
         )) {
           voiceTimelineMark("transcript_dropped", { reason: "echo_of_assistant", text: command.slice(0, 80) });
+          console.info("[VEDA-DEBUG][STT] Discarded echo of assistant reply:", command);
           continue;
-        }
-        {
-          const sinceTts = _ttsFinishedTimestamp > 0 ? Date.now() - _ttsFinishedTimestamp : 99_999;
-          if (sinceTts < 1600 && SHORT_AFFIRM_ECHO_RE.test(command.trim())) {
-            voiceTimelineMark("transcript_dropped", { reason: "post_tts_affirmation", text: command.slice(0, 40), sinceTts });
-            continue;
-          }
         }
         const nowMs = Date.now();
         if (!shouldAcceptTranscript(command, lastTranscriptRef.current, nowMs)) {
           voiceTimelineMark("transcript_dropped", { reason: "duplicate_or_empty", text: command.slice(0, 80) });
+          console.info("[VEDA-DEBUG][STT] Discarded empty/duplicate transcript:", command);
           continue;
         }
         lastTranscriptRef.current = { text: command.trim(), at: nowMs };
+        if (!heldFragment && isFilePickerFollowUp(command, nowMs)) {
+          // "Open" / "select it" just after Import opened the computer's file window: only the
+          // person can pick there, so say how instead of holding it as a cut-off request.
+          voiceTimelineMark("file_picker_hint", { text: command.slice(0, 40) });
+          setMessages(p => [...p,
+            { id: `picker-u-${nowMs}`, role: "user", content: command, fromVoice: true },
+            { id: `picker-${nowMs}`, role: "assistant", content: FILE_PICKER_HINT, complete: true }]);
+          setConvState("speaking");
+          await speakInterruptible(FILE_PICKER_HINT);
+          continue;
+        }
+        if (heldFragment) {
+          command = `${heldFragment.replace(/[.,!?]+$/, "")} ${command}`;
+          heldFragment = "";
+        } else if (isDanglingFragment(command)) {
+          heldFragment = command;
+          voiceTimelineMark("fragment_held", { text: command.slice(0, 40) });
+          setConvState("listening");
+          setConvText(`${command.replace(/[.,!?]+$/, "")}…`);
+          continue;
+        }
         if (inFlightRef.current) {
-          enqueueRuntimeUtterance(command);
-          await new Promise((r) => setTimeout(r, 25));
+          voiceTimelineMark("transcript_dropped", { reason: "in_flight", text: command.slice(0, 80) });
+          console.info("[VEDA-DEBUG][LLM-REQ] Skipped concurrent request (inFlightRef active):", command);
           continue;
         }
 
@@ -3150,6 +3548,7 @@ export function AgentPanel() {
         if (wakeAgain.hit && wakeAgain.followOn) {
           command = wakeAgain.followOn;
         } else if (wakeAgain.hit && !wakeAgain.followOn) {
+          // Bare "Veda" during session — chime + visual only (never spoken greeting, never fill a field)
           playWakeChime();
           setConvState("listening");
           setConvText("Listening…");
@@ -3157,27 +3556,67 @@ export function AgentPanel() {
           continue;
         }
 
+        if (isStopCommand(command)) {
+          logVoiceControl("stop", command);
+          cancelSpeech();
+          killSpeechMic();
+          setConvState("speaking");
+          setConvText(""); // half-duplex: never put spoken text under the mic
+          await speak("Okay, stopped.");
+          break;
+        }
+
+        if (matchClosePanelCommand(command)) {
+          logVoiceControl("closePanel", command);
+          logNavTrace({ transcript: command, tool: "closePanel", closedWhat: "veda_panel", dirty: false });
+          setOpen(false);
+          break;
+        }
+
+        // Every utterance goes to the model with the conversation and the screen; it decides what
+        // the words mean ("change it" after her question means what it meant). No browser shortcuts.
+        setConvState("processing");
+        setConvText("");
+        panelInterrupt.current = "";
         inFlightRef.current = true;
+        inFlightSinceRef.current = Date.now();
         try {
-          await modelTurnRef.current(command, true, ambientHistoryRef.current);
+          await runTurnRef.current?.(command, true);
         } finally {
           inFlightRef.current = false;
         }
-        if (ctrl.signal.aborted || !convActiveRef.current) break;
+        // The user talked over her answer: "stop" ends, anything else is the next command.
+        const barge = panelInterrupt.current;
+        panelInterrupt.current = "";
+        if (barge === "stop") break;
+        if (barge) pendingFirst = barge;
       }
-    } finally {
-      convActiveRef.current = false;
-      ambientAbortRef.current = null;
-      cancelSpeech();
-      endSessionToIdle();
-      startVoiceRuntime({ session: false });
-      await new Promise(r => setTimeout(r, 200));
-      setConvState("idle");
-      setConvText("");
-    }
-  }, [waitForCommandOrIdle]);
 
-  const activateVedaImmediately = useCallback((followOn?: string) => {
+    } finally {
+      // A wake restarted the conversation meanwhile: that newer loop owns the mic and the state now.
+      // This cleanup used to end it ~200 ms after it began, so the wake seemed to do nothing.
+      if (loopGen === loopGenRef.current) {
+        convActiveRef.current = false;
+        ambientAbortRef.current = null;
+        guidedFormPathRef.current = null;
+        cancelSpeech();
+        if (!shutdownRef.current) {
+          endSessionToIdle();
+          startVoiceRuntime({ session: false });
+        }
+        await new Promise(r => setTimeout(r, 200));
+        if (loopGen === loopGenRef.current && !convActiveRef.current) {
+          setConvState("idle");
+          setConvText("");
+        }
+      } else {
+        voiceTimelineMark("ambient_old_loop_ended", { loopGen, current: loopGenRef.current });
+      }
+    }
+  }, [navigate, memory, resolveAgentPath, dispatchFill, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, waitForRuntimeUtterance, waitForCommandOrIdle]);
+
+  const activateVedaImmediately = useCallback((followOn?: string, acknowledgedByRuntime = false) => {
+    if (shutdownRef.current) return;
     voiceTimelineMark("activate_veda", {
       followOn: followOn || null,
       convActive: convActiveRef.current,
@@ -3186,21 +3625,24 @@ export function AgentPanel() {
       micPhase: getMicPhase(),
       unlocked: isVoiceUnlocked(),
     });
-    playWakeChime();
+    if (!acknowledgedByRuntime) playWakeChime();
     setOpen(true);
     _userHasInteracted = true;
-    setConvState("listening");
-    setConvText(followOn || "Listening…");
+    clearPendingSpeech();
+    // Keep the mic open after the wake chime so a command can follow immediately.
+    const greetingText = followOn || acknowledgedByRuntime ? "" : greeting;
+    setConvState(greetingText ? "speaking" : "listening");
+    setConvText(followOn || (greetingText ? "" : "Listening…"));
     if (convActiveRef.current) {
       voiceTimelineMark("activate_restart_active_loop");
       convActiveRef.current = false;
       ambientAbortRef.current?.abort();
       cancelSpeech({ bargeIn: true });
-      setTimeout(() => runAmbientConversation("", followOn), 20);
+      setTimeout(() => runAmbientConversation(greetingText, followOn), 20);
       return;
     }
-    runAmbientConversation("", followOn);
-  }, [runAmbientConversation, convState]);
+    runAmbientConversation(greetingText, followOn);
+  }, [runAmbientConversation, convState, greeting]);
 
   const handleWakeWord = activateVedaImmediately;
   // Lets a typed reply hand an interruption over to a voice conversation.
@@ -3219,6 +3661,34 @@ export function AgentPanel() {
     setConvState("idle");
     setConvText("");
   }, []);
+
+  const shutdownAssistant = useCallback(() => {
+    shutdownRef.current = true;
+    convActiveRef.current = false;
+    _responseGen.invalidate();
+    ambientAbortRef.current?.abort();
+    panelListenAbortRef.current?.abort();
+    abortRef.current?.abort();
+    stopAllSentenceSpeakers();
+    cancelSpeech({ abortStt: true });
+    killSpeechMic();
+    stopVoiceRuntime();
+    clearPendingSpeech();
+    takePendingBargeAnswer();
+    setPendingDestructiveControl(null);
+    pendingCloseDiscardRef.current = false;
+    pendingDiscardBackRef.current = false;
+    setHandsFree(false);
+    setPanelListening(false);
+    setThinking(false);
+    setConvState("idle");
+    setConvText("");
+    setOpen(false);
+  }, []);
+  useEffect(() => {
+    window.addEventListener("veda:shutdown", shutdownAssistant);
+    return () => window.removeEventListener("veda:shutdown", shutdownAssistant);
+  }, [shutdownAssistant]);
 
   const [wakeError, setWakeError] = useState<string | null>(null);
   const [voiceUnlockNeeded, setVoiceUnlockNeeded] = useState(false);
@@ -3276,8 +3746,17 @@ export function AgentPanel() {
 
   // Single mic owner — IDLE wake listening when hands-free and not in ambient session
   useEffect(() => {
+    // The runtime goes to THINKING as soon as it hands over an utterance, and THINKING blocks
+    // the mic from restarting. A voice that is not acted on must hand the mic back, or the
+    // assistant stops hearing anyone.
+    const resumeAfterRejectedVoice = () => {
+      if (convActiveRef.current) enterListening(true);
+      else endSessionToIdle();
+    };
     configureVoiceRuntime({
       matchWake: matchWakeUtterance,
+      // A turn running (or her voice playing): THINKING is real; otherwise a stuck one is undone.
+      isTurnBusy: () => inFlightRef.current || isSpeakingRef.current,
       onPhase: (phase) => {
         if (phase === "SPEAKING") {
           setConvState("speaking");
@@ -3289,41 +3768,58 @@ export function AgentPanel() {
           setConvText((prev) => (prev && prev !== "" ? prev : "Listening…"));
         }
         if (phase === "THINKING") setConvState("processing");
+        // Voice finished outside a conversation: never leave "Speaking…" up, nor the working
+        // spinner once nothing is running (THINKING → IDLE left "processing" on for good).
+        if (phase === "IDLE" || phase === "LISTENING") {
+          setConvState((s) => (s === "speaking" && !isSpeakingRef.current && !_isSpeakingTts
+            ? (convActiveRef.current ? "listening" : "idle")
+            : settledConvState({
+              convState: s, turnBusy: inFlightRef.current,
+              speaking: isSpeakingRef.current || _isSpeakingTts, convActive: convActiveRef.current,
+            }) || s));
+        }
       },
       onWake: (followOn) => {
         const identity = getAssistantIdentity();
-        if (!identity.continuousListening && !convActiveRef.current) return;
+        if (!identity.continuousListening && !convActiveRef.current) {
+          resumeAfterRejectedVoice();
+          return;
+        }
         if (!identity.allowInterruptions && isSpeakingNow()) return;
-        const run = () => {
-          if (!convActiveRef.current) activateVedaImmediately(followOn);
-          else if (followOn) enqueueRuntimeUtterance(followOn);
-          else activateVedaImmediately(undefined);
+        const run = (command = followOn) => {
+          if (!convActiveRef.current) { activateVedaImmediately(command, true); return; }
+          if (command) { enqueueRuntimeUtterance(command); return; }
+          // Her name again while a conversation is marked active: answer it unless she is busy.
+          // A loop that stopped listening (a lost or hung turn) is started afresh; before, every
+          // later wake was dropped here until a reload.
+          const what = wakeWhileActive({
+            waitingForSpeech: voiceCmdWaitersRef.current.length > 0,
+            turnBusyForMs: inFlightRef.current ? Date.now() - inFlightSinceRef.current : 0,
+            speaking: isSpeakingRef.current || _isSpeakingTts,
+            quietForMs: Date.now() - loopProgressAtRef.current,
+          });
+          voiceTimelineMark("wake_while_active", { what });
+          if (what === "restart") {
+            // A hung request is dropped so the fresh conversation is not blocked behind it.
+            if (inFlightRef.current) { try { abortRef.current?.abort(); } catch { /* ignore */ } inFlightRef.current = false; }
+            activateVedaImmediately(undefined, true);
+          } else if (what === "ack") enterListening(true);
         };
-        if (identity.voiceAccessMode === "standard") run();
-        else void assertSpeakerForVoice().then((ok) => {
-          if (!ok) { setVoiceNotice("Unauthorized Speaker"); return; }
-          setVoiceNotice("Speaker Verified");
-          run();
-        });
+        // No speaker check: her name (with or without a command) runs straight away.
+        if (followOn) setVoiceNotice(null);
+        run();
       },
       onUtterance: (text) => {
-        const identity = getAssistantIdentity();
         const run = () => {
           if (convActiveRef.current) enqueueRuntimeUtterance(text);
           else activateVedaImmediately(text);
         };
-        if (identity.voiceAccessMode === "standard") run();
-        else void assertSpeakerForVoice().then((ok) => {
-          if (!ok) { setVoiceNotice("Unauthorized Speaker"); return; }
-          run();
-        });
+        setVoiceNotice(null);
+        run();
       },
       onError: (code, message) => {
         setWakeError(code);
         setVoiceNotice(message);
-      },
-      onInterim: (live) => {
-        if (convActiveRef.current && live) setConvText(live.slice(-140));
       },
       onNeedUnlock: (needed) => setVoiceUnlockNeeded(needed),
     }, getSpeechLang());
@@ -3340,7 +3836,7 @@ export function AgentPanel() {
   useEffect(() => {
     const listeningOn = handsFree && wakeSupported && getAssistantIdentity().continuousListening;
     if (!listeningOn) {
-      if (!convActiveRef.current) stopVoiceRuntime();
+      if (!convActiveRef.current) stopIdleVoiceListening();
       return;
     }
     if (!convActiveRef.current && !panelListening) {
@@ -3355,8 +3851,8 @@ export function AgentPanel() {
       if (!(e as CustomEvent).detail?.hold) return;
       if (convActiveRef.current || panelListening) stopConversation();
     };
-    window.addEventListener("ai-agent-mic-hold", onHold);
-    return () => window.removeEventListener("ai-agent-mic-hold", onHold);
+    window.addEventListener("veda-mic-hold", onHold);
+    return () => window.removeEventListener("veda-mic-hold", onHold);
   }, [panelListening, stopConversation]);
 
   const toggleHandsFree = useCallback(() => {
@@ -3366,11 +3862,18 @@ export function AgentPanel() {
       stopConversation();
       stopVoiceRuntime();
     } else {
+      shutdownRef.current = false;
       setWakeError(null);
       void unlockVoiceAudio("handsfree_toggle");
       startVoiceRuntime({ session: false });
     }
   }, [handsFree, stopConversation]);
+
+  // The greeting follows the company's assistant name, which loads after sign-in: cache the
+  // voice for the current one (panel open or not) so waking answers at once.
+  useEffect(() => {
+    void prepareWakeGreeting(greeting);
+  }, [greeting]);
 
   // Focus + warm-up + unlock attempt when panel opened
   useEffect(() => {
@@ -3381,12 +3884,12 @@ export function AgentPanel() {
     void (async () => {
       await unlockVoiceAudio("panel_open");
       setVoiceUnlockNeeded(needsVoiceUnlock());
-      const warm = await warmVoiceServices({ wakeGreeting: "Ready" });
-      void prepareWakeGreeting("Ready");
+      await prepareWakeGreeting(greeting);
+      const warm = await warmVoiceServices({ wakeGreeting: greeting });
       if (!cancelled) {
         setVoiceGettingReady(false);
         if (!warm.agent && !warm.tts) {
-          setVoiceNotice("AI voice services are slow to respond — answers may take a moment");
+          setVoiceNotice(`${getAssistantName()} services are slow to respond — answers may take a moment`);
         }
       }
     })();
@@ -3405,8 +3908,6 @@ export function AgentPanel() {
 
 
   const interruptSpeechRef = useRef<(then: "listen" | "keep") => boolean>(() => false);
-  const [vedaTalking, setVedaTalking] = useState(false);
-  useEffect(() => subscribeSpeaking(setVedaTalking), []);
   // Esc: first stops Veda talking, then stops hands-free conversation; Alt+M wakes Veda
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -3483,11 +3984,8 @@ export function AgentPanel() {
     };
   }, [handsFree]);
 
-  const history = messages.filter(m => m.content).map(m => ({
-    role: m.role,
-    content: m.content,
-    ...(m.role === "assistant" && m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}),
-  }));
+  // Cut-off replies stay in (as the interrupted marker), so the model still sees the unfinished request.
+  const history = historyForServer(messages);
 
   const dispatchDirectoryCreateIfNeeded = useCallback((targetPath: string) => {
     if (targetPath.includes("/customers?vedaNew=1")) {
@@ -3503,20 +4001,31 @@ export function AgentPanel() {
     }
   }, []);
 
-  const handleNavigate = useCallback((path: string, prefill: any, reason: string, key?: string): boolean => {
+  const handleNavigate = useCallback((path: string, prefill: any, reason: string, key?: string) => {
     const entry = key ? findNavByKey(key) : undefined;
-    const normalized = resolveAccessiblePath(entry ? entry.path : normalizeNavPath(path), hasModuleAccess);
+    const requested = path && normalizeNavPath(path);
+    const normalized = resolveAccessiblePath(requested && matchesAppRoute(requested) ? requested : entry?.path || requested, hasModuleAccess);
+    if (!matchesAppRoute(normalized)) {
+      const missing = "I couldn't find that page in BizOne.";
+      setMessages(p => isDuplicateNotice(p, missing) ? p : [...p, { id: `missing-page-${Date.now()}`, role: "assistant", content: missing, complete: true }]);
+      return;
+    }
     const access = checkPathAccess(normalized, hasModuleAccess);
     if (!access.allowed) {
       const deniedMsg = `You don't have access to ${access.label || "that module"}.`;
       logNavTrace({ resolver: "denied", key, targetPath: normalized });
-      setMessages(p => [...p, { id: `denied-${Date.now()}`, role: "assistant", content: deniedMsg, complete: true }]);
-      return false;
+      setMessages(p => isDuplicateNotice(p, deniedMsg) ? p : [...p, { id: `denied-${Date.now()}`, role: "assistant", content: deniedMsg, complete: true }]);
+      return;
     }
     unlockVedaModules();
     if (!prefill) clearVedaFormFillQueue();
     storeVedaPrefill(prefill);
-    const label = entry?.label || PATH_LABELS[normalized] || catalogLabelForPath(normalized) || reason || normalized.split("/").filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
+    if (isGuidedCreatePath(normalized)) {
+      guidedFormPathRef.current = normalized;
+    } else {
+      guidedFormPathRef.current = null;
+    }
+    const label = entry?.label || PATH_LABELS[normalized] || catalogLabelForPath(normalized) || navChipLabel(reason) || normalized.split("/").filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
     setMessages(p => p.map(m =>
       m.role === "assistant" && !m.complete
         ? { ...m, navigated: { path: normalized, label } }
@@ -3525,38 +4034,25 @@ export function AgentPanel() {
     logNavTrace({ resolver: "llm", key, targetPath: normalized });
     navigate(normalized);
     dispatchDirectoryCreateIfNeeded(normalized);
-    return true;
   }, [navigate, hasModuleAccess, dispatchDirectoryCreateIfNeeded]);
 
-  const handleUiEvent = useCallback((ev: {
-    type: string;
-    direction?: string;
-    path?: string;
-    entity?: string;
-    label?: string;
-    confirmedDiscard?: boolean;
-    query?: string;
-    status?: string;
-    clear?: boolean;
-    field?: string;
-    value?: string;
-    item?: Record<string, unknown>;
-    index?: number;
-    description?: string;
-  }) => {
+  const handleUiEvent = useCallback(async (ev: { type: string; direction?: string; target?: string; path?: string; entity?: string; label?: string; confirmedDiscard?: boolean }) => {
     if (ev.type === "open_form" && ev.path) {
       unlockVedaModules();
       const targetPath = normalizeNavPath(ev.path);
+      if (!matchesAppRoute(targetPath) || !checkPathAccess(targetPath, hasModuleAccess).allowed) return;
       navigate(targetPath);
       dispatchDirectoryCreateIfNeeded(targetPath);
       logNavTrace({ intent: "navigate", tool: "openForm", args: { entity: ev.entity }, resolvedRoute: ev.path, toPath: targetPath });
     } else if (ev.type === "close_dialog") {
-      const res = closeDialog();
+      const res = await closeDialog();
       logNavTrace({ tool: "closeDialog", closedWhat: res.closedWhat, dirty: hasUnsavedFormChanges() });
     } else if (ev.type === "cancel_form") {
       const res = cancelForm(navigate, resolveAgentPath(), { confirmedDiscard: ev.confirmedDiscard, previousPath: prevPathRef.current });
       if (res.needsConfirm) {
         pendingCloseDiscardRef.current = true;
+      } else if (res.closed) {
+        guidedFormPathRef.current = null;
       }
       logNavTrace({ tool: "cancelForm", closedWhat: res.closedWhat, dirty: hasUnsavedFormChanges(), confirmedDiscard: ev.confirmedDiscard });
     } else if (ev.type === "go_back") {
@@ -3565,69 +4061,16 @@ export function AgentPanel() {
       } else {
         navigate("/dashboard");
       }
-      setTimeout(() => {
-        postVedaUiAck({ action: "go_back", ok: true, path: window.location.pathname, at: Date.now() });
-      }, 120);
     } else if (ev.type === "scroll_page") {
-      const main = document.querySelector("main") || window;
-      const top = ev.direction === "top" ? 0 : ev.direction === "bottom" ? 99999 : undefined;
-      if (top !== undefined) main.scrollTo({ top, behavior: "smooth" });
-      else main.scrollBy({ top: ev.direction === "up" ? -420 : 420, behavior: "smooth" });
+      // The page, the left menu, or an open dialog — and report whether it really moved.
+      const target = (["main", "sidebar", "modal"].includes(String(ev.target)) ? ev.target : "main") as ScrollTarget;
+      const direction = (["up", "down", "top", "bottom"].includes(String(ev.direction)) ? ev.direction : "down") as ScrollDirection;
+      const r = runScroll(target, direction);
+      postVedaUiAck({ action: "scroll_page", ok: r.ok, detail: r, at: Date.now() });
     } else if (ev.type === "close_panel") {
       setOpen(false);
-    } else if (ev.type === "select_tab" && ev.label) {
-      const target = ev.label.trim().toLowerCase();
-      const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"], button[data-state], nav a, nav button'));
-      const tab = tabs.find((el) => {
-        if (el.closest("[data-veda-panel]")) return false;
-        const txt = (el.textContent || "").trim().toLowerCase();
-        return txt === target || txt.includes(target);
-      });
-      tab?.click();
-    } else if (ev.type === "apply_filter") {
-      if (ev.clear) {
-        const searchInputs = Array.from(document.querySelectorAll<HTMLInputElement>('main input[type="search"], main input[placeholder*="Search" i]'));
-        for (const inp of searchInputs) {
-          const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(inp), "value")?.set;
-          setter?.call(inp, "");
-          inp.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      } else {
-        if (ev.query) {
-          const searchInp = document.querySelector<HTMLInputElement>('main input[type="search"], main input[placeholder*="Search" i]');
-          if (searchInp) {
-            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(searchInp), "value")?.set;
-            setter?.call(searchInp, ev.query);
-            searchInp.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-        }
-        if (ev.status) {
-          queueVedaFormFill({ status: ev.status });
-        }
-      }
-    } else if (ev.type === "select_dropdown" && ev.field && ev.value !== undefined) {
-      void dispatchFill({ [ev.field]: ev.value }).then((fillRes: any) => {
-        const errs = Array.isArray(fillRes?.errors) ? fillRes.errors : [];
-        const verified = fillRes?.verified !== undefined ? Boolean(fillRes.verified) : (errs.length === 0);
-        postVedaUiAck({
-          action: "select_dropdown",
-          field: ev.field,
-          ok: verified,
-          verified,
-          before: fillRes?.before,
-          after: fillRes?.after,
-          errors: errs,
-          at: Date.now(),
-        });
-      });
-    } else if (ev.type === "refresh_data") {
-      void queryClient.invalidateQueries();
-    } else if (ev.type === "add_line_item" && ev.item) {
-      window.dispatchEvent(new CustomEvent("veda:add-line-item", { detail: ev.item }));
-    } else if (ev.type === "remove_line_item") {
-      window.dispatchEvent(new CustomEvent("veda:remove-line-item", { detail: { index: ev.index, description: ev.description } }));
     }
-  }, [navigate, resolveAgentPath, dispatchDirectoryCreateIfNeeded, queryClient]);
+  }, [navigate, resolveAgentPath]);
 
   const handleRecordEvent = useCallback((
     ev: { type: string; entity?: string; matches?: any[]; record?: any; id?: number; mode?: VedaRecordMode; name?: string },
@@ -3656,20 +4099,15 @@ export function AgentPanel() {
       }
       // Prefer server-provided mode-aware path when present
       const serverPath = (ev as any).path as string | undefined;
-      if (entity === "stock_items" && mode === "view" && window.location.pathname.startsWith("/stock")) {
-        if (executeVedaRecordAction({ entity: "stock_items", id: ev.id, mode, name: ev.name })) {
-          return;
-        }
-      }
       if (serverPath) {
-        // Already on that page (e.g. the Employees/Assets/Stock list): navigating to the same URL doesn't
+        // Already on that page (e.g. the Employees list): navigating to the same URL doesn't
         // remount it, so a queued action would never run. Run it on the live page instead.
-        if ((entity === "employees" || entity === "customers" || entity === "vendors" || entity === "assets" || entity === "stock_items" || entity === "ir8a_employers")
+        if ((entity === "employees" || entity === "customers" || entity === "vendors" || entity === "employers")
           && window.location.pathname === serverPath
           && executeVedaRecordAction({ entity, id: ev.id, mode, name: ev.name })) {
           return;
         }
-        if (entity === "customers" || entity === "vendors" || entity === "sales_persons" || entity === "address_book" || entity === "employees" || entity === "assets" || entity === "stock_items" || entity === "ir8a_employers") {
+        if (entity === "customers" || entity === "vendors" || entity === "sales_persons" || entity === "address_book" || entity === "employees" || entity === "employers") {
           queueVedaRecordAction({ entity, id: ev.id, mode, name: ev.name });
         }
         navigate(serverPath);
@@ -3703,241 +4141,312 @@ export function AgentPanel() {
     }
   }, [navigate]);
 
-  /** Offer an optional Open button for single-record lookups without auto-navigating on data queries. */
-  const showOnScreen = useCallback((ev: { entity?: string; id?: number; name?: string; path?: string; label?: string }, msgId: string, _voice: boolean) => {
+  /** Voice: take the user to the page/record the answer is about. Typed chat: offer an Open button instead. */
+  const showOnScreen = useCallback((ev: { entity?: string; id?: number; name?: string; path?: string; label?: string }, msgId: string, voice: boolean) => {
     if (!ev.path) return;
     const target: ShowTarget = { path: ev.path, label: ev.label || ev.path, entity: ev.entity, id: ev.id, name: ev.name };
     if (target.entity && target.id) focusRecordRef.current = { entity: target.entity, id: target.id, name: target.name || target.label };
-    setMessages(p => p.map(m => m.id === msgId ? { ...m, showTarget: target } : m));
-  }, []);
-
-  const respondToPendingAction = useCallback(async (msgId: string, action: PendingActionUI, decision: "approve" | "reject") => {
-    setMessages(p => p.map(m => m.id === msgId
-      ? {
-          ...m,
-          pendingActions: (m.pendingActions || []).map(a =>
-            a.id === action.id ? { ...a, status: decision === "approve" ? "approving" : "rejecting" } : a
-          ),
-        }
-      : m));
-    try {
-      const r = await fetch(`${BASE}/api/agent/pending-actions/${encodeURIComponent(action.id)}/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ decision, argsHash: action.argsHash }),
-      });
-      const data = await r.json().catch(() => ({} as any));
-      if (!r.ok) {
-        const msg = data?.error || data?.message || `Action ${decision} failed (${r.status}).`;
-        setMessages(p => p.map(m => m.id === msgId
-          ? {
-              ...m,
-              pendingActions: (m.pendingActions || []).map(a =>
-                a.id === action.id ? { ...a, status: "failed", statusMessage: msg } : a
-              ),
-            }
-          : m));
-        return;
-      }
-      const nextStatus: PendingActionUI["status"] = data.status === "executed"
-        ? "executed"
-        : data.status === "rejected"
-          ? "rejected"
-          : "failed";
-      const resultObj = (data.result && typeof data.result === "object") ? data.result : null;
-      const statusMsg = nextStatus === "rejected"
-        ? "Cancelled — action rejected by user."
-        : String(resultObj?.error || resultObj?.message || "Approved and executed.");
-      setMessages(p => p.map(m => m.id === msgId
-        ? {
-            ...m,
-            pendingActions: (m.pendingActions || []).map(a =>
-              a.id === action.id ? { ...a, status: nextStatus, statusMessage: statusMsg } : a
-            ),
-          }
-        : m));
-      if (nextStatus === "executed" && resultObj) {
-        if (resultObj._navigate) handleNavigate(resultObj._navigate.path, resultObj._navigate.prefill, resultObj._navigate.reason || "");
-        else if (typeof resultObj.navigatePath === "string" && resultObj.navigatePath) handleNavigate(resultObj.navigatePath, null, resultObj.docNumber || "");
-        if (resultObj._formAction?.action) dispatchVedaFormAction(resultObj._formAction.action);
-        if (resultObj._openRecord) handleRecordEvent({ type: "open_record", ...resultObj._openRecord });
-        if (resultObj._triggerEmail) {
-          const emailPayload = typeof resultObj._triggerEmail === "object" && resultObj._triggerEmail !== null
-            ? resultObj._triggerEmail
-            : resultObj;
-          void handleVedaEmail(
-            String(emailPayload.docType || "inv"),
-            Number(emailPayload.id),
-            Array.isArray(emailPayload.recipients) ? emailPayload.recipients : [],
-            emailPayload.docNumber ? String(emailPayload.docNumber) : undefined,
-          );
-        }
-        if (resultObj._documentUpdated) handleDocumentUpdated(resultObj._documentUpdated);
-        void queryClient.invalidateQueries();
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to submit approval.";
-      setMessages(p => p.map(m => m.id === msgId
-        ? {
-            ...m,
-            pendingActions: (m.pendingActions || []).map(a =>
-              a.id === action.id ? { ...a, status: "failed", statusMessage: msg } : a
-            ),
-          }
-        : m));
+    if (!voice) {
+      setMessages(p => p.map(m => m.id === msgId ? { ...m, showTarget: target } : m));
+      return;
     }
-  }, [handleNavigate, handleRecordEvent, handleVedaEmail, handleDocumentUpdated, queryClient]);
+    unlockVedaModules();
+    if (target.entity && target.id) {
+      handleRecordEvent({ type: "open_record", entity: target.entity, id: target.id, mode: "view", name: target.name });
+    } else if (window.location.pathname !== target.path) {
+      navigate(target.path);
+    }
+    setMessages(p => p.map(m => m.id === msgId ? { ...m, navigated: { path: target.path, label: target.label } } : m));
+  }, [handleRecordEvent, navigate]);
 
-  const runTurn = useCallback(async (
-    text: string,
-    fromVoice = false,
-    historyOverride?: Array<{ role: string; content: string; toolCalls?: string[] }>,
-  ) => {
-    const modelText = normalizeVoiceTranscript(text).trim();
-    if (!modelText) return;
 
+
+
+
+
+
+  const runTurn = useCallback(async (text: string, fromVoice = false) => {
+    const reply = async (message: string) => {
+      const result = await speakAndMaybeCapture(message, {
+        signal: panelListenAbortRef.current?.signal, captureAnswer: true,
+      });
+      if (result.interrupted) {
+        isSpeakingRef.current = false;
+        _isSpeakingTts = false;
+        if (!fromVoice) {
+          if (result.answer || !result.stop) activateVedaRef.current(result.answer, true);
+          return;
+        }
+        // Empty string = pause ("wait"); keep listening. "stop" ends voice mode via mic loop.
+        panelInterrupt.current = result.stop ? "stop" : (result.answer || "");
+        if (result.answer) setConvText(result.answer);
+      }
+    };
     _userHasInteracted = true;
-    const uid = `u-${Date.now()}`;
-    const aid = `a-${Date.now() + 1}`;
-    const turnHistory = historyOverride || history;
-    setMessages(p => [
-      ...p,
-      { id: uid, role: "user", content: modelText, fromVoice },
+    text = normalizeVoiceTranscript(text);
+
+    let answerText = text.trim();
+    // First of all: "open" / "select it" right after a file window opened is about that window
+    // (typed, mic button or voice loop alike) — never a cut-off request for the model to guess at.
+    if (isFilePickerFollowUp(answerText)) {
+      voiceTimelineMark("file_picker_hint", { text: answerText.slice(0, 40), via: fromVoice ? "voice" : "typed" });
+      setInput("");
+      const at = Date.now();
+      setMessages(p => [...p,
+        { id: `picker-u-${at}`, role: "user", content: answerText, fromVoice },
+        { id: `picker-${at}`, role: "assistant", content: FILE_PICKER_HINT, complete: true }]);
+      if (fromVoice || handsFree) await speak(FILE_PICKER_HINT);
+      return;
+    }
+    if (isShutdownCommand(answerText)) {
+      logVoiceControl("shutdown", answerText);
+      setInput("");
+      shutdownAssistant();
+      return;
+    }
+    if (isPauseCommand(answerText)) {
+      logVoiceControl("pause", answerText);
+      setInput("");
+      stopAllSentenceSpeakers();
+      cancelSpeech({ bargeIn: true });
+      if (!panelListenAbortRef.current && !convActiveRef.current) activateVedaRef.current(undefined, true);
+      else if (convActiveRef.current) enterListening(true);
+      return;
+    }
+
+    if (matchClosePanelCommand(answerText)) {
+      logVoiceControl("closePanel", answerText);
+      logNavTrace({ transcript: answerText, tool: "closePanel", closedWhat: "veda_panel", dirty: false });
+      setInput("");
+      setOpen(false);
+      return;
+    }
+
+    const uid = Date.now().toString();
+    const aid = `asst-${uid}`;
+    const agentPath = resolveAgentPath();
+
+    if (!_responseGen.allowSubmit(`${fromVoice ? "v" : "t"}:${answerText}`)) {
+      setThinking(false);
+      return;
+    }
+    setMessages(p => [...p,
+      { id: uid, role: "user", content: answerText, fromVoice },
       { id: aid, role: "assistant", content: "", toolCalls: [] },
     ]);
-    setInput("");
-    setThinking(true);
-    if (fromVoice) setConvState("processing");
+    setInput(""); setThinking(true);
     cancelSpeech();
     abortRef.current = new AbortController();
-    let streamedText = "";
-    let finalResponse = "";
-    const voiceReplyWanted = fromVoice || handsFree;
-    const sentenceSpeaker = voiceReplyWanted
-      ? createSentenceSpeaker(
-          abortRef.current.signal,
-          fromVoice && convActiveRef.current
-            ? (interruptCmd) => {
-                if (!interruptCmd || interruptCmd === "stop") return;
-                enqueueRuntimeUtterance(interruptCmd);
-              }
-            : undefined,
-        )
-      : null;
+    const shouldSpeak = fromVoice || handsFree;
+    const genId = _responseGen.begin();
+    const speaker = shouldSpeak ? createSentenceSpeaker(abortRef.current.signal,
+      fromVoice ? (command) => {
+        isSpeakingRef.current = false;
+        _isSpeakingTts = false;
+        panelInterrupt.current = command === "stop" ? "stop" : command;
+        if (command && command !== "stop") setConvText(command);
+        // Stop TTS immediately. Invalidating the generation rejects stale audio/text.
+        // Aborting the client SSE reader does NOT roll back committed ERP writes —
+        // report actual save status from tools/ACKs, never assume cancellation.
+        speaker?.stop();
+        cancelSpeech({ bargeIn: true });
+        _responseGen.invalidate();
+        try { abortRef.current?.abort(); } catch { /* ignore */ }
+      } : (command) => {
+        // Typed question, spoken answer: the user talked over Veda mid-answer.
+        // Stop her and carry on as a voice conversation with what they said.
+        voiceTimelineMark("typed_reply_interrupted", { command: command.slice(0, 60) });
+        isSpeakingRef.current = false;
+        _isSpeakingTts = false;
+        speaker?.stop();
+        cancelSpeech({ bargeIn: true });
+        _responseGen.invalidate();
+        try { abortRef.current?.abort(); } catch { /* ignore */ }
+        if (command && command !== "stop" && !isWakeOnlyUtterance(command.trim())) {
+          window.setTimeout(() => activateVedaRef.current(command), 60);
+        } else if (command !== "stop") {
+          // "Veda" / "wait" — stop talking and listen.
+          window.setTimeout(() => activateVedaRef.current(), 60);
+        }
+      },
+      // The moment their words are confirmed (not when their sentence ends): stop this turn's
+      // request so the server runs nothing more for it, drop its late screen actions, and show
+      // Listening while they finish speaking.
+      () => {
+        voiceTimelineMark("barge_in_cut_turn", { thinking: !full });
+        notePreviousInterrupted();
+        isSpeakingRef.current = false;
+        _isSpeakingTts = false;
+        _responseGen.invalidate();
+        try { abortRef.current?.abort(); } catch { /* ignore */ }
+        setConvState("listening");
+        setConvText("Listening…");
+      }, answerText) : null;
+    // Voice turns: the user may talk over her while she is still working, not only while she speaks.
+    if (fromVoice) speaker?.listenNow();
+    let full = "";
+    // This turn's own abort signal: a newer turn replaces abortRef, so check this one.
+    const turnSignal = abortRef.current.signal;
+    const turnLive = () => lateTurnEventAllowed({ current: _responseGen.isCurrent(genId), aborted: turnSignal.aborted });
     try {
-      await streamChat(
-        [...turnHistory.filter(m => m.content), { role: "user", content: modelText }],
+      // The user's words go to the model unchanged; form rules live in config/veda/engine-guidance.md.
+      const userContent = answerText;
+      console.info("[VEDA-DEBUG][LLM-REQ]", { path: fromVoice ? "mic_voice" : "typed_chat", agentPath, userContent, historyLen: history.length });
+      _turnInputMode = fromVoice ? "voice" : "text";
+      const streamStatus = await streamChat(
+        [...history, { role: "user", content: userContent }],
         memory,
         chunk => {
-          finalResponse = chunk;
-          setMessages(p => p.map(m => m.id === aid ? { ...m, content: finalResponse } : m));
-          if (fromVoice) setConvText(finalResponse.slice(-150));
+          // Interrupted or replaced: late chunks of this run are dropped.
+          if (!turnLive()) return;
+          const joined = joinReplyChunk(full, chunk);
+          if (!joined.added) return;
+          full = joined.full;
+          setMessages(p => p.map(m => m.id === aid ? { ...m, content: full } : m));
+          speaker?.push(joined.added);
         },
-        tool => setMessages(p => p.map(m => m.id === aid ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] } : m)),
-        (path, prefill, reason, key) => handleNavigate(path, prefill, reason, key),
+        (tool, label) => {
+          // Tool events may reflect already-committed ERP work — keep badges even after barge-in.
+          setMessages(p => p.map(m => m.id === aid
+            ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool], stepLabels: [...(m.stepLabels ?? (m.toolCalls ?? []).map(() => "")), label || ""] }
+            : m));
+        },
+        (path, prefill, reason) => {
+          if (!turnLive()) {
+            voiceTimelineMark("late_turn_event_dropped", { kind: "navigate", path: String(path || "").slice(0, 60) });
+            return;
+          }
+          if (isGuidedCreatePath(path)) guidedFormPathRef.current = path;
+          handleNavigate(path, prefill, reason);
+        },
         abortRef.current.signal,
         dispatchFill,
-        action => dispatchVedaFormAction(action),
+        (action) => queueVedaFormAction(action),
         handleDocumentUpdated,
-        (docType, id, recipients, docNumber) => {
-          void handleVedaEmail(docType, id, recipients, docNumber);
-        },
-        resolveAgentPath(),
+        (dt, id, recipients, docNumber) => { void handleVedaEmail(dt, id, recipients, docNumber); },
+        agentPath,
         selectedCompany?.id,
-        handleUiEvent,
-        event => event.type === "show" ? showOnScreen(event, aid, fromVoice) : handleRecordEvent(event, aid),
-        event => {
-          if (event.type === "plan" && Array.isArray(event.steps)) {
-            setMessages(p => p.map(m => m.id === aid ? { ...m, planSteps: event.steps as Message["planSteps"] } : m));
+        // Interrupted or replaced: a late page change, record view or status line of this run is
+        // dropped too (it used to open a page or add a bubble after "Interrupted").
+        (ev) => {
+          if (!turnLive()) {
+            voiceTimelineMark("late_turn_event_dropped", { kind: `ui:${ev.type}` });
+            return;
           }
-          if (event.type === "progress" && event.message) {
-            setMessages(p => p.map(m => m.id === aid ? { ...m, progressNote: String(event.message) } : m));
+          return handleUiEvent(ev);
+        },
+        (ev) => {
+          if (!turnLive()) {
+            voiceTimelineMark("late_turn_event_dropped", { kind: `record:${ev.type}` });
+            return;
           }
-          if (event.type === "verify") {
+          return ev.type === "show" ? showOnScreen(ev, aid, fromVoice) : handleRecordEvent(ev, aid);
+        },
+        (ev) => {
+          if (!turnLive()) return;
+          if (ev.type === "plan" && Array.isArray(ev.steps)) {
+            setMessages(p => p.map(m => m.id === aid ? { ...m, planSteps: ev.steps as Message["planSteps"] } : m));
+          }
+          if (ev.type === "progress" && ev.message) {
+            setMessages(p => p.map(m => m.id === aid ? { ...m, progressNote: String(ev.message) } : m));
+            setConvText(String(ev.message).slice(0, 120));
+          }
+          if (ev.type === "verify") {
             setMessages(p => p.map(m => m.id === aid ? {
               ...m,
-              verified: Boolean(event.verified),
-              verifyClaim: String(event.claim || ""),
+              verified: Boolean(ev.verified),
+              verifyClaim: String(ev.claim || ""),
             } : m));
           }
         },
-        delta => {
-          streamedText += delta;
-          if (!finalResponse) {
-            setMessages(p => p.map(m => m.id === aid ? { ...m, content: streamedText } : m));
-            if (fromVoice) setConvText(streamedText.slice(-150));
-          }
-          if (sentenceSpeaker) {
-            setThinking(false);
-            sentenceSpeaker.push(delta);
-          }
-        },
-        action => {
-          setMessages(p => p.map(m => m.id === aid ? {
-            ...m,
-            pendingActions: [...(m.pendingActions ?? []), { ...action, status: "pending" }],
-          } : m));
-        },
       );
-      const reply = (finalResponse || streamedText).trim();
-      setMessages(p => p.map(m => m.id === aid
-        ? { ...m, complete: true, content: reply || m.content || "The AI service returned no response." }
-        : m));
-      ambientHistoryRef.current = [
-        ...turnHistory.filter(m => m.content),
-        { role: "user", content: modelText },
-        ...(reply ? [{ role: "assistant", content: reply }] : []),
-      ].slice(-16);
-      // Clear Thinking before TTS playback begins so Thinking and Speaking never overlap.
-      setThinking(false);
-      if (reply) {
-        lastAssistantReplyRef.current = reply;
-        if (sentenceSpeaker) {
-          if (!sentenceSpeaker.spokeAny) {
-            sentenceSpeaker.push(reply);
-          }
-          await sentenceSpeaker.flush();
-          markVoicePerfEvent("audio_play_end");
-          const snap = snapshotVoiceTurnPerf();
-          if (snap) {
-            void fetch(`${BASE}/api/agent/voice-telemetry`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify({ traceId: snap.traceId, metrics: snap }),
-            }).catch(() => {});
+      // They cut in: hand their words on before this turn ends (the voice loop runs them next).
+      if (speaker?.interrupting) await speaker.waitForInterrupt();
+      if (!full.trim() && (streamStatus === "superseded" || !turnLive())) {
+        // The user spoke again before she answered: the newer turn answers. This one stays as a quiet
+        // "Interrupted" (and as the interrupted marker in the history, so its request is not lost).
+        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, interrupted: true, content: "" } : m));
+      } else if (!full.trim()) {
+        // No words came back from the model: say so plainly; never guess a form to open instead.
+        console.warn("[VEDA-DEBUG][FALLBACK] send() empty reply:", { fromVoice, answerText });
+        const msg = AI_UNREACHABLE;
+        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: msg } : m));
+        if (fromVoice || handsFree) {
+          speaker?.stop();
+          const p = speak(msg, abortRef.current?.signal);
+          if (fromVoice) await p; else void p;
+        }
+      } else {
+        const inv = full.match(/\b(INV-\d+)\b/);
+        const qt = full.match(/\b(QT-\d+)\b/);
+        if (inv) { setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, docRef: { number: inv[1], path: "/invoices" } } : m)); appendMemory(`Created invoice ${inv[1]}`); }
+        else if (qt) { setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, docRef: { number: qt[1], path: "/quotations" } } : m)); appendMemory(`Created quotation ${qt[1]}`); }
+        else {
+          // Cut off after she had started answering: keep her words, marked as interrupted.
+          const cutOff = streamStatus === "superseded" || !turnLive();
+          setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, ...(cutOff ? { interrupted: true } : {}) } : m));
+        }
+        if (shouldSpeak && !isSilentReply(full) && turnLive()) {
+          lastAssistantReplyRef.current = full;
+          isSpeakingRef.current = true;
+          const p = speaker ? speaker.flush() : speak(isGuidedCreatePath(agentPath) ? full.slice(0, 120) : full, abortRef.current?.signal);
+          const doneSpeak = p.finally(() => {
+            isSpeakingRef.current = false;
+            // Spoken (or failed / cancelled): hand the mic back now, not after the watchdog.
+            releaseSpeakingUi("reply_spoken");
+          });
+          if (fromVoice) {
+            // Bounded: a reply whose audio never reports its end must not hold the voice loop
+            // (and the "Speaking…" bar) forever. Past the limit, stop her and listen again.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const limit = replyWaitLimitMs(full, ENDPOINT_CUT_OFF_MS + 8000);
+            const finished = await Promise.race([
+              doneSpeak.then(() => true, () => true),
+              new Promise<boolean>((r) => { timer = setTimeout(() => r(false), limit); }),
+            ]);
+            clearTimeout(timer);
+            if (!finished) {
+              voiceTimelineMark("reply_speak_timeout", { ms: limit });
+              cancelSpeech();
+              releaseSpeakingUi("reply_speak_timeout");
+            }
+          } else {
+            void doneSpeak;
           }
         }
       }
-    } catch (error) {
-      sentenceSpeaker?.stop();
-      setThinking(false);
-      if (!(error instanceof Error && error.name === "AbortError")) {
-        console.error("[assistant] model request failed:", error);
-        const failure = error instanceof Error && error.message
-          ? error.message
-          : "The AI service could not complete the request. Please check provider configuration and try again.";
-        const reply = (finalResponse || streamedText).trim();
-        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: reply || failure } : m));
-        if (fromVoice || handsFree) await speak(reply || failure);
+    } catch (e: any) {
+      if (e.name === "AbortError" || !turnLive()) {
+        // Barge-in aborted the stream — keep whatever text we have and continue chat.
+        // Their words are still being captured: wait for them (the voice loop takes them next).
+        if (!(await speaker?.waitForInterrupt())) speaker?.stop();
+        // Never a bare "…": a quiet "Interrupted", and the interrupted marker in the history.
+        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, interrupted: true, content: full || m.content || "" } : m));
       } else {
-        const reply = (finalResponse || streamedText).trim();
-        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: reply || m.content } : m));
+        // The model could not be reached: say so, and nothing else (no guessing what was meant).
+        console.error("[VEDA-DEBUG][FALLBACK] send() streamChat catch:", { fromVoice, answerText, err: e?.message || e });
+        const msg = AI_UNREACHABLE;
+        setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: msg } : m));
+        speaker?.stop();
+        if (fromVoice) await reply(msg);
+        else if (handsFree) void speak(msg);
       }
     } finally {
-      setThinking(false);
-      if (fromVoice && convActiveRef.current) {
-        setConvText("");
-        setConvState("listening");
-      }
-      abortRef.current = null;
+      // The thinking-time listener must not outlive a turn that ended without speaking.
+      if (fromVoice && speaker && !speaker.interrupting) speaker.stop();
+      isSpeakingRef.current = false; setThinking(false); abortRef.current = null;
+      // Turn complete: nothing left playing → never leave "Speaking…" up or the mic closed.
+      releaseSpeakingUi("turn_complete");
+      // Ended (answered, failed or cut off): its step line and the working bubble stop spinning.
+      setMessages(p => p.map(m => settleMessage(m, aid)));
+      const settled = settledConvState({
+        convState: convStateRef.current, turnBusy: false,
+        speaking: isSpeakingNow() || _isSpeakingTts, convActive: convActiveRef.current,
+      });
+      if (settled) setConvState(settled);
     }
-
-    return;
-
-  }, [history, memory, handleNavigate, resolveAgentPath, dispatchFill, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, handsFree, handleUiEvent, handleRecordEvent, showOnScreen]);
-  modelTurnRef.current = runTurn;
+  }, [thinking, history, memory, handleNavigate, resolveAgentPath, dispatchFill, messages, selectedCompany?.id, handleDocumentUpdated, handleVedaEmail, navigate, handsFree, handleRecordEvent, showOnScreen]);
+  runTurnRef.current = runTurn;
 
   const send = useCallback(async (text: string, fromVoice = false) => {
     // Sending while Veda is still talking: stop her and take the new message (don't silently ignore Enter).
@@ -3948,8 +4457,9 @@ export function AgentPanel() {
         await new Promise((r) => setTimeout(r, 50));
       }
     }
-    if (!text.trim() || thinking || inFlightRef.current) return;
+    if (!text.trim() || (!isShutdownCommand(text) && (thinking || inFlightRef.current))) return;
     inFlightRef.current = true;
+        inFlightSinceRef.current = Date.now();
     try {
       await runTurn(text, fromVoice);
     } finally {
@@ -3964,23 +4474,22 @@ export function AgentPanel() {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); }
   };
 
-  // Panel mic: unlocks audio on tap, stays listening across turns, asks once on idle timeout, then shuts down cleanly.
+  // Panel mic: one tap starts listening; utterance ends on pause (silence) — not tap-to-stop.
   const mic = async () => {
     if (thinking || transcribing) return;
     _userHasInteracted = true;
-    void unlockVoiceAudio("mic_tap");
     // Second tap only cancels if already listening (escape hatch)
     if (panelListening || convState === "listening") {
       panelListenAbortRef.current?.abort();
       cancelSpeech();
-      // A voice conversation shows the same Listening state: the tap ends it too.
+      // A "Veda" voice conversation shows the same Listening state: the tap ends it too.
       if (convActiveRef.current) stopConversation();
       setPanelListening(false);
       setConvState("idle");
       setConvText("");
       return;
     }
-    // One microphone owner. The wake-word listener (and any active conversation) must let go,
+    // One microphone owner. The wake-word listener (and any "Veda" conversation) must let go,
     // or the two recognizers abort each other and the mic sits on "Listening…" hearing nothing.
     // Wake listening resumes when this mic loop ends (see the runtime effect on panelListening).
     if (convActiveRef.current) stopConversation();
@@ -3993,38 +4502,35 @@ export function AgentPanel() {
     const ctrl = new AbortController();
     panelListenAbortRef.current = ctrl;
     panelInterrupt.current = "";
-    let askedIdle = false;
     try {
       while (!ctrl.signal.aborted) {
         setConvState("listening");
         setConvText("");
-        const interrupted = panelInterrupt.current;
+        const interrupted = panelInterrupt.current || takePendingBargeAnswer();
         const t = interrupted || await listenForCommand(text => setConvText(text), ctrl.signal, {
-          lastTranscript: lastSpokenWordsRef.current,
-          maxWaitMs: askedIdle ? VOICE_IDLE_SHUTDOWN_GRACE_MS : VOICE_IDLE_ASK_MS,
-          silentOnIdle: true,
+          onNoSpeech: () => setVoiceError("I didn't hear anything, tap the mic and try again"),
         });
         if (ctrl.signal.aborted) break;
         panelInterrupt.current = "";
         const trimmed = String(t || "").trim();
         if (!trimmed) {
-          if (!askedIdle) {
-            askedIdle = true;
-            const checkIn = "Are you still there? Do you need anything else?";
-            appendVoiceTurn(undefined, checkIn);
-            setConvState("speaking");
-            setConvText("");
-            await speak(checkIn, ctrl.signal, "other", { force: true });
-            continue;
-          }
-          // Still no voice command after asking -> shut down cleanly to idle
-          break;
-        }
-        askedIdle = false;
-        if (isStopCommand(trimmed)) {
-          break;
+          // Interrupted with "wait/hold on" — keep the mic open and continue chat.
+          continue;
         }
         lastSpokenWordsRef.current = trimmed;
+        if (isShutdownCommand(trimmed)) {
+          logVoiceControl("shutdown", trimmed);
+          shutdownAssistant();
+          break;
+        }
+        if (!interrupted && isPauseCommand(trimmed)) {
+          cancelSpeech({ bargeIn: true });
+          continue;
+        }
+        if ((interrupted && trimmed === "stop") || isStopCommand(trimmed)) {
+          await speak("Voice mode stopped.");
+          break;
+        }
         if (interrupted) {
           setConvState("interrupted");
           await new Promise(r => setTimeout(r, 40));
@@ -4145,22 +4651,6 @@ export function AgentPanel() {
             </button>
           )}
           <button
-            onClick={() => {
-              const next = !diagOpen;
-              setDiagOpen(next);
-              if (next) void loadDiagnostics();
-            }}
-            title="AI Performance Diagnostics"
-            className={cn(
-              "w-7 h-7 flex items-center justify-center rounded-lg transition-colors",
-              diagOpen
-                ? "text-primary bg-primary/10"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted",
-            )}
-          >
-            <Activity className="h-3.5 w-3.5" />
-          </button>
-          <button
             onClick={toggleDocked}
             title={isDocked ? "Float panel" : "Dock to side"}
             className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
@@ -4181,38 +4671,8 @@ export function AgentPanel() {
         </div>
       </div>
 
-      {/* Optional Developer Performance Diagnostics */}
-      {diagOpen && (
-        <div className="px-3 py-2 border-b border-border bg-muted/40 text-[11px] space-y-1 shrink-0">
-          <div className="flex items-center justify-between font-medium text-foreground">
-            <span>Model: {diagData?.configuredModel || "—"}</span>
-            <button
-              type="button"
-              onClick={() => void loadDiagnostics()}
-              className="text-[10px] px-1.5 py-0.5 rounded bg-background border border-border hover:bg-muted"
-            >
-              Refresh
-            </button>
-          </div>
-          {diagData?.summary ? (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-muted-foreground">
-              <span>STT: {diagData.sttEngine || "browser"}</span>
-              <span>Active/Cancel: {diagData.activeRequests ?? 0}/{diagData.cancelledCount ?? 0}</span>
-              <span>Median: {diagData.summary.medianMs ?? "—"} ms</span>
-              <span>P95: {diagData.summary.p95Ms ?? "—"} ms</span>
-              <span>TTFT Med: {diagData.summary.ttftMedianMs ?? "—"} ms</span>
-              <span>TTS Med: {diagData.ttsMedianMs ?? "—"} ms</span>
-              <span>Tools/Msg: {diagData.totalToolCalls ?? 0}/{diagData.totalModelCalls ?? 0}</span>
-              <span>Timeouts: {diagData.timeoutCount ?? 0}</span>
-            </div>
-          ) : (
-            <div className="text-muted-foreground">Loading telemetry…</div>
-          )}
-        </div>
-      )}
-
       {/* Content */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-4 py-4">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto min-h-0 px-4 py-4">
         {!hasMessages ? (
           /* ── Gemini Welcome ── */
           <div className="flex flex-col items-center justify-center min-h-[320px] py-4">
@@ -4252,9 +4712,15 @@ export function AgentPanel() {
           /* ── Chat thread ── */
           <div className="space-y-4">
             {earlierButton}
-            {messages.map(msg => (
+            {messages.map(msg => msg.notice ? (
+              <div key={msg.id} className="flex justify-center" data-veda-notice="true">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] text-slate-500">
+                  <MicOff className="h-3 w-3" /> {msg.content}
+                </span>
+              </div>
+            ) : (
               <div key={msg.id} className={cn(
-                "flex gap-2.5 min-w-0",
+                "flex gap-2.5",
                 msg.role === "user" ? "justify-end" : "justify-start",
               )}>
                 {msg.role === "assistant" && (
@@ -4264,35 +4730,40 @@ export function AgentPanel() {
                 )}
 
                 <div className={cn(
-                  "flex flex-col gap-1.5 min-w-0",
+                  "flex flex-col gap-1.5",
                   msg.role === "user" ? "items-end max-w-[80%]" : "items-start max-w-[85%]",
                 )}>
-                  {/* Tool badges */}
-                  {msg.toolCalls && msg.toolCalls.length > 0 && (
-                    <div className="flex flex-wrap gap-1 max-w-full min-w-0">
-                      {msg.toolCalls.map((tc, i) => {
-                        const done = !!msg.complete;
-                        const icon = done
-                          ? <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500" />
-                          : tc === "getFinancialStats" ? <BarChart2 className="h-2.5 w-2.5" />
-                          : tc === "navigateTo" ? <Navigation className="h-2.5 w-2.5" />
-                          : <Loader2 className="h-2.5 w-2.5 animate-spin" />;
-                        return (
-                          <span key={i} className={cn(
-                            "text-xs rounded-full px-2 py-0.5 flex items-center gap-1 border max-w-full min-w-0",
-                            done
-                              ? "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-400"
-                              : "bg-muted border-border text-muted-foreground",
-                          )}>
-                            {icon}
-                            <span className="truncate">{done ? (TOOL_LABELS[tc] || tc) : "Working…"}</span>
-                          </span>
-                        );
-                      })}
+                  {/* Internal steps: one live status while working, one collapsible summary after. */}
+                  {msg.toolCalls && msg.toolCalls.length > 0 && (msg.complete || !thinking ? (
+                    <div className="flex flex-col items-start gap-1" data-veda-steps="done">
+                      <button
+                        type="button"
+                        onClick={() => toggleSteps(msg.id)}
+                        aria-expanded={expandedSteps.has(msg.id)}
+                        className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                        {completedStepsSummary(msg.toolCalls.length)}
+                        <ChevronDown className={cn("h-3 w-3 transition-transform", expandedSteps.has(msg.id) && "rotate-180")} />
+                      </button>
+                      {expandedSteps.has(msg.id) && (
+                        <ol className="ml-1.5 space-y-0.5 border-l border-border pl-2.5 text-[11px] text-muted-foreground">
+                          {/* Identical steps in a row show once, with a count ("Reading the screen (×3)"). */}
+                          {groupedSteps(msg.toolCalls, msg.stepLabels, TOOL_LABELS).map((step, i) => (
+                            <li key={i} title={step.tool}>{step.text}</li>
+                          ))}
+                        </ol>
+                      )}
                     </div>
-                  )}
+                  ) : !msg.progressNote && (
+                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-veda-steps="live">
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      {liveStepStatus(msg.toolCalls, TOOL_LABELS, msg.stepLabels)}
+                    </span>
+                  ))}
 
-                  {msg.planSteps && msg.planSteps.length > 0 && (
+                  {/* Plan and Verified are for developers (vedaDebug = 1); end users see only the reply and actions. */}
+                  {vedaDebugOn() && msg.planSteps && msg.planSteps.length > 0 && (
                     <div className="text-[11px] text-muted-foreground space-y-0.5 rounded-md border border-border px-2 py-1.5">
                       <div className="font-medium text-foreground">Plan</div>
                       {msg.planSteps.slice(0, 4).map((s) => (
@@ -4306,7 +4777,7 @@ export function AgentPanel() {
                       {msg.progressNote}
                     </span>
                   )}
-                  {msg.complete && msg.verifyClaim && (
+                  {vedaDebugOn() && msg.complete && msg.verifyClaim && (
                     <span className={cn(
                       "text-[11px] rounded-full px-2 py-0.5 border",
                       msg.verified
@@ -4405,64 +4876,23 @@ export function AgentPanel() {
                     </div>
                   )}
 
-                  {/* Pending Consequential Action Approval Cards */}
-                  {msg.pendingActions && msg.pendingActions.length > 0 && (
-                    <div className="w-full space-y-2 my-1">
-                      {msg.pendingActions.map((act) => {
-                        const isPending = !act.status || act.status === "pending";
-                        const busy = act.status === "approving" || act.status === "rejecting";
-                        return (
-                          <div key={act.id} className="rounded-xl border border-amber-300/70 bg-amber-50/70 dark:border-amber-700/60 dark:bg-amber-950/30 p-2.5 text-xs space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-foreground">Approval required: {TOOL_LABELS[act.tool] || act.tool}</span>
-                              <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-200/60 dark:bg-amber-800/60 text-amber-900 dark:text-amber-200">
-                                {act.risk}
-                              </span>
-                            </div>
-                            <div className="text-foreground/90">{act.summary}</div>
-                            {act.statusMessage && (
-                              <div className={cn("text-[11px]", act.status === "executed" ? "text-emerald-700 dark:text-emerald-400" : act.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-                                {act.statusMessage}
-                              </div>
-                            )}
-                            {(isPending || busy) && (
-                              <div className="flex items-center gap-2 pt-0.5">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void respondToPendingAction(msg.id, act, "approve")}
-                                  className="px-2.5 py-1 rounded-md bg-primary text-primary-foreground text-[11px] font-medium hover:opacity-90 disabled:opacity-50"
-                                >
-                                  {act.status === "approving" ? "Executing…" : "Approve & Execute"}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void respondToPendingAction(msg.id, act, "reject")}
-                                  className="px-2.5 py-1 rounded-md border border-border bg-background text-[11px] font-medium hover:bg-muted disabled:opacity-50"
-                                >
-                                  {act.status === "rejecting" ? "Cancelling…" : "Reject"}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
                   {/* Bubble */}
                   {(msg.content || msg.role === "assistant") && (
                     <div className={cn(
-                      "text-sm leading-relaxed max-w-full min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]",
+                      "text-sm leading-relaxed",
                       msg.role === "user"
                         ? "bg-primary text-primary-foreground px-3.5 py-2.5 rounded-2xl rounded-tr-sm"
                         : "text-foreground bg-muted/30 px-3.5 py-2.5 rounded-2xl rounded-tl-sm border border-border/40",
                     )}>
                       {msg.content ? (
-                        <MarkdownText text={msg.content} />
-                      ) : msg.complete ? (
-                        <span className="text-muted-foreground">The AI service returned no response.</span>
+                        <>
+                          <MarkdownText text={msg.content} />
+                          {msg.interrupted && (
+                            <span className="mt-1 block text-[11px] italic text-muted-foreground" data-veda-interrupted="true">Interrupted</span>
+                          )}
+                        </>
+                      ) : msg.interrupted ? (
+                        <span className="text-[11px] italic text-muted-foreground" data-veda-interrupted="true">Interrupted</span>
                       ) : (
                         <div className="flex gap-1 items-center h-4">
                           <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40 animate-bounce [animation-delay:0ms]" />
@@ -4494,22 +4924,45 @@ export function AgentPanel() {
                 </div>
 
                 {msg.role === "user" && (
-                  <div className="shrink-0 w-6 h-6 rounded-lg bg-muted text-foreground/60 flex items-center justify-center text-xs font-bold mt-0.5">
-                    Y
+                  <div
+                    className="shrink-0 w-6 h-6 rounded-lg bg-muted text-foreground/60 flex items-center justify-center text-xs font-bold mt-0.5"
+                    title={user?.username || undefined}
+                    aria-hidden="true"
+                  >
+                    {myInitial}
                   </div>
                 )}
               </div>
             ))}
 
-            {/* Assistant Thinking / Processing (mutually exclusive with Listening and Speaking) */}
-            {(thinking || convState === "processing") && !panelListening && convState !== "listening" && !vedaTalking && convState !== "speaking" && getMicPhase() !== "SPEAKING" && (
+            {saveWithoutAsking && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+                <span>Saving without asking (void, send and delete still ask or stay off)</span>
+                <button type="button" className="font-medium underline underline-offset-2" onClick={askBeforeSavingAgain}>
+                  Ask again
+                </button>
+              </div>
+            )}
+
+            {/* Assistant Thinking / Processing (fallback indicator before response stream) */}
+            {(thinking || convState === "processing") && !panelListening && convState !== "listening" && (
               <div className="flex justify-start gap-2.5 animate-in fade-in duration-200">
                 <div className="shrink-0 w-6 h-6 rounded-lg bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400 text-white flex items-center justify-center mt-0.5 shadow-xs">
                   <Sparkles className="h-3.5 w-3.5 animate-spin text-white" />
                 </div>
                 <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-muted/40 border border-border/50 text-foreground text-sm">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
-                  <span className="text-xs text-muted-foreground font-medium">Thinking…</span>
+                  {stepDone ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span className="text-xs text-foreground font-medium">{stepDone}</span>
+                      <Loader2 className="h-3 w-3 animate-spin text-muted-foreground shrink-0" aria-label="Replying" />
+                    </>
+                  ) : (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
+                      <span className="text-xs text-muted-foreground font-medium">Thinking…</span>
+                    </>
+                  )}
                 </div>
               </div>
             )}

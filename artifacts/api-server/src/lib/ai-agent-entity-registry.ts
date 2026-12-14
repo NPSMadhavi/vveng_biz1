@@ -320,9 +320,9 @@ export const ENTITY_REGISTRY: Record<string, EntityRegistryEntry> = {
     aliases: ["asset", "assets", "fixed asset", "fixed assets", "asset register", "assest", "assests"],
     module: "assets",
     routes: {
-      default: { list: "/assets/register", new: "/assets/new", edit: "/assets/:id/edit", view: "/assets" },
+      default: { list: "/assets/register", new: "/assets/new", edit: "/assets/:id/edit", view: "/assets/:id/edit" },
     },
-    viewAction: "dialog",
+    viewAction: "route",
     table: "assets",
     // "type" is the Asset Name on the form; tag is the Asset Tag (FA1, FA2…).
     searchFields: ["type", "tag", "serial", "category", "model"],
@@ -334,42 +334,22 @@ export const ENTITY_REGISTRY: Record<string, EntityRegistryEntry> = {
     sidebarGroup: "fixed_assets",
     b1Read: true,
   },
-  projects: {
-    key: "projects",
-    label: "Projects",
-    aliases: ["project", "projects", "organizations", "sites", "site", "proj", "prj"],
-    module: "projects",
-    routes: {
-      default: { list: "/projects/organizations-sites", new: "/projects/new", edit: "/projects/:id/edit", view: "/projects/:id" },
-    },
-    viewAction: "route",
-    table: "projects",
-    searchFields: ["name", "code", "status", "description"],
-    nameCol: "name",
-    numberCol: "code",
-    statusCol: "status",
-    softDelete: false,
-    defaultSort: { field: "created_at", dir: "desc" },
-    sidebarGroup: "other",
-    b1Read: true,
-  },
-  ir8a_employers: {
-    key: "ir8a_employers",
-    label: "Employers (IR8A)",
-    aliases: ["employer", "employers", "ir8a employer", "ir8a employers"],
+  employers: {
+    key: "employers",
+    label: "Employers",
+    aliases: ["employer", "employers", "employer's", "ir8a employer", "ir8a employers", "employers ir8a", "emplyer", "employar"],
     module: "payroll",
-    routes: {
-      default: { list: "/payroll/ir8a/employers", new: "/payroll/ir8a/employers", edit: "/payroll/ir8a/employers", view: "/payroll/ir8a/employers" },
-    },
+    // One page; a record opens in that page's view / edit dialog.
+    routes: { default: { list: "/payroll/ir8a/employers", new: "/payroll/ir8a/employers", edit: "/payroll/ir8a/employers", view: "/payroll/ir8a/employers" } },
     viewAction: "dialog",
     table: "ir8a_employers",
     searchFields: ["employer_name", "uen", "signatory_name", "designation"],
     nameCol: "employer_name",
     numberCol: "uen",
     softDelete: false,
-    defaultSort: { field: "id", dir: "desc" },
+    defaultSort: { field: "created_at", dir: "desc" },
     sidebarGroup: "payroll",
-    b1Read: false,
+    b1Read: true,
   },
 };
 
@@ -523,9 +503,6 @@ export function openRecordPath(
   const pattern = recordMode === "edit" ? (routes.edit || routes.view) : (routes.view || routes.edit);
   if (entry.key === "stock_items") {
     return fillRouteId(routes.edit || "/stock/:id/edit", id);
-  }
-  if (entry.key === "assets" && recordMode === "view") {
-    return routes.view || "/assets";
   }
   return fillRouteId(pattern, id) || routes.list;
 }

@@ -29,6 +29,17 @@ export function routeExists(path: string): boolean {
   return routeSet.has(String(path || "").split("?")[0].replace(/\/+$/, "") || "/");
 }
 
+export function matchesAppRoute(path: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//")) return false;
+  if (routeExists(path)) return true;
+  const parts = path.split(/[?#]/)[0].replace(/\/+$/, "").split("/");
+  return CATALOG_ROUTES.some((route) => {
+    const pattern = route.path.split("/");
+    return pattern.length === parts.length && pattern.every((part, index) =>
+      part.startsWith(":") ? Boolean(parts[index]) : part === parts[index]);
+  });
+}
+
 export function moduleForPath(path: string): string | null {
   const clean = String(path || "").split("?")[0].replace(/\/+$/, "") || "/";
   return CATALOG_ROUTES.find((r) => r.path === clean)?.module || null;
@@ -77,9 +88,19 @@ export function pagesInGroup(groupId: string, branch?: string | null): CatalogPa
 
 /** Compact list sent to the server so the language model knows every page, including new ones. */
 export function pageCatalogForServer(): Array<{ path: string; label: string; group?: string }> {
-  const visible = visibleSidebarPaths();
-  return CATALOG_PAGES
-    .filter((p) => !p.hidden && (!visible || visible.has(p.path)))
+  return catalogForServer(CATALOG_PAGES, visibleSidebarPaths());
+}
+
+/**
+ * The pages to tell the server about. A collapsed sidebar group (Business Entities, Transactions,
+ * Inventory…) does not render its child links, so filtering by the links on screen dropped every page
+ * in it and "open business entities" got "I can't find that page". A group with none of its links on
+ * screen is collapsed: all its pages are kept (the server still checks access before opening one).
+ */
+export function catalogForServer(pages: CatalogPage[], visible: Set<string> | null): Array<{ path: string; label: string; group?: string }> {
+  const groupShown = new Set(pages.filter((p) => visible?.has(p.path)).map((p) => p.groupId || ""));
+  return pages
+    .filter((p) => !p.hidden && (!visible || visible.has(p.path) || !groupShown.has(p.groupId || "")))
     .map((p) => ({
       path: p.path,
       label: speakableLabel(p.label),

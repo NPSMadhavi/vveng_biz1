@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "agentName": "Veda",
+  "timezone": "Asia/Singapore",
+  "currency": "SGD",
+  "engine": {
+    "defaultTimeoutMs": 180000,
+    "minTimeoutMs": 5000,
+    "maxTimeoutMs": 180000
+  },
+  "gateway": {
+    "chatTimeoutMs": 180000,
+    "toolTimeoutMs": 240000,
+    "maxCompletionTokens": 8192,
+    "maxToolIterations": 5,
+    "systemPromptMaxChars": 24000,
+    "systemPromptClipChars": 16000,
+    "systemPromptGatewayChars": 12000,
+    "modelProbeTimeoutMs": 4000,
+    "modelLookupTtlMs": 30000,
+    "maxMessageChars": 20000,
+    "preferredModelPattern": "",
+    "defaultModel": "",
+    "maxTokens": 2048,
+    "temperature": 0.2,
+    "retryDelayMs": 300,
+    "sttTimeoutMs": 18000,
+    "sttEngine": "fast-whisper",
+    "ttsTimeoutMs": 12000,
+    "ttsMaxChars": 12000,
+    "ttsMaxChunks": 8,
+    "ttsMaxInputChars": 4096,
+    "ttsModel": "tts-1",
+    "ttsOpenaiVoice": "nova",
+    "ttsDefaultVoice": "en-US-female",
+    "ttsProbeTimeoutMs": 8000,
+    "ttsVoicesTtlMs": 60000,
+    "ttsCircuitFails": 5,
+    "ttsCircuitWindowMs": 30000,
+    "ttsCircuitCooldownMs": 15000
+  },
+  "routing": {
+    "engineIntents": ["infra_monitor", "chitchat"],
+    "bizoneKeywords": ["invoice", "quotation", "payroll", "employee", "customer", "vendor", "gst", "receivable", "payable", "purchase order", "sales order"]
+  },
+  "tools": {
+    "readOnly": [
+      "countRecords", "queryMetric", "listRecords", "getRecord", "searchRecords", "getSalesHistory",
+      "getFinancialStats", "searchCustomers", "searchVendors", "searchInvoices",
+      "getInvoice", "searchQuotations", "getQuotation", "searchPurchaseOrders",
+      "getPurchaseOrder", "searchDeliveryOrders", "getDeliveryOrder",
+      "searchVendorInvoices", "searchGRN", "searchStockItems", "getStockItem",
+      "searchEmployees", "searchAssets", "getAsset", "getCompanySettings",
+      "recallMemory", "findOrganizations", "listOrganizationSites", "listSiteLevels", "getScreenState"
+    ],
+    "requiresApproval": [
+      "submitCurrentForm",
+      "confirmDocument", "voidInvoice", "knockOffInvoice", "sendDocumentEmail",
+      "createInvoice", "createQuotation", "createPurchaseOrder", "createEmployee", "createAsset",
+      "createStockItem", "applyPreviewToApp", "forgetMemory",
+      "updateOrganization", "updateSite", "updateSiteLevel"
+    ],
+    "noApproval": ["rememberAboutUser", "setSaveAccess"],
+    "askEvenWithSaveAccess": [
+      "voidInvoice", "knockOffInvoice", "sendDocumentEmail", "forgetMemory"
+    ],
+    "saveAccessHours": 8,
+    "uiActions": [
+      "navigateTo", "goBack", "scrollPage", "clickUiControl", "clickControl", "pageAction",
+      "fillCurrentForm", "submitCurrentForm", "previewCurrentDocument", "downloadCurrentDocument",
+      "openForm", "openDirectoryForm", "openRecord", "closeDialog", "cancelForm", "closePanel",
+      "waitForPath", "assertVisible"
+    ]
+  },
+  "brain": {
+    "maxToolRounds": 24,
+    "messages": {
+      "askFallback": "Could you tell me a bit more?",
+      "tooManySteps": "That needed more steps than I can take at once, so I stopped partway. Say \"continue\" and I'll carry on with what's left.",
+      "lostConnection": "I lost my connection partway through, so some of that may not be finished. Please check before trying again.",
+      "doneFallback": "Done.",
+      "notChanged": "Sorry, I didn't actually do that yet. Say it once more and I'll do it now.",
+      "actNow": "You replied \"{reply}\" but called no tool, so nothing happened on screen. Do it now by calling the right tool, or say plainly that you can't."
+    },
+    "actionPromisePattern": "(?:\\b(?:i\\s*(?:will|'ll|am\\s+going\\s+to|'m\\s+going\\s+to)|let\\s+me|i\\s*(?:am|'m)\\s+(?:now\\s+)?(?:navigating|opening|taking\\s+you|going))\\s+(?:now\\s+)?(?:navigate|open|take\\s+you|go|bring\\s+you|show|fill|set|save|submit|update|change|create|add|delete|remove|click|switch|move|close|cancel|search|look|find|check|pull\\s+up|remind|notify|schedule|send|email))|\\b(?:saving|submitting|creating|posting|sending|updating|recording)\\s+(?:it|this|that|the\\s+[\\w-]+(?:\\s+[\\w-]+)?)\\s+(?:now|right\\s+now|for\\s+you)\\b|\\b(?:it|this|they|the\\s+[\\w-]+)\\s+(?:will|should)\\s+(?:appear|show\\s+up|be\\s+(?:saved|created|added|listed|visible))\\b[^.?!]*\\b(?:shortly|soon|in\\s+a\\s+moment|momentarily)\\b",
+    "changeClaimPattern": "\\b(?:i(?:'ve|\\s+have)?|it(?:'s|\\s+(?:has\\s+been|is|was))|has\\s+been|have\\s+been)\\s+(?:now\\s+|successfully\\s+)?(?:updated|saved|renamed|changed|created|deleted|removed|submitted|confirmed|voided|recorded|sent|emailed|paid|navigated|opened|filled|filtered|taken\\s+you|moved\\s+you)\\b"
+  },
+  "voiceControls": {
+    "shutdown": ["shutdown", "shut down", "shut yourself down", "shutdown yourself", "shut down yourself", "turn yourself off", "go silent", "shutdown and go silent", "shut down and go silent", "stop listening"],
+    "stop": ["bye", "bye bye", "goodbye", "good bye", "exit", "that's all", "thats all", "end conversation", "end the conversation", "end chat", "end the chat"],
+    "pause": ["stop", "stop veda", "stop it", "stop talking", "stop speaking", "wait", "hold on", "pause", "quiet", "be quiet", "shut up"],
+    "closePanel": ["close veda", "close the panel", "close panel", "close the chat", "close chat", "close the assistant", "close assistant", "hide veda", "hide the panel", "hide panel", "hide the chat", "hide chat", "hide the assistant", "hide assistant", "minimize veda", "minimize the panel", "minimize panel", "minimize the chat", "minimize chat"],
+    "interrupt": ["wait", "hold on", "hang on", "one sec", "one second", "one moment", "excuse me", "sorry", "hey veda", "veda"]
+  }
+}

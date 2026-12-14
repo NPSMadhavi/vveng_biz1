@@ -4,7 +4,6 @@
  * otherwise a local hashed bag-of-tokens vector so similar commands still match.
  */
 import { companyDbContext, masterPool, pool } from "@workspace/db";
-import { getAiConfig } from "./ai-config.js";
 
 const LOCAL_DIM = 256;
 // Veda keeps every conversation (no pruning). Recall scans recent turns plus
@@ -31,12 +30,12 @@ export interface MemoryHit {
 const tableReadyByDb = new WeakMap<object, Promise<void>>();
 
 function gatewayBase(): string {
-  return getAiConfig().apiUrl;
+  return (process.env.VEDA_GATEWAY_URL || "").trim().replace(/\/$/, "");
 }
 
 function gatewayHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const key = getAiConfig().apiKey;
+  const key = (process.env.VEDA_API_KEY || "").trim();
   if (key) {
     headers.Authorization = `Bearer ${key}`;
     headers["X-API-Key"] = key;
@@ -130,13 +129,22 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 async function gatewayEmbed(text: string): Promise<number[] | null> {
   const base = gatewayBase();
-  const model = getAiConfig().embedModel;
-  if (!base || !model) return null;
+  if (!base) return null;
+  const model = (process.env.VEDA_EMBED_MODEL || "nomic-embed-text").trim();
   const input = String(text || "").trim().slice(0, 4000);
   if (!input) return null;
   const root = base.replace(/\/v1$/i, "");
   const headers = gatewayHeaders();
   const tryUrls: Array<{ url: string; body: unknown; parse: (j: any) => number[] | null }> = [
+    {
+      // AI gateway embeddings service (BGE-M3, 1024-d): {texts:[...]} -> {embeddings:[[...]]}
+      url: `${root}/api/v1/embeddings`,
+      body: { texts: [input] },
+      parse: (j) => {
+        const arr = j?.embeddings?.[0];
+        return Array.isArray(arr) && arr.length && arr.every((x: unknown) => typeof x === "number") ? arr : null;
+      },
+    },
     {
       url: /\/v1$/i.test(base) ? `${base}/embeddings` : `${root}/v1/embeddings`,
       body: { model, input },
@@ -231,13 +239,16 @@ export async function storeMemoryChunk(input: {
   assistant?: string;
   tools?: string[];
   path?: string;
-}): Promise<void> {
+}): Promise<boolean> {
+  // true = stored (or already stored); false = skipped or failed. Fire-and-forget callers ignore it.
   const user = String(input.user || "").trim();
-  if (user.length < 2) return;
+  if (user.length < 3) return false;
+  // Skip pure UI/chitchat noise
+  if (/^(?:yes|yeah|ok|okay|no|stop|wait|hi|hello|thanks|thank you)[.!]?$/i.test(user)) return false;
   try {
     await ensureVedaMemoryTables();
     const { content, summary } = chunkText(input);
-    if (await isDuplicateChunk(input.companyId, input.userId, content)) return;
+    if (await isDuplicateChunk(input.companyId, input.userId, content)) return true;
     const embedding = await embedText(`${summary}\n${content}`);
     await pool.query(
       `INSERT INTO veda_memory_chunks
@@ -256,9 +267,21 @@ export async function storeMemoryChunk(input: {
         embedding.length,
       ],
     );
+    return true;
   } catch (err) {
     console.warn("[veda-memory] store failed:", err instanceof Error ? err.message : err);
+    return false;
   }
+}
+
+/** Remove one of this user's own memory items. Returns false when it is not theirs or not found. */
+export async function deleteOwnMemoryChunk(companyId: number | string, userId: number | string, id: number): Promise<boolean> {
+  await ensureVedaMemoryTables();
+  const res = await pool.query(
+    `DELETE FROM veda_memory_chunks WHERE id = $1 AND company_id = $2 AND user_id = $3`,
+    [id, companyId, userId],
+  );
+  return (res.rowCount ?? 0) > 0;
 }
 
 export async function retrieveSimilarChunks(input: {
@@ -355,13 +378,24 @@ export async function retrieveSimilarChunks(input: {
 }
 
 /**
- * Filter memory hits purely by vector similarity threshold.
- * Contains no keyword/regex topic blacklists.
+ * Drop chunks that would contaminate the current query
+ * (e.g. employee names leaking into asset-list questions).
  */
-export function filterMemoryHitsForQuery(_query: string, hits: MemoryHit[]): MemoryHit[] {
+export function filterMemoryHitsForQuery(query: string, hits: MemoryHit[]): MemoryHit[] {
+  const q = String(query || "").toLowerCase();
+  const wantsAssets = /\bassets?\b/.test(q) && !/\bemployee|staff|payroll\b/.test(q);
+  const wantsEmployees = /\b(employees?|staff|payroll)\b/.test(q);
+  const wantsInventory = /\b(stock|sku|inventory|warehouse)\b/.test(q);
   return hits.filter((h) => {
+    const c = `${h.summary || ""}\n${h.content}`.toLowerCase();
+    if (wantsAssets) {
+      if (/\bemployee|madhavi|designation|joining\b/.test(c) && !/\basset\b/.test(c)) return false;
+    }
+    if (wantsEmployees && /\basset|sku|warehouse\b/.test(c) && !/\bemployee|staff\b/.test(c)) return false;
+    if (wantsInventory && /\bemployee|invoice customer\b/.test(c) && !/\bstock|sku|inventory\b/.test(c)) return false;
+    // Prefer command_success / preference slightly by keeping them; drop very weak preference noise
     if (h.kind === "preference" && h.score < 0.4) return false;
-    return h.score >= MIN_SCORE;
+    return true;
   });
 }
 

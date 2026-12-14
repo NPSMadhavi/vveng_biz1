@@ -1,7 +1,9 @@
-import { generatePO_PDF, generateInvoice_PDF, generateQuotation_PDF, generateDO_PDF } from "@/lib/pdf";
+import { generatePO_PDF, generateInvoice_PDF, generateQuotation_PDF, generateDO_PDF, generateCreditNote_PDF, generateDebitNote_PDF } from "@/lib/pdf";
 import { deliveryOrderPdfAttachments, markDeliveryOrdersSent } from "@/lib/invoice-delivery-order-email";
 
-export type VedaEmailDocType = "inv" | "qt" | "po" | "do";
+export type VedaEmailDocType = "inv" | "qt" | "po" | "do" | "cn" | "dn";
+
+export const VEDA_EMAIL_DOC_TYPES: readonly VedaEmailDocType[] = ["inv", "qt", "po", "do", "cn", "dn"];
 
 function base64ToBlob(base64: string, mime: string): Blob {
   const binary = atob(base64);
@@ -51,6 +53,17 @@ function buildEmailCopy(
       body: `Dear ${doc.customerContact || "Sir/Madam"},\n\nPlease find attached Quotation ${number}.\n\nThank you.`,
     };
   }
+  if (docType === "cn" || docType === "dn") {
+    // Same wording as the Credit / Debit Notes pages' own Send Email.
+    const label = docType === "cn" ? "Credit Note" : "Debit Note";
+    const number = (docType === "cn" ? doc.cnNumber : doc.dnNumber) || `${docType.toUpperCase()}-${doc.id}`;
+    return {
+      filename: `${number}.pdf`,
+      partyEmail: doc.contactEmail || undefined,
+      subject: `${label} ${number} | ${companyName}`,
+      body: `Dear ${doc.contactPerson || "Sir/Madam"},\n\nPlease find attached ${label} ${number}.\n\nThank you.`,
+    };
+  }
   const number = doc.doNumber || `DO-${doc.id}`;
   return {
     filename: `${number}.pdf`,
@@ -69,6 +82,8 @@ async function generatePdfBase64(
   if (docType === "po") content = await generatePO_PDF(doc, company, { returnBase64: true });
   else if (docType === "inv") content = await generateInvoice_PDF(doc, company, null, { returnBase64: true });
   else if (docType === "qt") content = await generateQuotation_PDF(doc, company, null, { returnBase64: true });
+  else if (docType === "cn") content = await generateCreditNote_PDF({ ...doc, items: doc.items || [] }, company, { returnBase64: true });
+  else if (docType === "dn") content = await generateDebitNote_PDF({ ...doc, items: doc.items || [] }, company, { returnBase64: true });
   else content = await generateDO_PDF(doc, company, { returnBase64: true });
 
   if (typeof content !== "string" || !content) {
@@ -102,6 +117,8 @@ export async function vedaAutoSendDocumentEmail(options: {
       inv: "invoices",
       qt: "quotations",
       do: "delivery-orders",
+      cn: "credit-notes",
+      dn: "debit-notes",
     };
     const apiPath = pathMap[docType];
     const doc = await fetchJson<any>(`/api/${apiPath}/${id}`);
@@ -151,7 +168,7 @@ export async function vedaAutoSendDocumentEmail(options: {
     }
 
     const docNumber =
-      doc.poNumber || doc.invNumber || doc.qtNumber || doc.doNumber || String(id);
+      doc.poNumber || doc.invNumber || doc.qtNumber || doc.doNumber || doc.cnNumber || doc.dnNumber || String(id);
 
     return { ok: true, recipients, docNumber };
   } catch (e: any) {

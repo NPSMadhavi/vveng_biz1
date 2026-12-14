@@ -478,7 +478,7 @@ export default function CustomersPage() {
         </div>
         <Card>
           <CardContent className="pt-6 space-y-4">
-          <div className={`space-y-4 py-2 ${isView ? "pointer-events-none select-none" : ""}`}>
+          <div data-veda-form="true" className={`space-y-4 py-2 ${isView ? "pointer-events-none select-none" : ""}`}>
             <div className="space-y-1.5">
               <Label>Company / Customer Name <span className="text-destructive">*</span></Label>
               <Input value={form.name || ""} onChange={e => setField("name", e.target.value)} />

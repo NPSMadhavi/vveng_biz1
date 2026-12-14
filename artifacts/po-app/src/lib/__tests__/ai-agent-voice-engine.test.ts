@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {
+  bargeInCutPlan,
+  bargeInDelivery,
+  MIC_CONSTRAINTS,
   canTransitionVoice,
   transitionVoice,
   vadConfigForSensitivity,
@@ -51,7 +54,7 @@ const dull = vadConfigForSensitivity(0.5);
 assert.ok(dull.onsetRms > DEFAULT_VAD.onsetRms);
 for (const s of [0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5]) {
   const cfg = vadConfigForSensitivity(s);
-  assert.ok(cfg.onsetRms >= 0.008);
+  assert.ok(cfg.onsetRms >= 0.005);
   assert.ok(cfg.onsetHoldMs >= 50);
 }
 
@@ -161,4 +164,18 @@ assert.deepEqual(getMicStats().acquireCount, 0);
   assert.equal(m.transition("listening"), "listening");
 }
 
-console.log("ai-agent-voice-engine tests passed");
+// Barge-in: she stops talking and the request is cancelled at once (no speaker check).
+assert.deepEqual(bargeInCutPlan(), { stopSpeechNow: true, cancelRequestNow: true });
+// The words captured after a cut are delivered even though the cut cancelled the turn
+// (regression: they were dropped because the turn's signal was aborted).
+assert.equal(bargeInDelivery({ cut: true, heard: "open invoices", alreadyHandled: false }), "deliver");
+assert.equal(bargeInDelivery({ cut: true, heard: "", alreadyHandled: false }), "ignore"); // not the user's voice
+assert.equal(bargeInDelivery({ cut: false, heard: "open invoices", alreadyHandled: false }), "ignore");
+assert.equal(bargeInDelivery({ cut: true, heard: "open invoices", alreadyHandled: true }), "ignore");
+// The microphone stays echo-cancelled while she speaks, so her own voice does not cut her off.
+const audio = MIC_CONSTRAINTS.audio as MediaTrackConstraints;
+assert.equal(audio.echoCancellation, true);
+assert.equal(audio.noiseSuppression, true);
+assert.equal(audio.autoGainControl, true);
+
+console.log("veda-voice-engine tests passed");

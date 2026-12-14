@@ -11,19 +11,19 @@
 
 | Layer | File | Behaviour |
 |-------|------|-----------|
-| Classifier | `ai-agent-form-intent.ts` (po-app + api-server) | Intent categories; incomplete clarifiers; UPDATE/CORRECT/UNDO before ANSWER |
-| Guided employee | `ai-agent-guided-employee.ts` | Classify first; editHistory undo; field-scoped validation; CANCEL/BACK/YIELD signals |
+| Classifier | `veda-form-intent.ts` (po-app + api-server) | Intent categories; incomplete clarifiers; UPDATE/CORRECT/UNDO before ANSWER |
+| Guided employee | `veda-guided-employee.ts` | Classify first; editHistory undo; field-scoped validation; CANCEL/BACK/YIELD signals |
 | Agent panel | `agent-panel.tsx` | Handle CANCEL_FORM / NAVIGATE_BACK / YIELD_TO_ORCHESTRATOR (text + voice) |
-| Server session | `ai-agent-form-session.ts` + `agent.ts` | Same classifier; clarify short-circuit (no unrelated validation) |
+| Server session | `veda-form-session.ts` + `agent.ts` | Same classifier; clarify short-circuit (no unrelated validation) |
 
 ## Automated results
 
-### Intent unit (`ai-agent-form-intent.test.ts`) — **PASS**
+### Intent unit (`veda-form-intent.test.ts`) — **PASS**
 
-### Form session (`ai-agent-form-session.test.ts`) — **PASS**  
+### Form session (`veda-form-session.test.ts`) — **PASS**  
 Includes clarify / rename-meta / cross-field update while email pending.
 
-### Acceptance matrix (`ai-agent-guided-employee-acceptance.test.ts`) — **16/16 PASS**
+### Acceptance matrix (`veda-guided-employee-acceptance.test.ts`) — **16/16 PASS**
 
 | # | Scenario | Result |
 |---|----------|--------|
@@ -55,7 +55,7 @@ Includes clarify / rename-meta / cross-field update while email pending.
 ## Commands
 
 ```bash
-node --import tsx artifacts/po-app/src/lib/__tests__/ai-agent-form-intent.test.ts
-node --import tsx artifacts/po-app/src/lib/__tests__/ai-agent-guided-employee-acceptance.test.ts
-DATABASE_URL=postgresql://localhost:5432/veda_test node --import tsx artifacts/api-server/src/lib/__tests__/ai-agent-form-session.test.ts
+node --import tsx artifacts/po-app/src/lib/__tests__/veda-form-intent.test.ts
+node --import tsx artifacts/po-app/src/lib/__tests__/veda-guided-employee-acceptance.test.ts
+DATABASE_URL=postgresql://localhost:5432/veda_test node --import tsx artifacts/api-server/src/lib/__tests__/veda-form-session.test.ts
 ```

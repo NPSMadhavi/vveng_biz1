@@ -1,37 +1,63 @@
 import crypto from "crypto";
-import { pool } from "@workspace/db";
-import { decideVoiceAccess, type VoiceAccessMode } from "./ai-assistant-policy.js";
+import pg from "pg";
+import { companyDbContext, masterPool } from "@workspace/db";
+import type { VoiceAccessMode } from "./ai-assistant-policy.js";
+import { vedaAgentName } from "./ai-agent-config.js";
 
-const SERVICE = (process.env.SPEAKER_SERVICE_URL || "http://127.0.0.1:8098").replace(/\/$/, "");
+/**
+ * Voice samples and speaker profiles use the dedicated voice database.
+ */
+function assistantDatabaseUrl(): string {
+  const explicit = String(process.env.AI_ASSISTANT_DATABASE_URL || "").trim();
+  if (!explicit) {
+    throw new Error("AI_ASSISTANT_DATABASE_URL is required for voice storage.");
+  }
+  return explicit;
+}
+
+let assistantPool: pg.Pool | null = null;
+
+function getAssistantPool(): pg.Pool {
+  if (!assistantPool) assistantPool = new pg.Pool({ connectionString: assistantDatabaseUrl(), connectionTimeoutMillis: 1500 });
+  return assistantPool;
+}
 
 export type AssistantConfig = {
   agentName: string;
+  /** What wakes the assistant, e.g. "Hey Veda". Empty means "Hey <agentName>". */
+  wakeWord: string;
   aliases: string[];
   speakingVoice: string;
   voiceAccessMode: VoiceAccessMode;
   continuousListening: boolean;
   allowInterruptions: boolean;
+  /** How long the user may pause before their words are taken as finished (ms). */
+  endOfSpeechMs: number;
 };
 
-const DEFAULTS: AssistantConfig = {
-  agentName: "AI Agent",
-  aliases: ["ai agent", "agent", "assistant"],
+export const END_OF_SPEECH_MIN_MS = 600;
+export const END_OF_SPEECH_MAX_MS = 4000;
+export const END_OF_SPEECH_DEFAULT_MS = 1400;
+
+export function normalizeEndOfSpeechMs(value: unknown, fallback = END_OF_SPEECH_DEFAULT_MS): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.round(Math.min(END_OF_SPEECH_MAX_MS, Math.max(END_OF_SPEECH_MIN_MS, n)));
+}
+
+export const ASSISTANT_DEFAULTS: AssistantConfig = {
+  // Read when used, so VEDA_AGENT_NAME / config agentName apply without a hardcoded name.
+  get agentName() {
+    return vedaAgentName();
+  },
+  wakeWord: "",
+  aliases: [],
   speakingVoice: "",
   voiceAccessMode: "standard",
   continuousListening: true,
   allowInterruptions: true,
+  endOfSpeechMs: END_OF_SPEECH_DEFAULT_MS,
 };
-
-type Profile = {
-  id: number;
-  companyId: number;
-  userId: number;
-  displayName: string;
-  embedding: number[];
-  model: string;
-};
-
-const cache = new Map<string, Profile[]>();
 
 function keyMaterial(): Buffer {
   return crypto.createHash("sha256").update(process.env.SESSION_SECRET || "bizone-ai-voice").digest();
@@ -56,14 +82,15 @@ export function decryptJson<T>(payload: string): T {
   return JSON.parse(text) as T;
 }
 
-let ready: Promise<void> | null = null;
+const settingsReady = new WeakMap<pg.Pool, Promise<void>>();
 
-export function ensureAiAssistantTables(): Promise<void> {
-  if (!ready) {
-    ready = pool.query(`
+function ensureAssistantSettingsTable(pool: pg.Pool): Promise<void> {
+  const existing = settingsReady.get(pool);
+  if (existing) return existing;
+  const pending = pool.query(`
       CREATE TABLE IF NOT EXISTS company_ai_assistants (
         company_id INTEGER PRIMARY KEY,
-        agent_name TEXT NOT NULL DEFAULT 'AI Agent',
+        agent_name TEXT NOT NULL DEFAULT '',
         aliases JSONB NOT NULL DEFAULT '[]',
         speaking_voice TEXT NOT NULL DEFAULT '',
         voice_access_mode TEXT NOT NULL DEFAULT 'standard',
@@ -71,6 +98,21 @@ export function ensureAiAssistantTables(): Promise<void> {
         allow_interruptions BOOLEAN NOT NULL DEFAULT TRUE,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE company_ai_assistants ADD COLUMN IF NOT EXISTS wake_word TEXT NOT NULL DEFAULT '';
+      ALTER TABLE company_ai_assistants ADD COLUMN IF NOT EXISTS end_of_speech_ms INTEGER NOT NULL DEFAULT 1400;
+  `).then(() => undefined).catch((error: unknown) => {
+    settingsReady.delete(pool);
+    throw error;
+  });
+  settingsReady.set(pool, pending);
+  return pending;
+}
+
+let ready: Promise<void> | null = null;
+
+export function ensureAiAssistantTables(): Promise<void> {
+  if (!ready) {
+    const pending = getAssistantPool().query(`
       CREATE TABLE IF NOT EXISTS ai_speaker_profiles (
         id SERIAL PRIMARY KEY,
         company_id INTEGER NOT NULL,
@@ -95,6 +137,19 @@ export function ensureAiAssistantTables(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE (company_id, user_id, sample_no)
       );
+      -- Voiceprints now live in the Speaker Recognition Engine. This table only maps a user
+      -- to the engine's speaker_id; embedding_enc of older rows is cleared on re-enrolment.
+      ALTER TABLE ai_speaker_profiles ADD COLUMN IF NOT EXISTS engine_speaker_id UUID;
+      ALTER TABLE ai_speaker_profiles ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ;
+      ALTER TABLE ai_speaker_profiles ALTER COLUMN embedding_enc DROP NOT NULL;
+      -- Voice Match strictness chosen by the user on their own voice ("standard" | "strict").
+      ALTER TABLE ai_speaker_profiles ADD COLUMN IF NOT EXISTS match_strictness TEXT NOT NULL DEFAULT 'standard';
+      -- The engine's sealed voiceprint (engine SPEAKER_STORAGE=client): only the engine can open it,
+      -- and only for this company and user. A row without one has no learnt voice.
+      ALTER TABLE ai_speaker_profiles ADD COLUMN IF NOT EXISTS voiceprint_sealed TEXT;
+      -- Explicit consent recorded with the samples; samples without it are never enrolled.
+      ALTER TABLE ai_voice_samples ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ;
+      ALTER TABLE ai_voice_samples ADD COLUMN IF NOT EXISTS retain_audio BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE TABLE IF NOT EXISTS ai_assistant_audit (
         id SERIAL PRIMARY KEY,
         company_id INTEGER NOT NULL,
@@ -103,21 +158,30 @@ export function ensureAiAssistantTables(): Promise<void> {
         detail TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
-    `).then(() => undefined);
+    `).then(() => undefined).catch((error: unknown) => {
+      // Let the next request retry initialization after a database failure.
+      ready = null;
+      throw error;
+    });
+    ready = pending;
+    return pending;
   }
   return ready;
 }
 
 function asConfig(row: any): AssistantConfig {
   const aliases = Array.isArray(row?.aliases) ? row.aliases : [];
-  const mode = row?.voice_access_mode;
   return {
-    agentName: String(row?.agent_name || "AI Agent").slice(0, 40),
+    agentName: String(row?.agent_name || vedaAgentName()).slice(0, 40),
+    wakeWord: String(row?.wake_word || "").slice(0, 60),
     aliases: aliases.map((item: unknown) => String(item)).slice(0, 12),
-    speakingVoice: String(row?.speaking_voice || ""),
-    voiceAccessMode: mode === "personal" || mode === "restricted" ? mode : "standard",
+    // A voice since removed from the speech engine (Nicole) speaks as the default voice.
+    speakingVoice: isRemovedSpeakingVoice(row?.speaking_voice) ? "" : String(row?.speaking_voice || ""),
+    // The voice lock was removed: spoken commands are never blocked by voice, whatever was saved.
+    voiceAccessMode: "standard",
     continuousListening: row?.continuous_listening !== false,
     allowInterruptions: row?.allow_interruptions !== false,
+    endOfSpeechMs: normalizeEndOfSpeechMs(row?.end_of_speech_ms),
   };
 }
 
@@ -127,10 +191,11 @@ function asConfig(row: any): AssistantConfig {
  * word the fast paths already understand. Inside a sentence the name is data ("customer Nova Tech").
  * Same rule as canonicalAssistantText in the app (po-app/src/lib/assistant-identity.ts).
  */
-export function canonicalAssistantText(raw: string, config: Pick<AssistantConfig, "agentName" | "aliases">): string {
+export function canonicalAssistantText(raw: string, config: Pick<AssistantConfig, "agentName" | "aliases"> & { wakeWord?: string }): string {
   const text = String(raw || "");
-  if (!text || String(config.agentName || "").trim().toLowerCase() === "veda") return text;
-  const terms = [config.agentName, ...(config.aliases || [])]
+  const core = String(config.wakeWord || "").toLowerCase().replace(/^(?:(?:hey|hi|hello|ok|okay|yo|oye)\s+)+/, "").trim();
+  if (!text || (String(config.agentName || "").trim().toLowerCase() === "veda" && (!core || core === "veda"))) return text;
+  const terms = [config.agentName, ...(config.aliases || []), core]
     .map((t) => String(t || "").trim())
     .filter((t) => t.length >= 2)
     .sort((a, b) => b.length - a.length)
@@ -148,349 +213,83 @@ export function canonicalAssistantText(raw: string, config: Pick<AssistantConfig
   return out.replace(new RegExp(`(\\b(?:stop|close|hide|minimi[sz]e)\\s+)${name}`, "giu"), "$1veda");
 }
 
-const assistantConfigCache = new Map<number, { value: AssistantConfig; at: number }>();
-const ASSISTANT_CFG_TTL_MS = 60_000;
-
 export async function getCompanyAssistant(companyId: number): Promise<AssistantConfig> {
-  const cached = assistantConfigCache.get(companyId);
-  if (cached && Date.now() - cached.at < ASSISTANT_CFG_TTL_MS) {
-    return cached.value;
+  const pool = companyDbContext.getStore() ?? masterPool;
+  await ensureAssistantSettingsTable(pool);
+  const select = "SELECT * FROM company_ai_assistants WHERE company_id = $1";
+  const result = await pool.query(select, [companyId]);
+  if (result.rows[0]) return asConfig(result.rows[0]);
+
+  // Copy an existing configuration once when upgrading from dedicated storage.
+  if (process.env.AI_ASSISTANT_DATABASE_URL?.trim()) {
+    const lookup = { text: select, values: [companyId], query_timeout: 1000 };
+    const legacy = await getAssistantPool().query(lookup).catch(() => null);
+    if (legacy?.rows[0]) {
+      const config = asConfig(legacy.rows[0]);
+      const inserted = await pool.query(
+        `INSERT INTO company_ai_assistants
+          (company_id, agent_name, wake_word, aliases, speaking_voice, voice_access_mode, continuous_listening, allow_interruptions, end_of_speech_ms)
+         VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9)
+         ON CONFLICT (company_id) DO NOTHING RETURNING *`,
+        [companyId, config.agentName, config.wakeWord, JSON.stringify(config.aliases), config.speakingVoice,
+          config.voiceAccessMode, config.continuousListening, config.allowInterruptions, config.endOfSpeechMs],
+      );
+      return asConfig(inserted.rows[0] ?? (await pool.query(select, [companyId])).rows[0]);
+    }
   }
-  await ensureAiAssistantTables();
-  const result = await pool.query(`SELECT * FROM company_ai_assistants WHERE company_id = $1`, [companyId]);
-  const val = result.rows[0] ? asConfig(result.rows[0]) : { ...DEFAULTS };
-  assistantConfigCache.set(companyId, { value: val, at: Date.now() });
-  return val;
+  return { ...ASSISTANT_DEFAULTS };
 }
 
-export async function saveCompanyAssistant(companyId: number, userId: number, patch: Partial<AssistantConfig>): Promise<AssistantConfig> {
-  await ensureAiAssistantTables();
+/**
+ * The assistant's speaking voice as stored in company_ai_assistants.speaking_voice:
+ * "" (default), "female", "male", or a TTS voice id such as "en-US-female-bella".
+ * Anything else returns undefined, so the saved value is kept.
+ */
+/** Voices taken out of the speech engine: never offered, saved or spoken in. */
+export const REMOVED_SPEAKING_VOICES: ReadonlySet<string> = new Set(["en-US-female-nicole"]);
+
+export function isRemovedSpeakingVoice(value: unknown): boolean {
+  return typeof value === "string" && REMOVED_SPEAKING_VOICES.has(value.trim());
+}
+
+export function normalizeSpeakingVoice(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const v = value.trim();
+  if (isRemovedSpeakingVoice(v)) return undefined;
+  if (v === "" || v === "default") return "";
+  if (v === "female" || v === "male") return v;
+  return /^[a-z]{2}-[A-Z]{2}-(?:fe)?male(?:-[a-z0-9]{1,30})?$/.test(v) ? v : undefined;
+}
+
+export async function saveCompanyAssistant(companyId: number, patch: Partial<AssistantConfig>): Promise<AssistantConfig> {
+  const pool = companyDbContext.getStore() ?? masterPool;
   const current = await getCompanyAssistant(companyId);
-  const next = { ...current, ...patch, agentName: String(patch.agentName || current.agentName || "AI Agent").slice(0, 40) };
+  const next = {
+    ...current,
+    ...patch,
+    speakingVoice: normalizeSpeakingVoice(patch.speakingVoice) ?? current.speakingVoice,
+    agentName: String(patch.agentName || current.agentName || vedaAgentName()).slice(0, 40),
+    endOfSpeechMs: normalizeEndOfSpeechMs(patch.endOfSpeechMs, current.endOfSpeechMs),
+    wakeWord: String(patch.wakeWord ?? current.wakeWord ?? "").replace(/[^\p{L}\p{N} '\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60),
+  };
   await pool.query(
     `INSERT INTO company_ai_assistants
-      (company_id, agent_name, aliases, speaking_voice, voice_access_mode, continuous_listening, allow_interruptions, updated_at)
-     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7,NOW())
+      (company_id, agent_name, aliases, speaking_voice, voice_access_mode, continuous_listening, allow_interruptions, wake_word, end_of_speech_ms, updated_at)
+     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7,$8,$9,NOW())
      ON CONFLICT (company_id) DO UPDATE SET
       agent_name = EXCLUDED.agent_name,
+      wake_word = EXCLUDED.wake_word,
       aliases = EXCLUDED.aliases,
       speaking_voice = EXCLUDED.speaking_voice,
       voice_access_mode = EXCLUDED.voice_access_mode,
       continuous_listening = EXCLUDED.continuous_listening,
       allow_interruptions = EXCLUDED.allow_interruptions,
+      end_of_speech_ms = EXCLUDED.end_of_speech_ms,
       updated_at = NOW()`,
-    [companyId, next.agentName, JSON.stringify(next.aliases || []), next.speakingVoice || "", next.voiceAccessMode, next.continuousListening, next.allowInterruptions],
+    [companyId, next.agentName, JSON.stringify(next.aliases || []), next.speakingVoice || "", next.voiceAccessMode, next.continuousListening, next.allowInterruptions, next.wakeWord, next.endOfSpeechMs],
   );
-  await audit(companyId, userId, "save_config", next.agentName);
-  cache.delete(String(companyId));
-  assistantConfigCache.delete(companyId);
   return next;
 }
 
-async function audit(companyId: number, userId: number | null, action: string, detail: string) {
-  await pool.query(
-    `INSERT INTO ai_assistant_audit (company_id, user_id, action, detail) VALUES ($1,$2,$3,$4)`,
-    [companyId, userId, action, detail.slice(0, 300)],
-  ).catch(() => undefined);
-}
-
-/** True when the speaker service answers at all (any HTTP reply below 500). */
-export async function speakerEngineReady(): Promise<boolean> {
-  try {
-    const res = await fetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(2_000) });
-    return res.status < 500;
-  } catch {
-    return false;
-  }
-}
-
-export const VOICE_ENGINE_MISSING =
-  "Voice recognition is not running on the server, so the voice samples could not be saved. Ask your administrator to start the speaker service.";
-
-async function embedWav(wavBase64: string, enroll: boolean, replayKey: string) {
-  let response: Response;
-  try {
-    response = await fetch(`${SERVICE}/embed`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ wavBase64, enroll, replayKey }),
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch {
-    // Nothing listening at SPEAKER_SERVICE_URL (or it hung): say so instead of "fetch failed".
-    throw Object.assign(new Error(VOICE_ENGINE_MISSING), { status: 503, code: "SPEAKER_SERVICE_UNAVAILABLE" });
-  }
-  const body: any = await response.json().catch(() => ({}));
-  if (response.status === 404 || response.status >= 500) {
-    throw Object.assign(new Error(VOICE_ENGINE_MISSING), { status: 503, code: "SPEAKER_SERVICE_UNAVAILABLE" });
-  }
-  if (!response.ok || !body?.ok) {
-    const error = new Error(String(body?.error || "Speaker service rejected the sample."));
-    (error as any).status = response.status || 503;
-    (error as any).code = body?.code || "SPEAKER_SERVICE_UNAVAILABLE";
-    throw error;
-  }
-  return body as { embedding: number[]; model: string; replay: boolean };
-}
-
-function cosine(a: number[], b: number[]): number {
-  let dot = 0;
-  let na = 0;
-  let nb = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
-  }
-  const denom = Math.sqrt(na) * Math.sqrt(nb);
-  return denom ? dot / denom : 0;
-}
-
-async function loadProfiles(companyId: number): Promise<Profile[]> {
-  const hit = cache.get(String(companyId));
-  if (hit) return hit;
-  await ensureAiAssistantTables();
-  const result = await pool.query(
-    `SELECT id, company_id, user_id, display_name, embedding_enc, model FROM ai_speaker_profiles WHERE company_id = $1`,
-    [companyId],
-  );
-  const profiles: Profile[] = result.rows.map((row) => ({
-    id: row.id,
-    companyId: row.company_id,
-    userId: row.user_id,
-    displayName: row.display_name,
-    embedding: decryptJson<number[]>(row.embedding_enc),
-    model: row.model,
-  }));
-  cache.set(String(companyId), profiles);
-  return profiles;
-}
-
-const MAX_SAMPLE_BYTES = 2_000_000; // ~60 s of 16 kHz 16-bit mono
-
-/** Duration in ms of a 16-bit mono WAV given as base64, or an error for anything else. */
-function wavDurationMs(base64: string): number {
-  const buf = Buffer.from(String(base64 || ""), "base64");
-  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
-    throw Object.assign(new Error("A voice sample is not a WAV recording."), { status: 400 });
-  }
-  if (buf.length > MAX_SAMPLE_BYTES) throw Object.assign(new Error("A voice sample is too long."), { status: 400 });
-  const rate = buf.readUInt32LE(24) || 16000;
-  const bytesPerSec = buf.readUInt32LE(28) || rate * 2;
-  return Math.round(((buf.length - 44) / bytesPerSec) * 1000);
-}
-
-/** Store the user's three voice samples (encrypted), replacing any earlier ones. */
-export async function saveVoiceSamples(opts: { companyId: number; userId: number; displayName: string; samples: string[] }) {
-  const samples = Array.isArray(opts.samples) ? opts.samples.slice(0, 3) : [];
-  if (samples.length < 3) throw Object.assign(new Error("Record three voice samples."), { status: 400 });
-  const durations = samples.map(wavDurationMs);
-  if (durations.some((ms) => ms < 3000)) throw Object.assign(new Error("Each voice sample must be at least 3 seconds."), { status: 400 });
-  await ensureAiAssistantTables();
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    for (let i = 0; i < samples.length; i++) {
-      await client.query(
-        `INSERT INTO ai_voice_samples (company_id, user_id, display_name, sample_no, audio_enc, duration_ms, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,NOW())
-         ON CONFLICT (company_id, user_id, sample_no) DO UPDATE SET
-           display_name = EXCLUDED.display_name, audio_enc = EXCLUDED.audio_enc,
-           duration_ms = EXCLUDED.duration_ms, created_at = NOW()`,
-        [opts.companyId, opts.userId, opts.displayName.slice(0, 80), i + 1, encryptJson(samples[i]), durations[i]],
-      );
-    }
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
-  await audit(opts.companyId, opts.userId, "save_voice_samples", durations.join(","));
-  return { saved: samples.length, durationsMs: durations };
-}
-
-/** The stored samples of one user (decrypted WAV base64, in order). */
-export async function loadVoiceSamples(companyId: number, userId: number): Promise<string[]> {
-  await ensureAiAssistantTables();
-  const result = await pool.query(
-    `SELECT audio_enc FROM ai_voice_samples WHERE company_id = $1 AND user_id = $2 ORDER BY sample_no`,
-    [companyId, userId],
-  );
-  return result.rows.map((row) => decryptJson<string>(row.audio_enc));
-}
-
-/** One stored sample (1–3) of one user, or null. */
-export async function loadVoiceSample(companyId: number, userId: number, sampleNo: number): Promise<string | null> {
-  await ensureAiAssistantTables();
-  const result = await pool.query(
-    `SELECT audio_enc FROM ai_voice_samples WHERE company_id = $1 AND user_id = $2 AND sample_no = $3`,
-    [companyId, userId, sampleNo],
-  );
-  return result.rows[0] ? decryptJson<string>(result.rows[0].audio_enc) : null;
-}
-
-/** Everyone in the company with stored samples, and whether the voice check has learnt them. */
-export async function listVoices(companyId: number) {
-  await ensureAiAssistantTables();
-  const result = await pool.query(
-    `SELECT s.user_id, MAX(s.display_name) AS display_name, COUNT(*)::int AS samples, MAX(s.created_at) AS recorded_at,
-            BOOL_OR(p.id IS NOT NULL) AS enrolled, MAX(p.id) AS profile_id
-       FROM ai_voice_samples s
-       LEFT JOIN ai_speaker_profiles p ON p.company_id = s.company_id AND p.user_id = s.user_id
-      WHERE s.company_id = $1
-      GROUP BY s.user_id
-      ORDER BY MAX(s.display_name)`,
-    [companyId],
-  );
-  return result.rows.map((row) => ({
-    userId: row.user_id,
-    displayName: row.display_name,
-    samples: row.samples,
-    recordedAt: row.recorded_at,
-    enrolled: Boolean(row.enrolled),
-    profileId: row.profile_id ?? null,
-  }));
-}
-
-/** Remove one user's stored samples and learnt voice (own voice, or any voice for an administrator). */
-export async function deleteVoice(companyId: number, actorId: number, userId: number, isAdmin: boolean) {
-  if (!isAdmin && userId !== actorId) {
-    throw Object.assign(new Error("You can only remove your own voice."), { status: 403 });
-  }
-  await ensureAiAssistantTables();
-  const a = await pool.query(`DELETE FROM ai_voice_samples WHERE company_id = $1 AND user_id = $2`, [companyId, userId]);
-  const b = await pool.query(`DELETE FROM ai_speaker_profiles WHERE company_id = $1 AND user_id = $2`, [companyId, userId]);
-  cache.delete(String(companyId));
-  await audit(companyId, actorId, "delete_voice", String(userId));
-  return (a.rowCount || 0) + (b.rowCount || 0) > 0;
-}
-
-export async function enrollSpeaker(opts: {
-  companyId: number;
-  userId: number;
-  displayName: string;
-  samples: string[];
-  consentRetainAudio?: boolean;
-}) {
-  if (!Array.isArray(opts.samples) || opts.samples.length < 3) {
-    const error = new Error("Record three voice samples.");
-    (error as any).status = 400;
-    throw error;
-  }
-  const vectors: number[][] = [];
-  let model = "";
-  for (const sample of opts.samples.slice(0, 3)) {
-    const embedded = await embedWav(sample, true, `${opts.companyId}:${opts.userId}`);
-    vectors.push(embedded.embedding);
-    model = embedded.model;
-  }
-  const dim = vectors[0].length;
-  const mean = Array.from({ length: dim }, (_, i) => vectors.reduce((sum, vec) => sum + (vec[i] || 0), 0) / vectors.length);
-  const norm = Math.hypot(...mean) || 1;
-  const embedding = mean.map((value) => value / norm);
-  const keep = Boolean(opts.consentRetainAudio);
-  await ensureAiAssistantTables();
-  await pool.query(
-    `INSERT INTO ai_speaker_profiles
-      (company_id, user_id, display_name, embedding_enc, model, sample_count, consent_retain_audio, audio_enc, updated_at)
-     VALUES ($1,$2,$3,$4,$5,3,$6,$7,NOW())
-     ON CONFLICT (company_id, user_id) DO UPDATE SET
-      display_name = EXCLUDED.display_name,
-      embedding_enc = EXCLUDED.embedding_enc,
-      model = EXCLUDED.model,
-      consent_retain_audio = EXCLUDED.consent_retain_audio,
-      audio_enc = EXCLUDED.audio_enc,
-      updated_at = NOW()`,
-    [
-      opts.companyId,
-      opts.userId,
-      opts.displayName.slice(0, 80),
-      encryptJson(embedding),
-      model,
-      keep,
-      keep ? encryptJson(opts.samples) : null,
-    ],
-  );
-  cache.delete(String(opts.companyId));
-  await audit(opts.companyId, opts.userId, "enroll", model);
-  return { ok: true, model, status: "Enrolled" };
-}
-
-export async function listSpeakers(companyId: number) {
-  await ensureAiAssistantTables();
-  const result = await pool.query(
-    `SELECT id, user_id, display_name, model, updated_at FROM ai_speaker_profiles WHERE company_id = $1 ORDER BY display_name`,
-    [companyId],
-  );
-  return result.rows.map((row) => ({
-    id: row.id,
-    userId: row.user_id,
-    displayName: row.display_name,
-    model: row.model,
-    updatedAt: row.updated_at,
-    status: "Enrolled",
-  }));
-}
-
-export async function deleteSpeaker(companyId: number, actorId: number, profileId: number, isAdmin: boolean) {
-  await ensureAiAssistantTables();
-  const existing = await pool.query(
-    `SELECT user_id FROM ai_speaker_profiles WHERE id = $1 AND company_id = $2`,
-    [profileId, companyId],
-  );
-  const owner = existing.rows[0]?.user_id;
-  if (!owner) return false;
-  if (!isAdmin && owner !== actorId) {
-    const error = new Error("You can only remove your own voice profile.");
-    (error as any).status = 403;
-    throw error;
-  }
-  await pool.query(`DELETE FROM ai_speaker_profiles WHERE id = $1 AND company_id = $2`, [profileId, companyId]);
-  cache.delete(String(companyId));
-  await audit(companyId, actorId, "delete_speaker", String(profileId));
-  return true;
-}
-
-export async function verifySpeaker(opts: { companyId: number; userId: number; wavBase64: string }) {
-  const config = await getCompanyAssistant(opts.companyId);
-  let serviceUp = true;
-  let embedded: { embedding: number[]; model: string; replay: boolean } | null = null;
-  try {
-    embedded = await embedWav(opts.wavBase64, false, `${opts.companyId}:${opts.userId}:verify`);
-  } catch {
-    serviceUp = false;
-  }
-  const profiles = serviceUp ? await loadProfiles(opts.companyId) : [];
-  let best: Profile | null = null;
-  let score = 0;
-  if (embedded) {
-    for (const profile of profiles) {
-      if (profile.model !== embedded.model) continue;
-      const similarity = cosine(profile.embedding, embedded.embedding);
-      if (similarity > score) {
-        score = similarity;
-        best = profile;
-      }
-    }
-  }
-  const verified = Boolean(best && score >= 0.72);
-  const decision = decideVoiceAccess({
-    mode: config.voiceAccessMode,
-    serviceUp,
-    verified,
-    replay: Boolean(embedded?.replay),
-    speakerUserId: best?.userId ?? null,
-    currentUserId: opts.userId,
-  });
-  if (!decision.allow) {
-    await audit(opts.companyId, opts.userId, "verify_reject", decision.code);
-  }
-  return {
-    ...decision,
-    status: decision.allow ? "Speaker Verified" : decision.code === "REPLAY_REJECTED" ? "Unauthorized Speaker" : "Unauthorized Speaker",
-    score: Number(score.toFixed(3)),
-  };
-}
+// Voice Match (3-sample voice recording, speaker enrolment and verification) was removed. The
+// ai_assistant_* voice tables are left as they are; nothing reads or writes them any more.

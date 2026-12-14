@@ -1,12 +1,13 @@
-// npx tsx artifacts/api-server/src/lib/__tests__/ai-agent-agent-eval/run-eval.mjs
+// node --import tsx artifacts/api-server/src/lib/__tests__/ai-agent-agent-eval/run-eval.mjs
 import assert from "node:assert/strict";
-import { createTurnState, isToolConsequential } from "../../ai-agent-goal.ts";
+import { goalFromTurn } from "../../ai-agent-goal.ts";
+import { checkConfirmation, clearConfirmation } from "../../ai-agent-confirm-gate.ts";
 import { filterMemoryHitsForQuery } from "../../ai-agent-memory-vectors.ts";
-import { verifyStructuredOutcome } from "../../ai-agent-verify.ts";
+import { verifyTaskOutcome } from "../../ai-agent-verify.ts";
 import { observeToolResult } from "../../ai-agent-observe.ts";
 import { validateErpToolResult } from "../../ai-agent-tool-result.ts";
-import { buildRegistry } from "../../ai-agent-tool-registry.ts";
-import { validateFieldValue } from "../../../../../po-app/src/lib/ai-agent-field-value.ts";
+import { isUiApplyToApp, isUiPreviewApply } from "../../ai-agent-ui-intent.ts";
+import { EVAL_FIXTURES } from "./fixtures.ts";
 
 let passed = 0;
 let failed = 0;
@@ -22,68 +23,30 @@ function check(name, fn) {
   }
 }
 
-console.log("ai-agent-agent-eval");
+console.log("veda-agent-eval");
 
-check("turn-state-no-regex-intent-routing", () => {
-  const s = createTurnState({
-    userText: "come back to pairol page",
-    companyId: 26,
-    userId: 1,
-    currentPath: "/payroll/new",
+// Code no longer works out what the user meant: every utterance reaches the model as heard.
+// The recorded goal carries the words only, never an intent, slot or canned clarification.
+for (const fix of EVAL_FIXTURES) {
+  check(fix.id, () => {
+    const goal = goalFromTurn(fix.utterance);
+    assert.equal(goal.objective, fix.utterance.trim().slice(0, 240));
+    assert.equal(goal.intent, "unclear");
+    assert.equal(goal.needsClarification, false, "code must not ask on the model's behalf");
+    assert.deepEqual(goal.slots, {});
+    assert.equal(goal.clarificationAsk, undefined);
   });
-  assert.equal(s.objective, "come back to pairol page");
-  assert.equal("intent" in s, false);
-  assert.equal("skill" in s, false);
-});
+}
 
-check("structured-field-validation-rejects-unrelated-utterance-in-number-field", () => {
-  const r = validateFieldValue("baseSalary", "come back to pairol page", "Base Salary", "number");
-  assert.equal(r.ok, false);
-  assert.equal(r.expectedType, "number");
-  assert.equal(r.reason, "expected_number");
-  // Never emits canned user-facing prose ("needs a number, like 5000")
-  assert.equal(/\d{3,}|like\s+5000/i.test(r.reason), false);
-});
-
-check("structured-field-validation-rejects-invalid-option-without-canned-reply", () => {
-  const r = validateFieldValue(
-    "gender",
-    "can I changed gender to mail",
-    "Gender",
-    "select",
-    ["Male", "Female"],
-  );
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, "invalid_option");
-  assert.deepEqual(r.validOptions, ["Male", "Female"]);
-});
-
-check("structured-field-validation-accepts-exact-option", () => {
-  const r = validateFieldValue("gender", "male", "Gender", "select", ["Male", "Female"]);
-  assert.equal(r.ok, true);
-  assert.equal(r.value, "Male");
-});
-
-check("save-form-is-always-consequential-confirmation-gated", () => {
-  const reg = buildRegistry([
-    { type: "function", function: { name: "save_form", parameters: { type: "object", properties: {} } } },
-    { type: "function", function: { name: "submitCurrentForm", parameters: { type: "object", properties: {} } } },
-    { type: "function", function: { name: "get_screen_state", parameters: { type: "object", properties: {} } } },
-  ]);
-  assert.equal(isToolConsequential(reg.get("save_form")), true);
-  assert.equal(isToolConsequential(reg.get("submitCurrentForm")), true);
-  assert.equal(isToolConsequential(reg.get("get_screen_state")), false);
-});
-
-check("memory-vector-similarity-threshold-no-keyword-blacklist", () => {
+check("memory-anti-contamination-assets", () => {
   const hits = filterMemoryHitsForQuery("what assets do we have", [
     {
       id: 1,
-      content: "USER: low score\nASSISTANT: skip",
-      summary: "low",
+      content: "USER: show madhavi profile\nASSISTANT: Madhavi is in HR.",
+      summary: "show madhavi profile",
       path: "/employees",
       tools: ["searchEmployees"],
-      score: 0.1,
+      score: 0.9,
       kind: "turn",
     },
     {
@@ -98,129 +61,84 @@ check("memory-vector-similarity-threshold-no-keyword-blacklist", () => {
   ]);
   assert.equal(hits.length, 1);
   assert.match(hits[0].content, /assets/i);
+  assert.doesNotMatch(hits[0].content, /madhavi/i);
 });
 
-check("verify-structured-outcome-empty-response-and-grounded-data", () => {
-  const bad = verifyStructuredOutcome({
+check("verify-data-query-requires-tools", () => {
+  const goal = goalFromTurn("how many assets");
+  const bad = verifyTaskOutcome({
+    goal,
     observations: [],
-    spoken: "",
-    companyId: 9,
-    semanticRelevance: true,
+    spoken: "There are 12 assets.",
   });
   assert.equal(bad.verified, false);
-  const good = verifyStructuredOutcome({
-    observations: [observeToolResult("countRecords", { entity: "assets", count: 12 }, { entity: "assets" }, 9)],
+  const good = verifyTaskOutcome({
+    goal,
+    observations: [observeToolResult("countRecords", { count: 12 })],
     spoken: "There are 12 assets.",
-    companyId: 9,
-    semanticRelevance: true,
   });
   assert.equal(good.verified, true);
 });
 
-function financeObservation(metric, value, label, options = {}) {
-  const from = options.from || "2026-01-01";
-  const to = options.to || "2026-12-31";
-  const result = {
-    metric: options.resultMetric || metric,
-    label,
-    value,
-    currency: options.currency || "SGD",
-    unit: options.unit || options.currency || "SGD",
-    from,
-    to,
-    period: `${from} to ${to}`,
-    ...(options.income !== undefined ? { income: options.income } : {}),
-    ...(options.expenses !== undefined ? { expenses: options.expenses } : {}),
-  };
-  return {
-    tool: "getFinancialStats",
-    ok: true,
-    args: { metric, period: options.period || "this_fy" },
-    companyId: options.companyId || 9,
-    data: result,
-  };
-}
-
-function financialAnswer(observation, amount, label) {
-  const result = observation.data;
-  return `${label}: ${result.currency} ${amount}, ${result.from} to ${result.to}.`;
-}
-
-check("financial-total-income-and-expenses", () => {
-  const inc = financeObservation("total_income", 19552.5, "total income");
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [inc],
-      spoken: financialAnswer(inc, "19,552.50", "Total income"),
-      companyId: 9,
-      semanticRelevance: true,
-    }).verified,
-    true,
-  );
-  const exp = financeObservation("total_expenses", 10687.13, "total expenses");
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [exp],
-      spoken: financialAnswer(exp, "10,687.13", "Total expenses"),
-      companyId: 9,
-      semanticRelevance: true,
-    }).verified,
-    true,
-  );
-});
-
-check("financial-profit-loss-calculation", () => {
-  const observation = financeObservation("profit_loss", 8865.37, "net profit/loss", {
-    income: 19552.5,
-    expenses: 10687.13,
+check("verify-partial-and-not-enabled", () => {
+  const goal = goalFromTurn("fill dummy data in all modules");
+  const hidden = observeToolResult("navigateTo", { denied: true, error: "Inventory isn't enabled for this company's setup" });
+  const partly = verifyTaskOutcome({
+    goal,
+    observations: [observeToolResult("submitCurrentForm", { ok: true }), hidden],
+    spoken: "Saved the project; Inventory isn't enabled.",
   });
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [observation],
-      spoken: financialAnswer(observation, "8,865.37", "Net profit"),
-      companyId: 9,
-      semanticRelevance: true,
-    }).verified,
-    true,
-  );
-  const invalid = { ...observation, data: { ...observation.data, value: 8865.0 } };
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [invalid],
-      spoken: financialAnswer(invalid, "8,865.00", "Net profit"),
-      companyId: 9,
-      semanticRelevance: true,
-    }).verified,
-    false,
-  );
-});
-
-check("financial-tenant-isolation-and-semantic-review", () => {
-  const selectedIncome = financeObservation("total_income", 100, "total income", { companyId: 9 });
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [{ ...selectedIncome, companyId: 10 }],
-      spoken: financialAnswer(selectedIncome, "100.00", "Total income"),
-      companyId: 9,
-      semanticRelevance: true,
-    }).verified,
-    false,
-  );
-  assert.equal(
-    verifyStructuredOutcome({
-      observations: [selectedIncome],
-      spoken: financialAnswer(selectedIncome, "100.00", "Total income"),
-      companyId: 9,
-      semanticRelevance: false,
-    }).verified,
-    false,
-  );
+  assert.equal(partly.verified, false);
+  assert.match(partly.claim, /^Partly done — navigateTo module not enabled/);
+  const onlyHidden = verifyTaskOutcome({ goal, observations: [hidden], spoken: "Inventory isn't enabled." });
+  assert.equal(onlyHidden.claim, "Module not enabled for this company");
+  const role = verifyTaskOutcome({
+    goal,
+    observations: [observeToolResult("navigateTo", { denied: true, error: "You don't have access to Payroll" })],
+    spoken: "No access.",
+  });
+  assert.equal(role.claim, "Blocked by permissions");
 });
 
 check("erp-result-validator-confirm", () => {
   const v = validateErpToolResult("voidInvoice", { needsConfirmation: true, message: "confirm?" });
   assert.equal(v.ok, false);
   assert.equal(v.needsConfirmation, true);
+});
+
+check("ui-apply-to-app-intent", () => {
+  assert.equal(isUiPreviewApply("apply"), true);
+  assert.equal(isUiApplyToApp("apply to app"), true);
+  assert.equal(isUiPreviewApply("apply to app"), false);
+});
+
+check("confirm-gate-refuses-first-call-in-a-turn", () => {
+  const scope = { companyId: 1, userId: 1, sessionId: "eval-gate-1" };
+  clearConfirmation(scope);
+  const first = checkConfirmation(scope, "submitCurrentForm", "turn-1");
+  assert.equal(first.allowed, false);
+  assert.equal(first.refusal.reason, "needs_confirmation");
+  // Calling it again in the same turn (no user reply in between) is still refused.
+  assert.equal(checkConfirmation(scope, "submitCurrentForm", "turn-1").allowed, false);
+});
+
+check("confirm-gate-allows-after-the-user-answered", () => {
+  const scope = { companyId: 1, userId: 1, sessionId: "eval-gate-2" };
+  clearConfirmation(scope);
+  checkConfirmation(scope, "submitCurrentForm", "turn-1");
+  assert.equal(checkConfirmation(scope, "submitCurrentForm", "turn-2").allowed, true);
+  // Used up: the next save asks again.
+  assert.equal(checkConfirmation(scope, "submitCurrentForm", "turn-3").allowed, false);
+});
+
+check("confirm-gate-is-per-tool-and-expires", () => {
+  const scope = { companyId: 1, userId: 1, sessionId: "eval-gate-3" };
+  clearConfirmation(scope);
+  checkConfirmation(scope, "voidInvoice", "turn-1");
+  assert.equal(checkConfirmation(scope, "submitCurrentForm", "turn-2").allowed, false, "a different tool needs its own yes");
+  const t0 = Date.now();
+  checkConfirmation(scope, "sendDocumentEmail", "turn-3", t0);
+  assert.equal(checkConfirmation(scope, "sendDocumentEmail", "turn-4", t0 + 11 * 60_000).allowed, false, "stale confirmation");
 });
 
 console.log(`\nveda-agent-eval: ${passed} passed, ${failed} failed`);

@@ -1,5 +1,5 @@
 /**
- * Pure access policy (no DB). loadCompanyTxnMode lives in ai-agent-access.ts.
+ * Pure access policy (no DB). loadCompanyTxnMode lives in veda-access.ts.
  */
 import { hasModuleAccess, type AgentAuthContext } from "./agent-rbac.js";
 import {

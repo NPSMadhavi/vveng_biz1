@@ -375,7 +375,7 @@ export default function VendorsPage() {
           </div>
         </div>
         <Card>
-          <CardContent className="pt-6 space-y-4">
+          <CardContent data-veda-form="true" className="pt-6 space-y-4">
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label>Company Name <span className="text-destructive">*</span></Label>

@@ -201,7 +201,7 @@ async function runTests() {
     assert.equal(maxConcurrentAudio, 1, `no overlapping audio allowed (strictMode=${strictMode})`);
   }
 
-  console.log("PASS: ai-agent-single-speak.test.ts (all unit + integration + StrictMode checks passed)");
+  console.log("PASS: veda-single-speak.test.ts (all unit + integration + StrictMode checks passed)");
 }
 
 void runTests().catch((err) => {

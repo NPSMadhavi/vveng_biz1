@@ -230,6 +230,24 @@ function parseExcelDateToIso(val: unknown): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
+/**
+ * A built-in 3-row employee CSV in the import template's columns, for trying the import (or the
+ * assistant's "import sample employees") without picking a file from the computer. Fictional
+ * people and example.com addresses. Employee ID is blank: the company's own numbering applies.
+ */
+export const SAMPLE_EMPLOYEE_CSV_NAME = "sample-employees.csv";
+export const SAMPLE_EMPLOYEE_CSV = [
+  "Employee ID,Name,Email,Phone,Gender,Department,Designation,Join Date,Date of Birth,Status,Salary,Annual Salary,Nationality",
+  ",Alex Tan,alex.tan@example.com,+65 81234567,Male,Operations,Operations Executive,2026-01-05,1994-03-12,active,4200,50400,Singapore",
+  ",Mei Ling Wong,meiling.wong@example.com,+65 82345678,Female,Finance,Accounts Assistant,2026-02-02,1997-08-21,active,3800,45600,Singapore",
+  ",Rahul Nair,rahul.nair@example.com,+65 83456789,Male,Engineering,Software Engineer,2026-03-02,1992-11-30,active,6500,78000,Foreigner",
+].join("\n");
+
+/** The sample CSV as a File, read by the same parser as an uploaded file. */
+export function sampleEmployeeCsvFile(): File {
+  return new File([SAMPLE_EMPLOYEE_CSV], SAMPLE_EMPLOYEE_CSV_NAME, { type: "text/csv" });
+}
+
 export async function parseEmployeeImportExcel(file: File): Promise<Record<string, any>[]> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: "array", cellDates: true });

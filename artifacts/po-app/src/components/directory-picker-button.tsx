@@ -240,7 +240,7 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
       </Button>
 
       <Dialog open={open} onOpenChange={handleClose}>
-        <DialogContent className="max-w-md max-h-[85vh] flex flex-col">
+        <DialogContent data-veda-picker={type} className="max-w-md max-h-[85vh] flex flex-col">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Icon className="h-4 w-4" />

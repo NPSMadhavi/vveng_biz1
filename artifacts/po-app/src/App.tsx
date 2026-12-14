@@ -518,10 +518,10 @@ function Router() {
           <Route path="/manpower/suppliers/timesheets/:id/edit">{() => <ProtectedRoute component={SupplierTimesheetForm} />}</Route>
           <Route path="/manpower/suppliers/timesheets/:id">{() => <ProtectedRoute component={SupplierTimesheetForm} />}</Route>
           <Route path="/manpower/suppliers/timesheets">{() => <ProtectedRoute component={SupplierTimesheetList} />}</Route>
-          <Route path="/manpower/suppliers/vendor-invoices/new">{() => <ProtectedRoute component={VendorInvoiceNew} />}</Route>
-          <Route path="/manpower/suppliers/vendor-invoices/:id/edit">{() => <ProtectedRoute component={VendorInvoiceEdit} />}</Route>
-          <Route path="/manpower/suppliers/vendor-invoices/:id">{() => <ProtectedRoute component={VendorInvoiceView} />}</Route>
-          <Route path="/manpower/suppliers/vendor-invoices">{() => <ProtectedRoute component={VendorInvoiceList} />}</Route>
+          <Route path="/manpower/suppliers/vendor-invoices/new">{() => <ProtectedRoute component={VendorInvoiceNew} module="vendor_invoices" />}</Route>
+          <Route path="/manpower/suppliers/vendor-invoices/:id/edit">{() => <ProtectedRoute component={VendorInvoiceEdit} module="vendor_invoices" />}</Route>
+          <Route path="/manpower/suppliers/vendor-invoices/:id">{() => <ProtectedRoute component={VendorInvoiceView} module="vendor_invoices" />}</Route>
+          <Route path="/manpower/suppliers/vendor-invoices">{() => <ProtectedRoute component={VendorInvoiceList} module="vendor_invoices" />}</Route>
           <Route path="/manpower/customers/quotations/new">{() => <ProtectedRoute component={QuotationNew} />}</Route>
           <Route path="/manpower/customers/quotations/:id/edit">{() => <ProtectedRoute component={QuotationEdit} />}</Route>
           <Route path="/manpower/customers/quotations/:id">{() => <ProtectedRoute component={QuotationView} />}</Route>
@@ -535,10 +535,10 @@ function Router() {
           <Route path="/manpower/customers/timesheets/:id/edit">{() => <ProtectedRoute component={CustomerTimesheetForm} />}</Route>
           <Route path="/manpower/customers/timesheets/:id">{() => <ProtectedRoute component={CustomerTimesheetForm} />}</Route>
           <Route path="/manpower/customers/timesheets">{() => <ProtectedRoute component={CustomerTimesheetList} />}</Route>
-          <Route path="/manpower/customers/tax-invoices/new">{() => <ProtectedRoute component={InvoiceNew} />}</Route>
-          <Route path="/manpower/customers/tax-invoices/:id/edit">{() => <ProtectedRoute component={InvoiceEdit} />}</Route>
-          <Route path="/manpower/customers/tax-invoices/:id">{() => <ProtectedRoute component={InvoiceView} />}</Route>
-          <Route path="/manpower/customers/tax-invoices">{() => <ProtectedRoute component={InvoiceList} />}</Route>
+          <Route path="/manpower/customers/tax-invoices/new">{() => <ProtectedRoute component={InvoiceNew} module="invoices" />}</Route>
+          <Route path="/manpower/customers/tax-invoices/:id/edit">{() => <ProtectedRoute component={InvoiceEdit} module="invoices" />}</Route>
+          <Route path="/manpower/customers/tax-invoices/:id">{() => <ProtectedRoute component={InvoiceView} module="invoices" />}</Route>
+          <Route path="/manpower/customers/tax-invoices">{() => <ProtectedRoute component={InvoiceList} module="invoices" />}</Route>
           <Route path="/manpower/customers/credit-notes/new">{() => <ProtectedRoute component={CreditNoteNew} module="credit_notes" />}</Route>
           <Route path="/manpower/customers/credit-notes/:id/edit">{() => <ProtectedRoute component={CreditNoteEdit} module="credit_notes" />}</Route>
           <Route path="/manpower/customers/credit-notes/:id">{() => <ProtectedRoute component={CreditNoteView} module="credit_notes" />}</Route>

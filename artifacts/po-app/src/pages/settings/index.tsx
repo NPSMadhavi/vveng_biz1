@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useSearch } from "wouter";
+import { SETTINGS_TABS } from "@/lib/ai-agent-page-sections";
 import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,25 @@ export default function Settings() {
   const { user, logout, isAdmin, selectedCompany } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+
+  // The open tab follows the address (/settings?tab=ai-assistant), so a link or the assistant
+  // ("open AI assistant settings") can open a tab directly. Admin-only tabs fall back to Tax.
+  const search = useSearch();
+  const tabFromUrl = (() => {
+    const wanted = new URLSearchParams(search).get("tab");
+    const known = SETTINGS_TABS.find((t) => t.value === wanted);
+    return known && (!known.adminOnly || isAdmin) ? known.value : null;
+  })();
+  const [activeTab, setActiveTab] = useState<string>(tabFromUrl || "tax");
+  useEffect(() => {
+    if (tabFromUrl) setActiveTab(tabFromUrl);
+  }, [tabFromUrl]);
+  const changeTab = (value: string) => {
+    setActiveTab(value);
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", value);
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params.toString()}`);
+  };
 
   const [gstInput, setGstInput] = useState<string>("");
   const [gstEditing, setGstEditing] = useState(false);
@@ -528,7 +549,7 @@ export default function Settings() {
         </div>
       )}
 
-      <Tabs defaultValue="tax">
+      <Tabs value={activeTab} onValueChange={changeTab}>
         <TabsList className="w-full justify-start border-b rounded-none bg-transparent h-auto p-0 mb-6 gap-0">
           <TabsTrigger
             value="tax"

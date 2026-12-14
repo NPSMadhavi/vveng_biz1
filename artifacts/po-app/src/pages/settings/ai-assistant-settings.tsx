@@ -1,69 +1,61 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bot, Mic, Play, Plus, RotateCcw, Save, ShieldCheck, Trash2, Undo2, Volume2 } from "lucide-react";
+import { AlertTriangle, AudioLines, Bot, Check, Play, RotateCcw, Save, Square } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
-import { setAssistantIdentity, matchAssistantWake, type AssistantIdentity, type VoiceAccessMode } from "@/lib/assistant-identity";
-import { recordVoiceSample } from "@/lib/voice-sample";
-import { holdMicrophone, speakText, unlockVoiceAudio } from "@/lib/ai-agent-voice-runtime";
-import { getSpeechVoicePrefs } from "@/lib/ai-agent-voice";
+import {
+  DEFAULT_ASSISTANT, displayWakeWord, setAssistantIdentity, type VoiceAccessMode,
+} from "@/lib/assistant-identity";
+import { parseVoiceId } from "@/lib/ai-agent-voice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventoryOutlineButtonClass,
+} from "@/pages/inventory/inventory-page-ui";
 
-type Speaker = { id: number; userId: number; displayName: string; model: string; status: string };
-type StoredVoice = { userId: number; displayName: string; samples: number; recordedAt: string; enrolled: boolean };
-/** One row per person: stored samples and/or a learnt voice. */
-type VoiceRow = { userId: number; displayName: string; samples: number; enrolled: boolean };
+const aiFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+
+/** A voice the assistant can speak in, as the TTS service lists it. */
+type SpeakingVoiceOption = { voiceId: string; languageCode: string; gender: string; displayName: string; engine: string };
 
 const EMPTY = {
-  agentName: "AI Agent",
-  aliases: "ai agent, agent, assistant",
+  agentName: DEFAULT_ASSISTANT.agentName,
+  wakeWord: `Hey ${DEFAULT_ASSISTANT.agentName}`,
+  aliases: "",
   speakingVoice: "default",
   voiceAccessMode: "standard" as VoiceAccessMode,
   continuousListening: true,
   allowInterruptions: true,
 };
 
-const SAMPLE_SECONDS = 12;
-
-function speechLang(): string {
-  let override: string | null = null;
-  try { override = localStorage.getItem("vedaSpeechLang"); } catch { /* ignore */ }
-  return getSpeechVoicePrefs(typeof navigator !== "undefined" ? navigator.language : "en", override).stt;
-}
-
-/** Everything about the company's assistant on one card, saved with one button. */
+/**
+ * The company's assistant: name, wake word and speaking voice. (The three-sample voice recording
+ * for Voice Match was removed: voice commands and the wake word work without it.)
+ */
 export function AiAssistantSettings() {
   const { isAdmin, user } = useAuth();
   const { toast } = useToast();
   const [form, setForm] = useState(EMPTY);
   const [saved, setSaved] = useState(EMPTY);
-  const [voices, setVoices] = useState<VoiceRow[]>([]);
-  const [engineReady, setEngineReady] = useState<boolean | null>(null);
-  // Recorded but not yet saved: stored with Save.
-  const [pendingSamples, setPendingSamples] = useState<string[]>([]);
-  // People whose voice is marked for removal: removed with Save.
-  const [removeUserIds, setRemoveUserIds] = useState<number[]>([]);
-  const [recording, setRecording] = useState<number | null>(null);
-  const [level, setLevel] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
+  const [settingsUnavailable, setSettingsUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testStatus, setTestStatus] = useState("");
-  const [wakeTest, setWakeTest] = useState("");
-  const [wakeResult, setWakeResult] = useState("");
-  const [wakeHeard, setWakeHeard] = useState("");
-  const [wakeListening, setWakeListening] = useState(false);
+  const [speakingVoices, setSpeakingVoices] = useState<SpeakingVoiceOption[]>([]);
+  const [previewing, setPreviewing] = useState<string | null>(null);
   const playing = useRef<HTMLAudioElement | null>(null);
 
   async function load() {
     const res = await fetch("/api/ai-assistant", { credentials: "include" });
     if (!res.ok) return;
     const data = await res.json();
+    setSettingsUnavailable(data.settingsUnavailable === true);
+    const agentName = data.agentName || DEFAULT_ASSISTANT.agentName;
     const next = {
-      agentName: data.agentName || "AI Agent",
+      agentName,
+      wakeWord: displayWakeWord({ ...data, agentName }),
       aliases: (data.aliases || []).join(", "),
       speakingVoice: data.speakingVoice || "default",
       voiceAccessMode: (data.voiceAccessMode || "standard") as VoiceAccessMode,
@@ -72,213 +64,93 @@ export function AiAssistantSettings() {
     };
     setForm(next);
     setSaved(next);
-    const rows = new Map<number, VoiceRow>();
-    for (const v of (data.voices || []) as StoredVoice[]) {
-      rows.set(v.userId, { userId: v.userId, displayName: v.displayName, samples: v.samples, enrolled: v.enrolled });
-    }
-    for (const s of (data.speakers || []) as Speaker[]) {
-      const row = rows.get(s.userId);
-      if (row) row.enrolled = true;
-      else rows.set(s.userId, { userId: s.userId, displayName: s.displayName, samples: 0, enrolled: true });
-    }
-    setVoices([...rows.values()]);
-    setEngineReady(data.voiceEngineReady !== false);
+    setSpeakingVoices(Array.isArray(data.speakingVoices) ? data.speakingVoices : []);
     setAssistantIdentity(data);
   }
 
   useEffect(() => { void load(); }, [user?.id]);
-  // Leaving the page never keeps the assistant's microphone switched off.
-  useEffect(() => () => { holdMicrophone(false); playing.current?.pause(); }, []);
+  useEffect(() => () => { playing.current?.pause(); }, []);
 
-  const identityFromForm = (): AssistantIdentity => ({
-    agentName: form.agentName || "AI Agent",
-    aliases: form.aliases.split(",").map((item) => item.trim()).filter(Boolean),
-    speakingVoice: form.speakingVoice,
-    voiceAccessMode: form.voiceAccessMode,
-    continuousListening: form.continuousListening,
-    allowInterruptions: form.allowInterruptions,
-  });
+  const name = form.agentName.trim() || DEFAULT_ASSISTANT.agentName;
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const busy = saving;
 
-  const myVoice = voices.find((row) => row.userId === user?.id && !removeUserIds.includes(row.userId));
-  const dirty =
-    JSON.stringify(form) !== JSON.stringify(saved) || pendingSamples.length === 3 || removeUserIds.length > 0;
+  // English voices from the TTS service, female first. "default"/"female"/"male" (older saves)
+  // show as the first voice of that gender.
+  // Only ids the server accepts (language-REGION-gender[-name]); other ids could not be saved.
+  const voiceOptions = speakingVoices
+    .filter((v) => v.voiceId !== "en-US-female-nicole") // removed voice, even if an old engine lists it
+    .filter((v) => v.languageCode === "en" && parseVoiceId(v.voiceId)?.gender === v.gender)
+    .sort((a, b) => (a.gender === b.gender ? 0 : a.gender === "female" ? -1 : 1));
+  const chosenGender = form.speakingVoice === "male" || /-male(?:-|$)/.test(form.speakingVoice) ? "male" : "female";
+  const selectedVoice = voiceOptions.some((v) => v.voiceId === form.speakingVoice)
+    ? form.speakingVoice
+    : voiceOptions.find((v) => v.gender === chosenGender)?.voiceId ?? "";
 
-  function play(wavBase64: string) {
+  function voiceLabel(v: SpeakingVoiceOption) {
+    const engine = v.engine ? new RegExp(`^${v.engine.replace(/[^\w]/g, "")}\\s+`, "i") : null;
+    const plain = v.displayName.replace(/\s*\([^)]*\)\s*$/, "");
+    return (engine ? plain.replace(engine, "") : plain) || v.voiceId;
+  }
+
+  /** Play a short sentence in one voice (the same server route the assistant speaks through). */
+  async function previewVoice(voiceId: string) {
     playing.current?.pause();
-    const audio = new Audio(`data:audio/wav;base64,${wavBase64}`);
-    playing.current = audio;
-    void audio.play().catch(() => toast({ title: "Could not play the recording", variant: "destructive" }));
-  }
-
-  async function playStored(no: number) {
-    const res = await fetch(`/api/ai-assistant/samples/${no}`, { credentials: "include" });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.wavBase64) play(data.wavBase64);
-    else toast({ title: "No stored sample", description: data.error || "", variant: "destructive" });
-  }
-
-  async function recordSamples() {
-    const samples: string[] = [];
-    // The assistant must not hear (or answer) the samples.
-    holdMicrophone(true);
-    try {
-      for (let i = 0; i < 3; i++) {
-        setRecording(i + 1);
-        toast({ title: `Sample ${i + 1} of 3`, description: `Speak naturally for about ${SAMPLE_SECONDS} seconds.` });
-        const clip = await recordVoiceSample(SAMPLE_SECONDS, (time, rms) => {
-          setElapsed(time);
-          setLevel(Math.min(100, rms * 400));
-        });
-        samples.push(clip.wavBase64);
-      }
-      setPendingSamples(samples);
-      // Recording a voice means "only this voice" — when the voice check can enforce it.
-      if (isAdmin && engineReady && form.voiceAccessMode === "standard") setForm((f) => ({ ...f, voiceAccessMode: "personal" }));
-      toast({ title: "3 samples recorded", description: "Play them back if you like, then press Save to store them." });
-    } catch (err: any) {
-      toast({ title: `Sample ${samples.length + 1} was not recorded`, description: err.message, variant: "destructive" });
-    } finally {
-      setRecording(null);
-      setLevel(0);
-      holdMicrophone(false);
+    if (previewing === voiceId) {
+      setPreviewing(null);
+      return;
     }
-  }
-
-  async function testVoice() {
-    setTestStatus("Listening… say a sentence");
-    holdMicrophone(true);
+    setPreviewing(voiceId);
     try {
-      const clip = await recordVoiceSample(2.6, (time, rms) => {
-        setElapsed(time);
-        setLevel(Math.min(100, rms * 400));
-      }, 1.2);
-      setTestStatus("Checking…");
-      const res = await fetch("/api/ai-assistant/verify", {
+      const res = await fetch("/api/agent/speak", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wavBase64: clip.wavBase64 }),
+        body: JSON.stringify({ text: `Hi, I'm ${name}. How can I help you today?`, language: "en", voice: voiceId }),
       });
-      const data = await res.json().catch(() => ({}));
-      setTestStatus(data.error || data.status || (res.ok ? "Speaker Verified" : "Unauthorized Speaker"));
-    } catch (err: any) {
-      setTestStatus(err.message || "Voice test failed");
-    } finally {
-      setLevel(0);
-      holdMicrophone(false);
-    }
-  }
-
-  /** Say the wake word: shows what speech recognition heard and whether it wakes the assistant. */
-  async function testWakeByVoice() {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setWakeResult("This browser has no speech recognition. Use Chrome or Edge.");
-      return;
-    }
-    setWakeHeard("");
-    setWakeResult("Listening… say the wake word, e.g. “" + (form.agentName || "AI Agent") + " open invoices”");
-    setWakeListening(true);
-    holdMicrophone(true);
-    try {
-      const heard = await new Promise<string>((resolve) => {
-        const rec = new SR();
-        rec.lang = speechLang();
-        rec.interimResults = false;
-        rec.maxAlternatives = 1;
-        let text = "";
-        const timer = setTimeout(() => { try { rec.stop(); } catch { /* ignore */ } }, 6000);
-        rec.onresult = (e: any) => { text = String(e.results?.[0]?.[0]?.transcript || ""); };
-        rec.onerror = () => undefined;
-        rec.onend = () => { clearTimeout(timer); resolve(text); };
-        try { rec.start(); } catch { clearTimeout(timer); resolve(""); }
-      });
-      setWakeTest(heard);
-      if (!heard.trim()) {
-        setWakeResult("Nothing was heard. Check the microphone and try again.");
-        return;
-      }
-      const matched = matchAssistantWake(heard, identityFromForm());
-      if (matched.hit) {
-        setWakeResult(`Heard “${heard}” — wake detected${matched.followOn ? `. Command: ${matched.followOn}` : ""}.`);
-      } else {
-        setWakeHeard(firstWords(heard));
-        setWakeResult(`Heard “${heard}” — this would NOT wake ${form.agentName || "the assistant"}.`);
-      }
-    } finally {
-      setWakeListening(false);
-      holdMicrophone(false);
-    }
-  }
-
-  /** "aaron open invoices" heard as "add on open invoices": the start ("add on") is how this voice says the name. */
-  function firstWords(heard: string): string {
-    const words = heard.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, " ").split(/\s+/).filter(Boolean);
-    const nameWords = Math.max(1, (form.agentName || "x").trim().split(/\s+/).length);
-    return words.slice(0, Math.min(words.length, nameWords + 1)).join(" ");
-  }
-
-  function addHeardAsAlias(alias: string) {
-    const list = form.aliases.split(",").map((item) => item.trim()).filter(Boolean);
-    if (!alias || list.some((a) => a.toLowerCase() === alias.toLowerCase())) return;
-    setForm({ ...form, aliases: [...list, alias].join(", ") });
-    setWakeHeard("");
-    setWakeResult(`“${alias}” added as an alias. Press Save, then test again.`);
-  }
-
-  async function hearName() {
-    const name = form.agentName || "AI Agent";
-    try {
-      await unlockVoiceAudio("settings_hear_voice");
-      await speakText(`Hi, ${name} here.`);
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok || !data?.audio) throw new Error(data?.message || "No audio");
+      const audio = new Audio(`data:${data.mimeType || "audio/wav"};base64,${data.audio}`);
+      playing.current = audio;
+      audio.onended = () => setPreviewing((p) => (p === voiceId ? null : p));
+      await audio.play();
     } catch {
-      toast({ title: "Could not play the voice", variant: "destructive" });
+      setPreviewing(null);
+      toast({ title: "Can't play this voice", description: "The voice service didn't answer. Try again in a moment.", variant: "destructive" });
     }
   }
 
-  async function saveAll(next = form) {
+  /** Renaming the assistant moves a default wake word along with it ("Hey Veda" → "Hey Nova"). */
+  function setAgentName(agentName: string) {
+    setForm((f) => {
+      const wasDefault = !f.wakeWord.trim() || f.wakeWord.trim().toLowerCase() === `hey ${f.agentName.trim()}`.toLowerCase();
+      return { ...f, agentName, wakeWord: wasDefault ? `Hey ${agentName.trim() || DEFAULT_ASSISTANT.agentName}` : f.wakeWord };
+    });
+  }
+
+  function putConfig(cfg: typeof form) {
+    return fetch("/api/ai-assistant", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...cfg,
+        // "Hey <name>" is the default: store it as such so a later rename carries it along.
+        wakeWord: cfg.wakeWord.trim().toLowerCase() === `hey ${cfg.agentName.trim()}`.toLowerCase() ? "" : cfg.wakeWord.trim(),
+        aliases: cfg.aliases.split(",").map((item) => item.trim()).filter(Boolean),
+      }),
+    });
+  }
+
+  async function saveAll() {
     setSaving(true);
     const done: string[] = [];
     const problems: string[] = [];
     try {
-      // 1. Voices first, so a voice-locked mode is saved only with a voice on file.
-      for (const userId of removeUserIds) {
-        const res = await fetch(`/api/ai-assistant/voices/${userId}`, { method: "DELETE", credentials: "include" });
-        if (res.ok) done.push("voice removed");
-        else problems.push((await res.json().catch(() => ({}))).error || "Could not remove a voice.");
-      }
-      if (pendingSamples.length === 3) {
-        const res = await fetch("/api/ai-assistant/samples", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ displayName: user?.username || "Authorized Voice", samples: pendingSamples }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok) {
-          done.push("voice samples saved");
-          setPendingSamples([]);
-          if (!data.enrolled && data.message) toast({ title: "Voice samples saved", description: data.message });
-        } else {
-          problems.push(data.error || "Your voice samples could not be saved.");
-        }
-      }
-      // 2. The configuration (administrators only).
       if (isAdmin) {
-        const put = (cfg: typeof next) => fetch("/api/ai-assistant", {
-          method: "PUT",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...cfg, aliases: cfg.aliases.split(",").map((item) => item.trim()).filter(Boolean) }),
-        });
-        let res = await put(next);
-        let data = await res.json().catch(() => ({}));
-        if (res.status === 409 && next.voiceAccessMode !== saved.voiceAccessMode) {
-          // The voice lock can't be turned on yet: save everything else, keep voice access as it was.
-          problems.push(data.error || "Voice access was not changed.");
-          res = await put({ ...next, voiceAccessMode: saved.voiceAccessMode });
-          data = await res.json().catch(() => ({}));
-        }
+        const put = putConfig;
+        const res = await put(form);
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
           setAssistantIdentity(data);
           done.push(`${data.agentName} settings saved`);
@@ -286,7 +158,6 @@ export function AiAssistantSettings() {
           problems.push(data.error || "Settings could not be saved.");
         }
       }
-      setRemoveUserIds([]);
       await load();
       if (problems.length) {
         toast({
@@ -302,175 +173,162 @@ export function AiAssistantSettings() {
     }
   }
 
-  const busy = recording !== null || wakeListening || saving;
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><Bot className="h-4 w-4 text-blue-600" /> AI Assistant</CardTitle>
-        <CardDescription>
-          Stored for this company. Other companies keep their own name. Default is AI Agent. Changes apply after you press Save.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* ── Name and behaviour ── */}
-        <section className="space-y-3">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>AI Agent Name</Label>
-              <Input value={form.agentName} disabled={!isAdmin} onChange={(e) => setForm({ ...form, agentName: e.target.value })} />
-            </div>
-            <div className="space-y-1">
-              <Label>Wake Word and Pronunciation Aliases</Label>
-              <Input value={form.aliases} disabled={!isAdmin} placeholder="other spellings, comma separated" onChange={(e) => setForm({ ...form, aliases: e.target.value })} />
-            </div>
-          </div>
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+      {/* soft corner wash, as in the design */}
+      <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-64 w-96 rounded-full bg-gradient-to-bl from-teal-200/50 via-cyan-100/40 to-transparent blur-2xl" />
 
-          {/* Test the wake word right after typing it (nothing is saved by testing). */}
-          <div className="rounded border bg-slate-50 px-3 py-3 space-y-2">
-            <Label className="text-xs text-muted-foreground">Test Wake Word</Label>
-            <div className="flex flex-wrap gap-2">
-              <Input className="flex-1 min-w-[220px] bg-white" value={wakeTest} placeholder={`Type: ${form.agentName} open invoices`} onChange={(e) => setWakeTest(e.target.value)} />
-              <Button type="button" variant="outline" disabled={busy} onClick={() => {
-                const matched = matchAssistantWake(wakeTest, identityFromForm());
-                setWakeHeard("");
-                setWakeResult(matched.hit ? `Wake detected${matched.followOn ? `. Command: ${matched.followOn}` : ""}` : "Wake word not found");
-              }}>Test Text</Button>
-              <Button type="button" variant="outline" disabled={busy} onClick={() => void testWakeByVoice()}>
-                <Mic className="h-4 w-4 mr-1" /> {wakeListening ? "Listening…" : "Say It"}
-              </Button>
-              <Button type="button" variant="outline" disabled={busy} onClick={() => void hearName()}>
-                <Volume2 className="h-4 w-4 mr-1" /> Hear Voice
-              </Button>
-            </div>
-            {wakeResult && <p className="text-sm">{wakeResult}</p>}
-            {wakeHeard && isAdmin && (
-              <Button type="button" size="sm" variant="secondary" onClick={() => addHeardAsAlias(wakeHeard)}>
-                <Plus className="h-3.5 w-3.5 mr-1" /> Add “{wakeHeard}” as an alias
-              </Button>
-            )}
+      <div className="relative space-y-7 p-6 sm:p-8">
+        {/* ── Header ── */}
+        <div className="flex items-center gap-5">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-blue-50 ring-1 ring-blue-100">
+            <Bot className="h-8 w-8 text-blue-600" />
           </div>
+          <div className="h-12 w-px bg-blue-200" />
+          <div>
+            <h2 className="text-[32px] font-bold leading-tight tracking-tight text-[#1E3A8A]">AI Assistant</h2>
+            <p className="mt-1 text-sm text-[#6B7280]">Configure your AI assistant's name, wake word and voice</p>
+          </div>
+        </div>
 
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>AI Speaking Voice</Label>
-              <Select value={form.speakingVoice} onValueChange={(speakingVoice) => setForm({ ...form, speakingVoice })} disabled={!isAdmin}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Default</SelectItem>
-                  <SelectItem value="female">Female</SelectItem>
-                  <SelectItem value="male">Male</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>Who Can Wake and Command by Voice</Label>
-              <Select value={form.voiceAccessMode} onValueChange={(voiceAccessMode: VoiceAccessMode) => setForm({ ...form, voiceAccessMode })} disabled={!isAdmin}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="standard">Anyone signed in (no voice check)</SelectItem>
-                  <SelectItem value="personal" disabled={engineReady === false}>Only my recorded voice</SelectItem>
-                  <SelectItem value="restricted" disabled={engineReady === false}>Only recorded company voices</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        {settingsUnavailable && (
+          <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Assistant settings are temporarily unavailable. Reload this page to try again.</span>
           </div>
-          <div className="flex items-center justify-between">
-            <Label>Continuous Listening</Label>
-            <Switch checked={form.continuousListening} disabled={!isAdmin} onCheckedChange={(continuousListening) => setForm({ ...form, continuousListening })} />
-          </div>
-          <div className="flex items-center justify-between">
-            <Label>Allow Interruptions</Label>
-            <Switch checked={form.allowInterruptions} disabled={!isAdmin} onCheckedChange={(allowInterruptions) => setForm({ ...form, allowInterruptions })} />
-          </div>
-        </section>
+        )}
 
-        {/* ── Voice samples ── */}
-        <section className="space-y-3 border-t pt-4">
-          <div className="flex items-center gap-2 text-sm font-medium"><Mic className="h-4 w-4" /> Voice Samples</div>
-          {engineReady === false && (
-            <div className="flex gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                Voice recognition is not running on the server yet. You can record and save your samples now — they are
-                stored in the database and used as soon as it runs. Until then anyone signed in can use voice.
-              </span>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">
-            Record three samples of about {SAMPLE_SECONDS} seconds each, speaking normally. They are stored encrypted for this company.
-            Status:{" "}
-            <b>
-              {recording
-                ? `Recording sample ${recording} of 3 · ${elapsed.toFixed(1)}s`
-                : pendingSamples.length === 3
-                  ? "Recorded — press Save"
-                  : myVoice
-                    ? myVoice.enrolled ? "Saved and recognised" : `${myVoice.samples} samples saved`
-                    : "Not recorded"}
-            </b>
-          </p>
-          <div className="h-3 rounded bg-slate-100 overflow-hidden">
-            <div className="h-full bg-blue-600 transition-[width]" style={{ width: `${Math.max(2, level)}%` }} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void recordSamples()}>
-              <Mic className="h-4 w-4 mr-1" /> {myVoice || pendingSamples.length ? "Record Again" : "Record 3 Samples"}
-            </Button>
-            {pendingSamples.length === 3 && (
-              <>
-                {pendingSamples.map((wav, i) => (
-                  <Button key={i} type="button" variant="ghost" size="sm" onClick={() => play(wav)}><Play className="h-3.5 w-3.5 mr-1" /> Sample {i + 1}</Button>
-                ))}
-                <Button type="button" variant="ghost" size="sm" onClick={() => setPendingSamples([])}><Undo2 className="h-3.5 w-3.5 mr-1" /> Discard</Button>
-              </>
-            )}
-            {pendingSamples.length === 0 && myVoice && myVoice.samples > 0 && [1, 2, 3].slice(0, myVoice.samples).map((no) => (
-              <Button key={no} type="button" variant="ghost" size="sm" onClick={() => void playStored(no)}><Play className="h-3.5 w-3.5 mr-1" /> Saved {no}</Button>
-            ))}
-            <Button type="button" variant="outline" disabled={busy || engineReady === false || !voices.some((v) => v.enrolled)} onClick={() => void testVoice()}>
-              <ShieldCheck className="h-4 w-4 mr-1" /> Test Voice Recognition
-            </Button>
-            {testStatus && <span className="text-sm">{testStatus}</span>}
+        {/* ── Name and wake word ── */}
+        <div className="grid gap-5 sm:grid-cols-2 sm:gap-12">
+          <div className="space-y-2">
+            <Label htmlFor="ai-agent-name" className={aiFieldLabelClass}>AI Agent Name</Label>
+            <Input
+              id="ai-agent-name"
+              className={inventoryFieldClass}
+              value={form.agentName}
+              disabled={!isAdmin}
+              onChange={(e) => setAgentName(e.target.value)}
+            />
           </div>
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">Stored Voices</Label>
-            {voices.length === 0 && <p className="text-sm text-muted-foreground">No voices recorded.</p>}
-            {voices.map((row) => {
-              const marked = removeUserIds.includes(row.userId);
-              const canRemove = isAdmin || row.userId === user?.id;
-              return (
-                <div key={row.userId} className={`flex items-center justify-between rounded border px-3 py-2 text-sm ${marked ? "opacity-60 line-through" : ""}`}>
-                  <span>
-                    {row.displayName}{row.userId === user?.id ? " (you)" : ""} · {marked
-                      ? "removed on Save"
-                      : `${row.samples ? `${row.samples} samples saved` : "learnt earlier"}${row.enrolled ? " · recognised" : " · waiting for voice recognition"}`}
-                  </span>
-                  {canRemove && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setRemoveUserIds((ids) => (marked ? ids.filter((id) => id !== row.userId) : [...ids, row.userId]))}>
-                      {marked ? <><Undo2 className="h-3.5 w-3.5 mr-1" /> Keep</> : <><Trash2 className="h-3.5 w-3.5 mr-1" /> Remove</>}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
+            <Label htmlFor="ai-wake-word" className={aiFieldLabelClass}>Wake Word</Label>
+            <Input
+              id="ai-wake-word"
+              className={inventoryFieldClass}
+              value={form.wakeWord}
+              placeholder={`Hey ${name}`}
+              disabled={!isAdmin}
+              onChange={(e) => setForm({ ...form, wakeWord: e.target.value })}
+            />
           </div>
-          <p className="text-xs text-muted-foreground">Voice check does not replace login, permissions, or approval.</p>
+        </div>
+        {!isAdmin && <p className="-mt-4 text-xs text-slate-500">Only a company administrator can change the name, wake word and voice.</p>}
+
+        {/* ── Speaking voice ── */}
+        <section className="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50/70 via-white to-violet-50/60 p-5 sm:p-7">
+          <div className="flex items-start gap-4">
+            <AudioLines className="mt-0.5 h-8 w-8 shrink-0 text-sky-600" />
+            <div>
+              <h3 className="text-lg font-semibold text-slate-900">Speaking Voice</h3>
+              <p className="text-sm text-slate-600">Choose how {name} sounds. Press play to hear a voice before you save.</p>
+            </div>
+          </div>
+          {voiceOptions.length === 0 ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <p className="text-sm text-slate-600">The voice service isn't answering, so only the voice type can be chosen now.</p>
+              {(["female", "male"] as const).map((g) => (
+                <Button
+                  key={g}
+                  type="button"
+                  size="sm"
+                  variant={chosenGender === g ? "default" : "outline"}
+                  disabled={!isAdmin || busy}
+                  onClick={() => setForm({ ...form, speakingVoice: g })}
+                >
+                  {g === "female" ? "Female" : "Male"}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-5 grid gap-5 sm:grid-cols-2">
+              {(["female", "male"] as const).map((g) => {
+                const list = voiceOptions.filter((v) => v.gender === g);
+                if (!list.length) return null;
+                return (
+                  <div key={g} className="space-y-2">
+                    <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{g === "female" ? "Female" : "Male"}</p>
+                    <div role="radiogroup" aria-label={`${g} voices`} className="space-y-2">
+                      {list.map((v) => {
+                        const selected = v.voiceId === selectedVoice;
+                        return (
+                          <div
+                            key={v.voiceId}
+                            className={cn(
+                              "flex items-center gap-3 rounded-xl border px-3 py-2 transition-colors",
+                              selected ? "border-sky-400 bg-sky-50 ring-1 ring-sky-300" : "border-slate-200 bg-white/80",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              disabled={!isAdmin || busy}
+                              className="flex flex-1 items-center gap-3 text-left disabled:cursor-default"
+                              onClick={() => setForm({ ...form, speakingVoice: v.voiceId })}
+                            >
+                              <span className={cn("flex h-4 w-4 shrink-0 items-center justify-center rounded-full border", selected ? "border-sky-600" : "border-slate-300")}>
+                                {selected && <span className="h-2 w-2 rounded-full bg-sky-600" />}
+                              </span>
+                              <span className="text-sm font-medium text-slate-800">{voiceLabel(v)}</span>
+                              {selected && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                            </button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 rounded-full px-2.5"
+                              aria-label={`${previewing === v.voiceId ? "Stop" : "Play"} ${voiceLabel(v)}`}
+                              onClick={() => void previewVoice(v.voiceId)}
+                            >
+                              {previewing === v.voiceId ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* ── One save for everything ── */}
-        <div className="flex flex-wrap gap-2 border-t pt-4">
-          <Button type="button" disabled={busy || !dirty} onClick={() => void saveAll()}>
-            <Save className="h-4 w-4 mr-1" /> {saving ? "Saving…" : "Save"}
+
+        {/* ── Save ── */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            disabled={busy || settingsUnavailable}
+            onClick={() => void saveAll()}
+            className={cn("gap-2", inventoryCreateButtonClass)}
+            style={inventoryCreateButtonStyle}
+          >
+            <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save"}
           </Button>
           {isAdmin && (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setForm(EMPTY)}>
-              <RotateCcw className="h-4 w-4 mr-1" /> Restore Defaults
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              className={inventoryOutlineButtonClass}
+              onClick={() => setForm((f) => ({ ...f, agentName: EMPTY.agentName, wakeWord: EMPTY.wakeWord }))}
+            >
+              <RotateCcw className="h-4 w-4" /> Restore Defaults
             </Button>
           )}
-          {dirty && !saving && <span className="self-center text-xs text-muted-foreground">Unsaved changes</span>}
+          {dirty && !saving && <span className="text-xs text-slate-500">Unsaved changes</span>}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
