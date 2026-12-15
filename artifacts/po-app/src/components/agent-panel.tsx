@@ -123,6 +123,7 @@ import { historyForServer } from "@/lib/ai-agent-turn-history";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
+import { hideAppPaths } from "@/lib/ai-agent-hide-paths";
 import { CATALOG_PAGES, appRoutesForServer, matchesAppRoute, navPathAccess, pageCatalogForServer, pageLabelFor, parentListFor, speakableLabel, moduleForPath, visibleSidebarPaths } from "@/lib/ai-agent-page-catalog";
 import {
   collectVisibleScreenContext,
@@ -211,6 +212,13 @@ interface Message {
 // ── Memory ────────────────────────────────────────────────────────────────────
 const MEMORY_KEY = "veda_memory_v1";
 const MAX_MEMORY = 10;
+/** The sidebar name of a page from its address or its New form's address (/assets/new → Fixed Assets). */
+function catalogPageName(path: string): string | undefined {
+  const list = path.replace(/\/+$/, "").replace(/\/(?:new|\d+(?:\/edit)?)$/i, "");
+  const page = CATALOG_PAGES.find((p) => p.path === path) || CATALOG_PAGES.find((p) => p.path === list);
+  return page ? speakableLabel(page.label) : undefined;
+}
+
 function loadMemory(): string[] {
   try { return JSON.parse(localStorage.getItem(MEMORY_KEY) || "[]"); } catch { return []; }
 }
@@ -1824,7 +1832,8 @@ async function streamChat(
         if (ev.type === "superseded") { refreshIfSubmitted(); return "superseded"; }
         // The same words were just sent from this session: the first request answers this.
         if (ev.type === "duplicate") { refreshIfSubmitted(); return "superseded"; }
-        if (ev.type === "text" && ev.content) onText(ev.content);
+        // Page names only: an app address ("/employees/new", "?vedaNew=1") is never shown or spoken.
+        if (ev.type === "text" && ev.content) onText(hideAppPaths(String(ev.content), catalogPageName));
         if (ev.type === "tool_call" && ev.name) {
           onTool(ev.name, typeof ev.label === "string" ? ev.label : undefined);
           if (ev.name === "submitCurrentForm") submittedForm = true;

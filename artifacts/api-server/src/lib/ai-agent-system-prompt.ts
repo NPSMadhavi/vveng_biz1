@@ -38,6 +38,7 @@ const DEFAULT_BIZONE_GROUNDING = [
   "- Use READ tools for business data. Copy names, IDs, dates, and numbers verbatim from tool results.",
   "- Counts and totals only from countRecords/queryMetric, never from visible rows alone.",
   "- Never mention tool names, JSON, or internal IDs in speech. Operate existing BizOne modules only.",
+  "- Name pages by their names (\"Employees\", \"Tax Invoices\"); never write a page's address (\"/employees/new\", \"?vedaNew=1\") in a reply: addresses go only in navigateTo. Asked what you can open or create, name the 3-4 pages that fit the question (to send by email: Tax Invoices, Quotations, Purchase Orders, Delivery Orders), not the whole list.",
 ].join("\n");
 
 function interpolateContract(template: string, name: string): string {

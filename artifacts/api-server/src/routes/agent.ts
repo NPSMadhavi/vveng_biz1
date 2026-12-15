@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 import { eq, and, ilike, or, desc, SQL, ne, sql } from "drizzle-orm";
 import { guardModelText, unavailable } from "../lib/ai-agent-metric-answer.js";
+import { hideAppPaths, pageNameLookup } from "../lib/ai-agent-hide-paths.js";
 import { NO_FIELDS_ERROR, normalizeFillFields } from "../lib/ai-agent-fill-args.js";
 import { showForTool, type ShowTarget } from "../lib/ai-agent-show.js";
 import {
@@ -1861,8 +1862,9 @@ function toolCatalogForPrompt(tools: any[]): string {
     .join("\n");
 }
 
-function sanitizeSpokenReply(text: string): string {
-  return String(text || "")
+/** What she says: no tool names, JSON or app addresses ("/employees/new", "?vedaNew=1"); pages by name. */
+function sanitizeSpokenReply(text: string, nameOf?: (path: string) => string | undefined): string {
+  return hideAppPaths(String(text || ""), nameOf)
     .replace(/\b(?:fillCurrentForm|FillCurrentForm|submitCurrentForm|closeCurrentForm|openDirectoryForm|navigateTo|goBack|getFinancialStats|clickUiControl|scrollPage|closePanel)\b[^.;\n]*[.;]?/g, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/\{[\s\S]*"(?:tool_calls|name|arguments)"[\s\S]*\}/g, "")
@@ -2310,6 +2312,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
 
   const { messages, memory, currentPath, selectedCompanyId, formContext, screenContext, formSnapshot, agentSessionId, requestId: bodyRequestId } = req.body;
   const pageCatalog = sanitizePageCatalog(req.body?.pageCatalog);
+  // Page names for any address the model writes in a reply (addresses stay in tool calls).
+  const pageNameOf = pageNameLookup(pageCatalog);
   const appRoutes = sanitizeAppRoutes(req.body?.appRoutes);
   // Tabs and buttons the user can see now (from the panel): a name on screen means that control.
   const screenControls = sanitizeScreenControls(req.body?.screenControls);
@@ -2410,7 +2414,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     });
   };
   const sendAnswer = (said:string, tools: string[] = []) => {
-    const content = dedupeReplySentences(said);
+    const content = dedupeReplySentences(hideAppPaths(said, pageNameOf));
     if (content && content !== unavailable) rememberFast(content, tools);
     for (const name of tools) {
       res.write(`data: ${JSON.stringify({ type: "tool_call", name })}\n\n`);
@@ -2884,8 +2888,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           const asking = outcome.kind === "ask";
           if (outcome.kind === "ask") savePendingBrainRun(req.session, outcome.pending);
           let text = asking
-            ? sanitizeSpokenReply(outcome.text)
-            : guardReply(sanitizeSpokenReply(dropAnythingElse(outcome.text))) || emptyReplyText(stepResults, brainMessage("doneFallback") || "Done.");
+            ? sanitizeSpokenReply(outcome.text, pageNameOf)
+            : guardReply(sanitizeSpokenReply(dropAnythingElse(outcome.text), pageNameOf)) || emptyReplyText(stepResults, brainMessage("doneFallback") || "Done.");
           // "Shall I send INV13, QT13, PO30 and DO10 …?": keep the items, so the next "yes" does all of them.
           {
             const asked = asksConfirmation(text) ? pendingBatchFromQuestion(text) : null;
@@ -2958,7 +2962,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         });
         console.info("[VEDA-DEBUG][LLM-RAW]", { iteration, reply: reply.slice(0, 400) });
         const { toolCalls, spoken: rawSpoken } = parseGatewayAssistantReply(reply);
-        const spoken = guardReply(sanitizeSpokenReply(rawSpoken));
+        const spoken = guardReply(sanitizeSpokenReply(rawSpoken, pageNameOf));
         if (process.env.VEDA_DEBUG === "1") {
           console.info("[VEDA-TRACE]", { toolCalls: toolCalls.map(t => t.function.name), spoken });
         }

@@ -96,6 +96,6 @@ assert.match(route, /unfinishedBulkFillLine\(owner\)/, "the model is told about 
 assert.match(route, /for \(const f of todo\)/);
 assert.match(route, /st\.tool === "submitCurrentForm" && st\.ok/, "a page counts as done only when its save worked");
 assert.match(route, /saveBulkFillState\(owner, state\)/);
-assert.match(route, /guardReply\(sanitizeSpokenReply\(dropAnythingElse\(outcome\.text\)\)\)/);
+assert.match(route, /guardReply\(sanitizeSpokenReply\(dropAnythingElse\(outcome\.text\), pageNameOf\)\)/);
 
 console.log("veda-bulk-fill: all assertions passed");
