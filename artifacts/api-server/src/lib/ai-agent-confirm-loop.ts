@@ -72,6 +72,53 @@ export function coveredByYes(question: string, toolName: string): boolean {
 }
 
 /** Sent back to the model when it asks the same question again after the user's yes. */
+/**
+ * The user said a plain yes to a question of hers that is not an action confirmation ("Do you mean
+ * pending vendor invoices or something else?"): the question, else "". Action confirmations
+ * ("Shall I save it?") are handled by confirmedQuestion.
+ */
+export function yesToChoice(messages: ChatMessage[], latestUserText: string): string {
+  if (!isPlainYes(latestUserText)) return "";
+  const q = questionBeforeLatestUser(messages).trim();
+  return q.includes("?") && !asksConfirmation(q) ? q : "";
+}
+
+/**
+ * "yes" to "Do you mean X or something else?" means X. Without this she asked a second question
+ * ("…vendor invoices, or the purchase orders?") instead of showing the vendor invoices.
+ */
+export function yesToChoiceMessage(question: string): string {
+  return `yes\n\n(The user said yes to your question "${question.slice(0, 300)}". Yes means the first thing you offered in it. Do that now with the right tools, on its own page, and answer from the result. Do not ask another question about it.)`;
+}
+
+/**
+ * Her last reply asked something ("Which quarter sale are you referring to?"): the next message goes
+ * with that question, so the model can tell an answer, a question about it ("what are the options")
+ * and a new request apart. Without it "what are the options" was taken as a question about the
+ * screen, or filled the open form. "" when her last reply asked nothing.
+ */
+export function questionPending(messages: ChatMessage[], latestUserText = ""): string {
+  const q = questionBeforeLatestUser(messages).trim();
+  if (!q.includes("?")) return "";
+  // A new request ("open payroll") goes as it is: with the question beside it she kept asking it.
+  if (isNewRequestWhilePending("awaiting_input", latestUserText)) return "";
+  return q;
+}
+
+export function afterQuestionMessage(userText: string, question: string): string {
+  return `${userText}\n\n(Your last reply asked the user: "${question.slice(0, 300)}". If this message is a new request, do it and drop the question. If it answers the question, act on the answer. If it asks about the question, such as what the options are, list the options in words and ask again, using no tool that fills, saves or opens anything.)`;
+}
+
+/**
+ * A message after earlier conversation is answered as a message of its own. With the turn before it
+ * in view, the model read "total bank balance" as more of the invoice talk (it listed pending tax
+ * invoices, or reworded the invoice reply); with this note it looks up the cash balance. A message
+ * that refers back ("show me those") still uses the conversation.
+ */
+export function newMessageNote(userText: string): string {
+  return `${userText}\n\n(This is the user's new message: answer it. Use the earlier conversation only where this message refers back to it.)`;
+}
+
 export function doItNowMessage(question: string): string {
   return `yes\n\n(The user already said yes to your question "${question.slice(0, 300)}". Do it now: call the tool for every item in it, and do not ask again.)`;
 }

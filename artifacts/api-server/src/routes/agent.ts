@@ -55,6 +55,7 @@ import {
   promisesAction,
   actNowMessage,
   wordsNowMessage,
+  freshAnswerMessage,
   BrainTurnSuperseded,
   claimBrainTurn,
   releaseBrainTurn,
@@ -102,8 +103,8 @@ import { selectToolsForTurn, turnTextForToolSelection } from "../lib/ai-agent-to
 import { claimsDataChange, isReadOnlyTool } from "../lib/ai-agent-verify.js";
 import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
-import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
-import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser } from "../lib/ai-agent-confirm-loop.js";
+import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, repeatsEarlierReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
+import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser, yesToChoice, yesToChoiceMessage, questionPending, afterQuestionMessage, newMessageNote } from "../lib/ai-agent-confirm-loop.js";
 import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
 import { batchStillPending, finishBatchMessage, itemsLeft, pendingBatchFromQuestion, type BatchCall, type PendingBatch } from "../lib/ai-agent-pending-batch.js";
@@ -2802,7 +2803,23 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             },
           });
           // The user's words go to the model as they were said; it decides what they mean.
-          let outcome = await drive(String(latestUserText), requestId, pending);
+          // "yes" to her "Do you mean X or something else?": the model is told it means X, so it acts.
+          // Not for an approval the engine is waiting on (a save or send): that "yes" goes to it as it is.
+          const choiceYes = yesTo || pending?.status === "awaiting_approval" ? "" : yesToChoice(messages, String(latestUserText));
+          // Any other reply to her question goes with the question, so the model reads it as an answer,
+          // a question about it ("what are the options") or a new request.
+          const askedBefore = choiceYes || yesTo || pending?.status === "awaiting_approval" ? "" : questionPending(messages, String(latestUserText));
+          // Any other message after earlier conversation is answered on its own ("total bank balance"
+          // after invoice talk got the invoice reply again). Not a yes to a save or send, and not an
+          // approval the engine is waiting on: those go exactly as said.
+          const hadConversation = (messages as any[]).some((m) => m?.role === "assistant" && String(m?.content ?? "").trim());
+          const asSaid = Boolean(yesTo) || pending?.status === "awaiting_approval" || !hadConversation;
+          let outcome = await drive(
+            choiceYes ? yesToChoiceMessage(choiceYes)
+              : askedBefore ? afterQuestionMessage(String(latestUserText), askedBefore)
+              : asSaid ? String(latestUserText)
+              : newMessageNote(String(latestUserText)),
+            requestId, pending);
           // The model chose fillAllPagesWithDummyData: one page after another (open, fill, save),
           // progress kept per user, one summary at the end.
           const bulkFill = bulk.request !== null;
@@ -2860,6 +2877,15 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           if (!bulkFill && !changedStoredData && (outcome.kind === "answer" || outcome.kind === "ask") && hasNoWords(outcome.text)) {
             req.log?.warn?.({ requestId, text: String(outcome.text || "").slice(0, 160) }, "[veda-brain] reply had no words; asking the model to act and answer");
             outcome = await drive(wordsNowMessage(String(latestUserText), String(outcome.text || "")), `${requestId}-words`, null);
+          }
+          // A reply with no lookup this turn that only rewords an earlier reply, to a message about
+          // something else ("total bank balance" → "no pending tax invoices…"): answer this message.
+          if (!bulkFill && outcome.kind === "answer" && stepResults.length === 0) {
+            const earlier = (messages as any[]).filter((m) => m?.role === "assistant" && typeof m.content === "string").slice(-3).map((m) => String(m.content));
+            if (repeatsEarlierReply(outcome.text, String(latestUserText), earlier)) {
+              req.log?.warn?.({ requestId, text: outcome.text.slice(0, 160) }, "[veda-brain] reply repeated an earlier one; asking for a fresh answer");
+              outcome = await drive(freshAnswerMessage(String(latestUserText), outcome.text), `${requestId}-fresh`, null);
+            }
           }
           // The user said yes, yet the reply asks the same kind of question again with nothing done:
           // send the model back once to act on that yes (the send then runs; it is not asked again).

@@ -42,7 +42,9 @@ assert.match(truth, /keep the numbers the user gave/);
 // ── Wired into the chat turn ──
 const route = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8");
 assert.match(route, /const turnApproves = turnPreApproval\(owner, String\(latestUserText\)\);/);
-assert.match(route, /await drive\(String\(latestUserText\), requestId, pending\)/, "the user's words go to the model as said");
+// Otherwise unchanged; only a yes to her question, or a reply to it, goes with that question.
+assert.match(route, /: asSaid \? String\(latestUserText\)\s*: newMessageNote\(String\(latestUserText\)\),\s*requestId, pending\);/, "the user's words go to the model as said");
+assert.match(route, /const asSaid = Boolean\(yesTo\) \|\| pending\?\.status === "awaiting_approval" \|\| !hadConversation;/, "a yes to a save goes exactly as said");
 assert.doesNotMatch(route, /declinesOfferAndSaves|declineSave/, "no keyword shortcut");
 assert.match(route, /falseFieldClaims\(outcome\.text, ack!\.screen!\.fields\)/);
 assert.match(route, /drive\(fieldTruthMessage\(/);

@@ -55,6 +55,7 @@ export const DATA_ENTITIES: Record<string, DataEntityConfig> = {
   quotations: fromRegistry("quotations")!,
   sales_orders: fromRegistry("sales_orders")!,
   purchase_orders: fromRegistry("purchase_orders")!,
+  vendor_invoices: fromRegistry("vendor_invoices")!,
   delivery_orders: fromRegistry("delivery_orders")!,
   stock_items: fromRegistry("stock_items")!,
   employers: fromRegistry("employers")!,

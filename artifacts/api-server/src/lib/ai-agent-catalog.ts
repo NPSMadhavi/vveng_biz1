@@ -13,7 +13,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
             description: "Entity to count.",
           },
           filters: {
@@ -74,7 +74,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
           },
           filters: { type: "object", description: "Optional filters: { status?: string, overdue?: boolean, period?: string, by?: 'sales', amountBelow?: number, amountAbove?: number, minAmount?: number, maxAmount?: number }. Amount = document total (invoices, quotations, orders), asset cost, payroll gross pay; e.g. assets with cost below 500 → { amountBelow: 500 }." },
           sort: { type: "string", enum: ["recent", "amount", "sales"] },
@@ -94,7 +94,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
           },
           idOrName: { type: "string", description: "Record ID, number, or name." },
         },

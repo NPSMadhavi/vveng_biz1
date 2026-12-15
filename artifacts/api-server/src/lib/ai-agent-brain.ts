@@ -25,6 +25,13 @@ import { vedaToolMeta } from "./ai-agent-tool-registry.js";
 
 type BrainMessageKey = "askFallback" | "tooManySteps" | "lostConnection" | "doneFallback" | "notChanged" | "noWords";
 
+/** Her reply only repeated an earlier one: send the model back once to answer this message itself. */
+export function freshAnswerMessage(userText: string, reply: string): string {
+  const nudge = String(getVedaRuntimeConfig().brain?.messages?.freshAnswer || "").trim()
+    || "Your reply \"{reply}\" repeats what you said for an earlier message and does not answer this one. Answer this message itself: look up what it asks now with the right tool (or read the screen), and reply from that result.";
+  return `${userText}\n\n(${nudge.replace("{reply}", reply.slice(0, 200))})`;
+}
+
 /** User-facing fallback wording lives in config/veda/agent-config.json ("brain.messages"). */
 export function brainMessage(key: BrainMessageKey): string {
   return String(getVedaRuntimeConfig().brain?.messages?.[key] || "").trim();

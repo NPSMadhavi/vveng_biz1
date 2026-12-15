@@ -22,6 +22,32 @@ export function hasNoWords(text: string): boolean {
   return !/[\p{L}\p{N}]/u.test(t);
 }
 
+const COMMON = new Set("a an and are as at be but by can do does for from has have here i if in is it its it's let me my no not of on or our so that the their there these this those to was we were what when which will with you your yes all any also just now know like look would could should shown page".split(" "));
+/** The words of a text that carry its meaning: lowercase, 3+ letters, plurals folded, common words left out. */
+function contentWords(text: string): Set<string> {
+  return new Set(String(text ?? "").toLowerCase().replace(/[’']/g, "").match(/\p{L}{3,}/gu)?.map((w) => w.replace(/(?<=\w{3})s$/, "")).filter((w) => !COMMON.has(w) && !COMMON.has(w + "s")) ?? []);
+}
+
+/**
+ * A reply that only says again what she said before, to a message about something else:
+ * "total bank balance" got "There are no pending tax invoices or vendor invoices shown on this
+ * page" (a rewording of the reply before it), with no lookup this turn. True when most of the
+ * reply's words come from one earlier reply of hers and none of them is in the user's message.
+ * A follow-up on the same subject ("and the vendor ones?") shares words with it, so it is not caught.
+ */
+export function repeatsEarlierReply(reply: string, userText: string, earlierReplies: string[]): boolean {
+  const said = contentWords(reply);
+  if (said.size < 4) return false;
+  const asked = contentWords(userText);
+  if ([...said].some((w) => asked.has(w))) return false;
+  return earlierReplies.some((earlier) => {
+    const before = contentWords(earlier);
+    if (!before.size) return false;
+    const shared = [...said].filter((w) => before.has(w)).length;
+    return shared / said.size >= 0.6;
+  });
+}
+
 /** Text for a turn whose model reply came back empty. "" when no tool ran (nothing to say). */
 export function emptyReplyText(steps: TurnStep[], done = "Done."): string {
   if (!steps.length) return "";

@@ -275,6 +275,35 @@ export const ENTITY_REGISTRY: Record<string, EntityRegistryEntry> = {
     sidebarGroup: "transactions",
     b1Read: true,
   },
+  // Supplier bills. Count, list and read them like purchase orders: without this, "pending vendor
+  // invoices" failed on countRecords/listRecords and she searched a dozen times or opened Purchase Orders.
+  vendor_invoices: {
+    key: "vendor_invoices",
+    label: "Vendor Invoices",
+    aliases: ["vendor invoice", "vendor invoices", "supplier invoice", "supplier invoices", "supplier bill", "supplier bills", "purchase invoice", "purchase invoices", "pi"],
+    module: "vendor_invoices",
+    routes: {
+      general: { list: "/vendor-invoices", new: "/vendor-invoices/new", edit: "/vendor-invoices/:id/edit", view: "/vendor-invoices/:id" },
+      manpower: {
+        list: "/manpower/suppliers/vendor-invoices",
+        new: "/manpower/suppliers/vendor-invoices/new",
+        edit: "/manpower/suppliers/vendor-invoices/:id/edit",
+        view: "/manpower/suppliers/vendor-invoices/:id",
+      },
+    },
+    viewAction: "route",
+    table: "vendor_invoices",
+    searchFields: ["pi_number", "vendor_name", "status"],
+    nameCol: "vendor_name",
+    numberCol: "pi_number",
+    amountCol: "total_amount",
+    statusCol: "status",
+    softDelete: true,
+    manpowerScoped: true,
+    defaultSort: { field: "pi_number", dir: "desc" },
+    sidebarGroup: "transactions",
+    b1Read: true,
+  },
   delivery_orders: {
     key: "delivery_orders",
     label: "Delivery Orders",
