@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  HUNG_TURN_MS, IDLE_THINKING_MS, STALE_BARGE_MS, STALE_SPEAKING_MS,
+  HUNG_TURN_MS, IDLE_THINKING_MS, WAKE_TAKES_OVER_MS, STALE_BARGE_MS, STALE_SPEAKING_MS,
   standbyRepair, wakeWhileActive, type StandbyState,
 } from "../ai-agent-standby-repair.ts";
 import { DEFAULT_VAD, evaluateVadFrame, vadConfigForSensitivity } from "../ai-agent-voice-engine.ts";
@@ -60,7 +60,10 @@ assert.equal(standbyRepair({ ...base, recRunning: false, micHeld: true }), "none
 // Her name while a conversation is marked active.
 assert.equal(wakeWhileActive({ waitingForSpeech: true, turnBusyForMs: 0, speaking: false, quietForMs: 0 }), "ack");
 assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 0, speaking: false, quietForMs: 5000 }), "restart", "a lost loop is restarted");
-assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 20_000, speaking: false, quietForMs: 20_000 }), "ignore", "she is working on it");
+// Called again while a request waits: she answers (it used to be ignored for two minutes).
+assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 20_000, speaking: false, quietForMs: 20_000 }), "restart", "calling her while a request waits takes over");
+assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: WAKE_TAKES_OVER_MS, speaking: false, quietForMs: WAKE_TAKES_OVER_MS }), "restart");
+assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 500, speaking: false, quietForMs: 500 }), "ignore", "a repeat of the same call right after sending is not");
 assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: HUNG_TURN_MS, speaking: false, quietForMs: HUNG_TURN_MS }), "restart", "a hung turn is restarted");
 assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 0, speaking: true, quietForMs: 9000 }), "ignore");
 

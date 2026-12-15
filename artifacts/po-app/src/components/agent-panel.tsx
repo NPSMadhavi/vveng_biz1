@@ -3503,7 +3503,17 @@ export function AgentPanel() {
         if (!identity.allowInterruptions && isSpeakingNow()) return;
         const run = (command = followOn) => {
           if (!convActiveRef.current) { activateVedaImmediately(command, true); return; }
-          if (command) { enqueueRuntimeUtterance(command); return; }
+          if (command) {
+            // "Maya, open dashboard" while an older request still waits: the new one is what they
+            // want now. Drop the waiting request so this runs next instead of queuing behind it.
+            const busyFor = inFlightRef.current ? Date.now() - inFlightSinceRef.current : 0;
+            if (wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: busyFor, speaking: false, quietForMs: busyFor }) === "restart" && busyFor > 0) {
+              voiceTimelineMark("wake_command_takes_over", { busyFor });
+              try { abortRef.current?.abort(); } catch { /* ignore */ }
+            }
+            enqueueRuntimeUtterance(command);
+            return;
+          }
           // Her name again while a conversation is marked active: answer it unless she is busy.
           // A loop that stopped listening (a lost or hung turn) is started afresh; before, every
           // later wake was dropped here until a reload.
