@@ -43,6 +43,7 @@ export const AGENT_TOOLS = [
             description: "Time period (defaults to this_month).",
           },
           filters: { type: "object", description: "Optional { custom?: { from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' } }." },
+          byMonth: { type: "boolean", description: "true: also return the value for each calendar month of the period (months[] and total), in this one call. Use it for month-by-month figures instead of one call per month." },
         },
         required: ["metric"],
       },

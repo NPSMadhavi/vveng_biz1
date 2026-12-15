@@ -255,6 +255,21 @@ export async function executeCountRecords(
   };
 }
 
+/** The calendar months from `from` to `to` (YYYY-MM-DD), each clipped to the range. */
+export function monthsBetween(from: string, to: string): { month: string; from: string; to: string }[] {
+  const out: { month: string; from: string; to: string }[] = [];
+  let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+  for (let guard = 0; guard < 120; guard++) {
+    const mm = String(m).padStart(2, "0");
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const start = `${y}-${mm}-01`, end = `${y}-${mm}-${String(last).padStart(2, "0")}`;
+    if (start > to) break;
+    out.push({ month: `${y}-${mm}`, from: start < from ? from : start, to: end > to ? to : end });
+    if (++m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+
 export async function executeQueryMetric(
   rawMetric: string,
   period: string | undefined,
@@ -278,6 +293,17 @@ export async function executeQueryMetric(
   if (Object.hasOwn(metricFunctions, metric)) {
     const scope = await metricScope(companyId, period || "this_month", filters?.custom);
     const compute = metricFunctions[metric as keyof typeof metricFunctions];
+    if (filters?.byMonth === true) {
+      // Every month of the period in one call: one tool round instead of one per month (twelve
+      // rounds ran past the engine's time limit and the turn was lost).
+      const months = await Promise.all(monthsBetween(scope.from, scope.to).map(async (m) => {
+        const r = await compute({...scope, from:m.from, to:m.to, viewer:auth});
+        return {month:m.month, from:r.from, to:r.to, value:r.value};
+      }));
+      const total = Math.round(months.reduce((a,m)=>a+(Number(m.value)||0),0)*100)/100;
+      return {metric,label:cfg.label,currency:scope.currency,unit:scope.currency,from:scope.from,to:scope.to,
+        period:scope.from+" to "+scope.to,months,total};
+    }
     const result = await compute({...scope, viewer:auth});
     return {metric,label:cfg.label,...result,unit:result.currency,period:result.from+" to "+result.to};
   }

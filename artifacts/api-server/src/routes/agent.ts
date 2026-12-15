@@ -811,7 +811,8 @@ async function executeTool(
     }
 
     case "queryMetric": {
-      return await executeQueryMetric(String(args.metric || ""), args.period, args.filters, companyId, auth);
+      return await executeQueryMetric(String(args.metric || ""), args.period,
+        { ...(args.filters || {}), ...(args.byMonth === true ? { byMonth: true } : {}) }, companyId, auth);
     }
 
     case "getCustomerReceivables": {
