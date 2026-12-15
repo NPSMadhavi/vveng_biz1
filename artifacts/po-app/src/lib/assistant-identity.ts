@@ -378,8 +378,3 @@ export function isAssistantWake(raw: string, identity: AssistantIdentity = curre
 export function stripAssistantWake(raw: string, identity: AssistantIdentity = current): string {
   return matchAssistantWake(raw, identity).followOn || "";
 }
-
-/** The line shown when the assistant stands by: the same name as the panel header. */
-export function standbyMessage(): string {
-  return `Standing by. Say "${displayAssistantName()}" when you need me.`;
-}

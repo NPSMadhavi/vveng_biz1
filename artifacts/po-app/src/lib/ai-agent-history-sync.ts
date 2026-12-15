@@ -22,7 +22,7 @@ export type HistoryMessage = {
   notice?: boolean;
 };
 
-/** Panel notices are saved under ids that start like this, so they stay notices after a reload. */
+/** Old "Standing by" lines were saved under ids that start like this: they are no longer shown. */
 export const STANDBY_NOTICE_ID = "idle-standby-";
 
 type ServerMessage = {
@@ -50,7 +50,6 @@ function toHistory(m: ServerMessage): HistoryMessage {
     content: m.content,
     toolCalls: m.tools?.length ? m.tools : undefined,
     complete: true,
-    ...(String(m.clientId || "").startsWith(STANDBY_NOTICE_ID) ? { notice: true } : {}),
   };
 }
 
@@ -63,7 +62,7 @@ async function fetchHistoryPage(limit: number, beforeId: number | null): Promise
   const data = (await r.json()) as { messages?: ServerMessage[]; hasMore?: boolean };
   let viewFrom = 0;
   try { viewFrom = Date.parse(localStorage.getItem(VIEW_FROM_KEY) || "") || 0; } catch { /* ignore */ }
-  const rows = (data.messages || []).filter((m) => m.content);
+  const rows = (data.messages || []).filter((m) => m.content && !String(m.clientId || "").startsWith(STANDBY_NOTICE_ID));
   return {
     shown: rows.filter((m) => Date.parse(m.createdAt) > viewFrom).map(toHistory),
     hidden: rows.filter((m) => Date.parse(m.createdAt) <= viewFrom).map(toHistory),

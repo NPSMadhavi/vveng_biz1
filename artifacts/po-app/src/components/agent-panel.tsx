@@ -130,7 +130,7 @@ import {
   inferEntityFromPath,
   preloadEntityNames,
 } from "@/lib/ai-agent-stt-names";
-import { STANDBY_NOTICE_ID, useVedaHistorySync } from "@/lib/ai-agent-history-sync";
+import { useVedaHistorySync } from "@/lib/ai-agent-history-sync";
 import { queueVedaFormFill, clearVedaFormFillQueue, waitForVedaFormFill, recentFillProblems, scanVisibleFormFields, scrollToAskedField } from "@/hooks/useAiAgentFormFill";
 import { getActiveVedaForm } from "@/hooks/useAiAgentForm";
 import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useAiAgentActions";
@@ -140,7 +140,7 @@ import {
   findOpenDialogRoot as findTopMostOpenDialog,
   setPendingDestructiveControl,
 } from "@/lib/ai-agent-ui";
-import { matchAssistantWake, getAssistantIdentity, getAssistantName, canonicalAssistantText, standbyMessage } from "@/lib/assistant-identity";
+import { matchAssistantWake, getAssistantIdentity, getAssistantName, canonicalAssistantText } from "@/lib/assistant-identity";
 import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { joinReplyChunk } from "@/lib/ai-agent-reply-join";
 import { sameRequest, wakeWhileActive } from "@/lib/ai-agent-standby-repair";
@@ -3195,14 +3195,9 @@ export function AgentPanel() {
               quietRounds++;
               continue;
             }
-            // Still quiet: stand by without a word. She keeps listening for her name (the loop
-            // ends and the wake-word listener takes over); nothing is said about shutting down.
+            // Still quiet: stand by without a word, and no line in the chat. She keeps listening for
+            // her name (the loop ends and the wake-word listener takes over).
             voiceTimelineMark("idle_standby");
-            // A notice, not a reply: the model never sees it (it copied "Standing by" as its answer).
-            setMessages(p => [...p, {
-              id: `${STANDBY_NOTICE_ID}${Date.now()}`, role: "assistant", complete: true, notice: true,
-              content: standbyMessage(),
-            }]);
             break;
           }
           command = heard;
