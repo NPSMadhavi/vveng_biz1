@@ -103,7 +103,7 @@ import { selectToolsForTurn, turnTextForToolSelection } from "../lib/ai-agent-to
 import { claimsDataChange, isReadOnlyTool } from "../lib/ai-agent-verify.js";
 import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
-import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, repeatsEarlierReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
+import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, reasonFromUser, repeatsEarlierReply, replyNotYetSaid, VOID_REASON_NEEDED, type TurnStep } from "../lib/ai-agent-turn-reply.js";
 import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser, yesToChoice, yesToChoiceMessage, questionPending, afterQuestionMessage, newMessageNote } from "../lib/ai-agent-confirm-loop.js";
 import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
@@ -178,6 +178,8 @@ async function executeTool(
     screenState?: () => unknown;
     settledScreenState?: () => Promise<unknown>;
     userText?: () => string;
+    /** The user's recent messages, newest last (a void reason must come from them). */
+    userTexts?: () => string[];
     /** The app's own page list and routes, sent by the browser this turn. */
     pages?: ClientPage[];
     routes?: ClientRoute[];
@@ -1569,6 +1571,10 @@ async function executeTool(
     }
 
     case "voidInvoice": {
+      // The reason is the user's, never one the model made up: ask them for it first.
+      if (!reasonFromUser(String(args.reason ?? ""), turn?.userTexts?.() ?? [])) {
+        return { error: VOID_REASON_NEEDED, needsReason: true };
+      }
       if (!args.confirmed && !args.userConfirmed) {
         return {
           needsConfirmation: true,
@@ -2516,7 +2522,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     (since, ms) => awaitUiAck(ackScope, "screen", { timeoutMs: ms, since, match: (a) => a.screen?.loading !== true }),
   );
   // The user's latest words, for tools that must only do what was asked now (pageAction).
-  const turnCtx = { screenState, settledScreenState, userText: () => String(latestUserText || ""), pages: pageCatalog, routes: appRoutes };
+  const userTexts = (messages as any[]).filter((m) => m?.role === "user").slice(-6).map((m) => String(m?.content ?? ""));
+  const turnCtx = { screenState, settledScreenState, userText: () => String(latestUserText || ""), userTexts: () => userTexts, pages: pageCatalog, routes: appRoutes };
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx));
 
@@ -2973,7 +2980,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             return;
           }
           if (pending) savePendingBrainRun(req.session, pending); // keep their pause; the engine may come back
-          req.log?.warn?.({ err: brainErr?.message, code: brainErr?.code, requestId }, "[veda-brain] failed");
+          req.log?.warn?.({ err: brainErr?.message, code: brainErr?.code, status: brainErr?.status, engine: String(process.env.AGENT_ENGINE_URL || "").split("?")[0], requestId }, "[veda-brain] failed");
           if (executedAnyTool) {
             // Tools already ran this turn; replaying the turn on another path could repeat them.
             saveStopReason(req.session, stopReasonFor(String(latestUserText), "failed", stepResults));
@@ -3120,7 +3127,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     }
   } catch (e: any) {
     console.warn("[VEDA-DEBUG][FALLBACK] /agent/chat catch:", sanitizeGatewayError(e));
-    req.log?.warn?.({ err: sanitizeGatewayError(e), status: e?.status, code: e?.code }, "assistant chat failed");
+    // Where it broke: the gateway, llama-server behind it, or the tunnel (address, status, cause).
+    req.log?.warn?.({ err: sanitizeGatewayError(e), status: e?.status, code: e?.code, kind: e?.kind, url: e?.url ? String(e.url).split("?")[0] : undefined, cause: e?.rootCause }, "assistant chat failed");
     // Never claim "Done." for the model: say only that it could not be reached.
     if (!emittedText) {
       res.write(`data: ${JSON.stringify({ type: "error", message: publicAiError(e) })}\n\n`);

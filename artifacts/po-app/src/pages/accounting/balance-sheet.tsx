@@ -159,9 +159,9 @@ function Section({
         );
       })}
       {active.length === 0 && <div className="px-5 py-3 text-xs text-gray-300 italic pl-[4.5rem]">No entries</div>}
-      <div className={cn("flex items-baseline justify-between px-5 py-3", isGrandTotal ? "bg-gray-900 text-white" : "bg-gray-50 border-t border-gray-200")}>
+      <div data-veda-metric={subtotalLabel} className={cn("flex items-baseline justify-between px-5 py-3", isGrandTotal ? "bg-gray-900 text-white" : "bg-gray-50 border-t border-gray-200")}>
         <span className={cn("text-xs font-bold uppercase tracking-wider", isGrandTotal ? "text-gray-300" : "text-gray-500")}>{subtotalLabel}</span>
-        <span className={cn("font-mono tabular-nums shrink-0 ml-6", isGrandTotal ? "text-white text-base font-bold" : "text-gray-900 text-sm font-semibold")}>
+        <span data-veda-metric-value className={cn("font-mono tabular-nums shrink-0 ml-6", isGrandTotal ? "text-white text-base font-bold" : "text-gray-900 text-sm font-semibold")}>
           {fmtAmt(subtotal, normalSide)}
         </span>
       </div>
@@ -171,9 +171,9 @@ function Section({
 
 function SubtotalBar({ label, amount, normalSide = "Dr" }: { label: string; amount: number; normalSide?: "Dr" | "Cr" }) {
   return (
-    <div className="flex items-baseline justify-between px-5 py-2.5 bg-gray-100 border-t-2 border-gray-200">
+    <div data-veda-metric={label} className="flex items-baseline justify-between px-5 py-2.5 bg-gray-100 border-t-2 border-gray-200">
       <span className="text-xs font-bold uppercase tracking-wider text-gray-500">{label}</span>
-      <span className="font-mono text-sm font-semibold tabular-nums ml-6 text-gray-900">{fmtAmt(amount, normalSide)}</span>
+      <span data-veda-metric-value className="font-mono text-sm font-semibold tabular-nums ml-6 text-gray-900">{fmtAmt(amount, normalSide)}</span>
     </div>
   );
 }
@@ -468,6 +468,12 @@ export default function BalanceSheetPage() {
           <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-semibold">Opening Balance Reconciliation Warning</p>
+            {/* Shown only when the sides differ: the difference, as a figure the assistant reads. */}
+            {!data.balanced && (
+              <p className="sr-only" data-veda-metric="Difference (Assets minus Equity & Liabilities)">
+                <span data-veda-metric-value>{fmtAmt(data.difference ?? (grandTotalAssets - grandTotalLiabEq))}</span>
+              </p>
+            )}
             <p className="text-xs text-amber-900">
               {data.reconciliationWarning ||
                 `Assets (${fmtAmt(grandTotalAssets)}) do not equal Equity & Liabilities (${fmtAmt(grandTotalLiabEq)}). Difference: ${fmtAmt(data.difference ?? (grandTotalAssets - grandTotalLiabEq))}.`}
@@ -527,9 +533,10 @@ export default function BalanceSheetPage() {
                 renderExpandedRow={(r) => <AccountActivityPanel accountCode={r.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(r.code)} />}
               />
               </div>
-              <div className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
+              {/* The two totals are marked so the assistant reads and compares them itself. */}
+              <div data-veda-metric="Total Assets" className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
                 <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Total Assets</span>
-                <span className="font-mono text-base font-bold text-white tabular-nums ml-6">{fmtAmt(grandTotalAssets)}</span>
+                <span data-veda-metric-value className="font-mono text-base font-bold text-white tabular-nums ml-6">{fmtAmt(grandTotalAssets)}</span>
               </div>
             </div>
 
@@ -638,9 +645,9 @@ export default function BalanceSheetPage() {
               <SubtotalBar label="Total Equity" amount={data.totalEquity} normalSide="Cr" />
               </div>
 
-              <div className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
+              <div data-veda-metric="Total Equity & Liabilities" className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
                 <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Total Equity &amp; Liabilities</span>
-                <span className="font-mono text-base font-bold tabular-nums ml-6 text-white">{fmtAmt(grandTotalLiabEq, "Cr")}</span>
+                <span data-veda-metric-value className="font-mono text-base font-bold tabular-nums ml-6 text-white">{fmtAmt(grandTotalLiabEq, "Cr")}</span>
               </div>
             </div>
           </div>

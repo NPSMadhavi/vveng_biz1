@@ -573,7 +573,7 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "getScreenState",
-      description: "Read what is on the user's screen right now: page path and title, any open dialog, the open form's fields (key, label, type, current value, options for dropdowns, required) and visible buttons, plus any errors the form shows. The screen at the start of the turn is already in your context; call this after you acted (navigated, filled, clicked, saved) to see the result before you tell the user. Never guess the page or a field's value.",
+      description: "Read what is on the user's screen right now: page path and title, any open dialog, the open form's fields (key, label, type, current value, options for dropdowns, required) and visible buttons, plus any errors the form shows, and the figures the page shows (metrics: report totals such as the Balance Sheet's Total Assets and Total Equity & Liabilities, dashboard cards). Read figures here; never ask the user what the screen shows. The screen at the start of the turn is already in your context; call this after you acted (navigated, filled, clicked, saved) to see the result before you tell the user. Never guess the page or a field's value.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -876,7 +876,7 @@ export const AGENT_TOOLS = [
         properties: {
           id: { type: "integer" },
           invNumber: { type: "string", description: "Invoice number for confirmation message" },
-          reason: { type: "string", description: "Reason for voiding" },
+          reason: { type: "string", description: "The user's own reason for voiding, in their words. Never make one up: if they gave none, ask them first." },
         },
         required: ["id", "reason"],
       },

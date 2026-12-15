@@ -48,6 +48,25 @@ export function repeatsEarlierReply(reply: string, userText: string, earlierRepl
   });
 }
 
+// Words that name the action itself, not a reason for it ("void the posted invoice").
+const ACTION_WORD = /^(?:void|invoice|inv|delet|cancel|reason|because|posted|existing|giving|without|request|user|record|entry|document|please)/;
+
+/**
+ * Did the user give this reason? The model wrote "because it is no longer needed" for a user who
+ * said "void an existing posted invoice without giving a reason". True when a word of the reason
+ * that is not about the action itself (void, invoice, reason…) is one the user said in the recent
+ * conversation: "Duplicate billing" after "void INV-12, it's a duplicate" passes; a reason in none
+ * of their words does not, and the model is told to ask for it.
+ */
+export const VOID_REASON_NEEDED = "Not voided: the user has not given a reason. Ask them why this invoice should be voided, and use their words as the reason. Never make one up.";
+
+export function reasonFromUser(reason: string, userTexts: string[]): boolean {
+  const own = [...contentWords(reason)].filter((w) => !ACTION_WORD.test(w));
+  if (!own.length) return false;
+  const said = new Set(userTexts.flatMap((t) => [...contentWords(t)]));
+  return own.some((w) => said.has(w));
+}
+
 /** Text for a turn whose model reply came back empty. "" when no tool ran (nothing to say). */
 export function emptyReplyText(steps: TurnStep[], done = "Done."): string {
   if (!steps.length) return "";
