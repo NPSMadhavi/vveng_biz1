@@ -216,9 +216,12 @@ async function driveBrainTurnInner(input: DriveInput): Promise<BrainOutcome> {
     if (input.isCurrent && !input.isCurrent()) throw new BrainTurnSuperseded();
   };
   let view: AgentRunView;
-  // The user moved on instead of answering the waiting question: start their new request; the old
-  // question is dropped (it was asked again twice while "open a form…" was ignored).
-  if (input.pending && isNewRequestWhilePending(input.pending.status, input.message)) {
+  // Her last reply was a question (awaiting_input): what they say now starts a new run. The
+  // conversation, her question included, goes with it, so the model decides whether it answers the
+  // question or asks something new. Carrying the old run on made her answer the previous question
+  // ("What is our total income?" got a reply about tax filings) and could leave the turn with no reply.
+  // A waiting approval (save, send) carries on, unless the user moved on to something else.
+  if (input.pending && (input.pending.status !== "awaiting_approval" || isNewRequestWhilePending(input.pending.status, input.message))) {
     view = await input.start();
   } else if (input.pending) {
     try {

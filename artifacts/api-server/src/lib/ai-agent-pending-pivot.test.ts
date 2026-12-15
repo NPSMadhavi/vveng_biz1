@@ -56,6 +56,22 @@ async function main() {
   });
   assert.equal(started2, 0);
   assert.equal(sent[0].runId, "old");
+
+  // A question she asked (awaiting_input) is never carried on: the next message starts a new run,
+  // so a new question gets its own answer (it used to get the answer to the question before).
+  for (const message of ["What is our total income for this financial year?", "vendor", "employees"]) {
+    let started3 = 0, continued3 = 0;
+    const out3 = await driveBrainTurn({
+      owner: brainOwner(1, 7), message, requestId: "q3",
+      pending: { runId: "old", pendingId: "p-old", status: "awaiting_input", owner: brainOwner(1, 7), at: Date.now() },
+      start: async () => { started3++; return view({ response: "Total income is SGD 57,356.25." }); },
+      execute: async () => ({ ok: true, content: {} }),
+      continueRun: async () => { continued3++; return view({ response: "Do you mean tax filings?" }); },
+    });
+    assert.equal(started3, 1, message);
+    assert.equal(continued3, 0, message);
+    assert.equal(out3.text, "Total income is SGD 57,356.25.");
+  }
   console.log("veda-pending-pivot: ok");
 }
 main().catch((e) => { console.error(e); process.exit(1); });
