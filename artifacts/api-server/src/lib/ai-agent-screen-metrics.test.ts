@@ -20,3 +20,9 @@ assert.equal(guardModelText(reply, screen), reply);
 // Without the cards, the same reply is refused (what happened before).
 assert.equal(guardModelText(reply, JSON.stringify({ ok: true, path: "/dashboard" })), unavailable);
 console.log("veda-screen-metrics: ok");
+
+// Any page: the text it shows (a detail page, a summary) grounds the amounts read from it.
+const detail = JSON.stringify({ ok: true, path: "/projects/12", screen: { visibleRows: [], visibleText: "Project P-012\nBudget\nSGD 25,000.00\nSpent\nSGD 8,450.75" } });
+const read = "Budget is SGD 25,000.00 and Spent is SGD 8,450.75.";
+assert.equal(guardModelText(read, detail), read);
+console.log("veda-screen-metrics (page text): ok");

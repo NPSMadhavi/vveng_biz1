@@ -2495,7 +2495,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       ...(sectionsNow.length ? { sections: sectionsNow } : {}),
       ...(menuNow ? { menu: menuNow } : {}),
       ...(metricsNow ? { metrics: metricsNow } : {}),
-      screen: screenContext || null,
+      screen: screenContext && typeof screenContext === "object"
+        ? { ...screenContext, ...(typeof screenContext.visibleText === "string" ? { visibleText: screenContext.visibleText.slice(0, 4000) } : {}) }
+        : null,
     };
   };
   // A page opened this turn may have reported itself before its data loaded: look once more.

@@ -115,6 +115,8 @@ export function collectVisibleScreenContext(currentPath: string): {
   /** The table's column headings, so each cell can be named ("read all the fields" on a list). */
   columns?: string[];
   visibleRows: string[];
+  /** Everything else the page shows as text (cards, details, summaries, chart labels), so any page can be read. */
+  visibleText?: string;
 } | null {
   if (typeof document === "undefined") return null;
   const main = document.querySelector("main");
@@ -141,6 +143,11 @@ export function collectVisibleScreenContext(currentPath: string): {
     .filter(Boolean)
     .slice(0, 12);
 
-  if (rows.length === 0 && !activeFilter) return null;
-  return { entity, activeFilter, ...(columns.length ? { columns } : {}), visibleRows: rows };
+  // The page as the user reads it. A page with a table already sends its rows, so less is kept.
+  const visibleText = (main.innerText || "")
+    .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim()
+    .slice(0, rows.length ? 1500 : 4000);
+
+  if (rows.length === 0 && !activeFilter && !visibleText) return null;
+  return { entity, activeFilter, ...(columns.length ? { columns } : {}), visibleRows: rows, ...(visibleText ? { visibleText } : {}) };
 }
