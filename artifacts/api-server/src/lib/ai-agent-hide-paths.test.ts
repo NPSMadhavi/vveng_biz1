@@ -34,7 +34,7 @@ for (const keep of [
 // Every reply path runs it: the engine reply, the fallback loop and sendAnswer (agent.ts).
 const route = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8");
 for (const piece of [
-  "function sanitizeSpokenReply(text: string, nameOf?: (path: string) => string | undefined): string {\n  return hideAppPaths(",
+  "  return hideAppPaths(String(text || \"\"), nameOf)",
   "const content = dedupeReplySentences(hideAppPaths(said, pageNameOf));",
   "sanitizeSpokenReply(outcome.text, pageNameOf)",
   "sanitizeSpokenReply(dropAnythingElse(outcome.text), pageNameOf)",

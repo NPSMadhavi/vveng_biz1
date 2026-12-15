@@ -54,6 +54,7 @@ import {
   claimsChange,
   promisesAction,
   actNowMessage,
+  wordsNowMessage,
   BrainTurnSuperseded,
   claimBrainTurn,
   releaseBrainTurn,
@@ -101,7 +102,7 @@ import { selectToolsForTurn, turnTextForToolSelection } from "../lib/ai-agent-to
 import { claimsDataChange, isReadOnlyTool } from "../lib/ai-agent-verify.js";
 import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
-import { dedupeReplySentences, emptyReplyText, honestReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
+import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, replyNotYetSaid, type TurnStep } from "../lib/ai-agent-turn-reply.js";
 import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser } from "../lib/ai-agent-confirm-loop.js";
 import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
@@ -1864,6 +1865,8 @@ function toolCatalogForPrompt(tools: any[]): string {
 
 /** What she says: no tool names, JSON or app addresses ("/employees/new", "?vedaNew=1"); pages by name. */
 function sanitizeSpokenReply(text: string, nameOf?: (path: string) => string | undefined): string {
+  // Only a JSON object or code (a tool call written as text): nothing to say.
+  if (hasNoWords(text)) return "";
   return hideAppPaths(String(text || ""), nameOf)
     .replace(/\b(?:fillCurrentForm|FillCurrentForm|submitCurrentForm|closeCurrentForm|openDirectoryForm|navigateTo|goBack|getFinancialStats|clickUiControl|scrollPage|closePanel)\b[^.;\n]*[.;]?/g, "")
     .replace(/```[\s\S]*?```/g, "")
@@ -2850,6 +2853,14 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             req.log?.warn?.({ requestId, text: outcome.text.slice(0, 160) }, "[veda-brain] action promised without a tool; asking the model to act");
             outcome = await drive(actNowMessage(String(latestUserText), outcome.text), `${requestId}-act`, null);
           }
+          // A reply with no words (a tool call written as text: {"path":"…","prefill":{}}) was shown as
+          // that text, or as nothing, which the panel reported as "I can't reach the AI right now".
+          // Send the model back once to act through the tool and answer in words.
+          // Not after a save: doing the request again could save it twice.
+          if (!bulkFill && !changedStoredData && (outcome.kind === "answer" || outcome.kind === "ask") && hasNoWords(outcome.text)) {
+            req.log?.warn?.({ requestId, text: String(outcome.text || "").slice(0, 160) }, "[veda-brain] reply had no words; asking the model to act and answer");
+            outcome = await drive(wordsNowMessage(String(latestUserText), String(outcome.text || "")), `${requestId}-words`, null);
+          }
           // The user said yes, yet the reply asks the same kind of question again with nothing done:
           // send the model back once to act on that yes (the send then runs; it is not asked again).
           if (yesTo && !executedAnyTool && asksConfirmation(outcome.text)
@@ -2888,8 +2899,10 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           const asking = outcome.kind === "ask";
           if (outcome.kind === "ask") savePendingBrainRun(req.session, outcome.pending);
           let text = asking
-            ? sanitizeSpokenReply(outcome.text, pageNameOf)
+            ? sanitizeSpokenReply(outcome.text, pageNameOf) || brainMessage("askFallback")
             : guardReply(sanitizeSpokenReply(dropAnythingElse(outcome.text), pageNameOf)) || emptyReplyText(stepResults, brainMessage("doneFallback") || "Done.");
+          // Never end a turn without a word: the panel takes silence for "I can't reach the AI".
+          if (!text) text = brainMessage("noWords") || "Sorry, I didn't get that one done. Could you say it again?";
           // "Shall I send INV13, QT13, PO30 and DO10 …?": keep the items, so the next "yes" does all of them.
           {
             const asked = asksConfirmation(text) ? pendingBatchFromQuestion(text) : null;
@@ -2969,7 +2982,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         if (toolCalls.length === 0) {
           // The closing words, minus any sentence already said with a tool call this turn.
           const said = replyNotYetSaid(fallbackReply(spoken), saidThisTurn);
-          const last = said || (!emittedText ? emptyReplyText(fallbackSteps) : "");
+          const last = said || (!emittedText ? (emptyReplyText(fallbackSteps) || brainMessage("noWords")) : "");
           if (last) {
             emittedText = true;
             spokenForMemory = last;

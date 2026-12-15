@@ -23,7 +23,7 @@ import {
 import { getVedaRuntimeConfig } from "./ai-agent-config.js";
 import { vedaToolMeta } from "./ai-agent-tool-registry.js";
 
-type BrainMessageKey = "askFallback" | "tooManySteps" | "lostConnection" | "doneFallback" | "notChanged";
+type BrainMessageKey = "askFallback" | "tooManySteps" | "lostConnection" | "doneFallback" | "notChanged" | "noWords";
 
 /** User-facing fallback wording lives in config/veda/agent-config.json ("brain.messages"). */
 export function brainMessage(key: BrainMessageKey): string {
@@ -64,6 +64,13 @@ export function promisesAction(text: string): boolean {
 export function actNowMessage(userText: string, reply: string): string {
   const nudge = String(getVedaRuntimeConfig().brain?.messages?.actNow || "").trim()
     || "You replied \"{reply}\" but called no tool, so nothing happened. Do it now by calling the right tool, or say plainly that you can't.";
+  return `${userText}\n\n(${nudge.replace("{reply}", reply.slice(0, 200))})`;
+}
+
+/** The model answered with no words (a tool call written as text, or nothing): send it back once to act and answer. */
+export function wordsNowMessage(userText: string, reply: string): string {
+  const nudge = String(getVedaRuntimeConfig().brain?.messages?.wordsNow || "").trim()
+    || "Your reply \"{reply}\" had no words for the user, so nothing was shown. To act, call the tool itself (never write the call as text). Then answer the user in plain words.";
   return `${userText}\n\n(${nudge.replace("{reply}", reply.slice(0, 200))})`;
 }
 

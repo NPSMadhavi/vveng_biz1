@@ -110,7 +110,40 @@ async function enginePost(path: string, body: unknown, timeoutMs?: number, signa
   }
 }
 
-export function createAgentRun(params: {
+/**
+ * A failure worth one more try: the request did not get through, or the engine answered with a
+ * server error. Not a timeout (the model was busy; trying again only doubles the wait), not
+ * cancelled, not a refused key.
+ */
+export function isTransientEngineError(e: unknown): boolean {
+  if (!(e instanceof AgentEngineError)) return false;
+  if (e.code === "network" || e.code === "empty" || e.code === "rate_limit") return true;
+  return e.code === "http" && typeof e.status === "number" && e.status >= 500;
+}
+
+/**
+ * Start a run. Nothing has run yet, so a failed start is tried once more after a short pause: a
+ * dropped connection to the GPU server used to end the turn with "I can't reach the AI right now".
+ * The same request id goes again; if the engine already has the run (409), that run is used.
+ */
+export async function createAgentRun(params: Parameters<typeof createAgentRunOnce>[0] & { retryDelayMs?: number }): Promise<AgentRunView> {
+  try {
+    return await createAgentRunOnce(params);
+  } catch (e) {
+    if (e instanceof AgentRunConflict) return e.view;
+    if (!isTransientEngineError(e) || params.signal?.aborted) throw e;
+    await new Promise((r) => setTimeout(r, params.retryDelayMs ?? 1000));
+    if (params.signal?.aborted) throw new AgentEngineError("Agent Engine request cancelled by the user", "cancelled");
+    try {
+      return await createAgentRunOnce(params);
+    } catch (e2) {
+      if (e2 instanceof AgentRunConflict) return e2.view;
+      throw e2;
+    }
+  }
+}
+
+function createAgentRunOnce(params: {
   owner: string;
   message: string;
   /** Instructions that stay the same from request to request (the engine's model server caches them). */

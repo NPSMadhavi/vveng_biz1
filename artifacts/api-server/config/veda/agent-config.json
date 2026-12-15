@@ -80,7 +80,9 @@
       "lostConnection": "I lost my connection partway through, so some of that may not be finished. Please check before trying again.",
       "doneFallback": "Done.",
       "notChanged": "Sorry, I didn't actually do that yet. Say it once more and I'll do it now.",
-      "actNow": "You replied \"{reply}\" but called no tool, so nothing happened on screen. Do it now by calling the right tool, or say plainly that you can't."
+      "actNow": "You replied \"{reply}\" but called no tool, so nothing happened on screen. Do it now by calling the right tool, or say plainly that you can't.",
+      "wordsNow": "Your reply \"{reply}\" had no words for the user, so nothing was shown. To act, call the tool itself (never write the call as text). Then answer the user in plain words.",
+      "noWords": "Sorry, I didn't get that one done. Could you say it again?"
     },
     "actionPromisePattern": "(?:\\b(?:i\\s*(?:will|'ll|am\\s+going\\s+to|'m\\s+going\\s+to)|let\\s+me|i\\s*(?:am|'m)\\s+(?:now\\s+)?(?:navigating|opening|taking\\s+you|going))\\s+(?:now\\s+)?(?:navigate|open|take\\s+you|go|bring\\s+you|show|fill|set|save|submit|update|change|create|add|delete|remove|click|switch|move|close|cancel|search|look|find|check|pull\\s+up|remind|notify|schedule|send|email))|\\b(?:saving|submitting|creating|posting|sending|updating|recording)\\s+(?:it|this|that|the\\s+[\\w-]+(?:\\s+[\\w-]+)?)\\s+(?:now|right\\s+now|for\\s+you)\\b|\\b(?:it|this|they|the\\s+[\\w-]+)\\s+(?:will|should)\\s+(?:appear|show\\s+up|be\\s+(?:saved|created|added|listed|visible))\\b[^.?!]*\\b(?:shortly|soon|in\\s+a\\s+moment|momentarily)\\b",
     "changeClaimPattern": "\\b(?:i(?:'ve|\\s+have)?|it(?:'s|\\s+(?:has\\s+been|is|was))|has\\s+been|have\\s+been)\\s+(?:now\\s+|successfully\\s+)?(?:updated|saved|renamed|changed|created|deleted|removed|submitted|confirmed|voided|recorded|sent|emailed|paid|navigated|opened|filled|filtered|taken\\s+you|moved\\s+you)\\b"

@@ -10,6 +10,18 @@ import { claimsDataChange } from "./ai-agent-verify.js";
 
 export type TurnStep = { tool: string; ok: boolean; error?: string };
 
+/**
+ * A reply the user cannot read: empty, or only a JSON object or code ("{\"path\":\"Ap\",\"prefill\":{}}"
+ * is a tool call the model wrote as text). Such a reply is never shown or spoken.
+ */
+export function hasNoWords(text: string): boolean {
+  const t = String(text ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*[\[{][\s\S]*[\]}]\s*$/, " ")
+    .trim();
+  return !/[\p{L}\p{N}]/u.test(t);
+}
+
 /** Text for a turn whose model reply came back empty. "" when no tool ran (nothing to say). */
 export function emptyReplyText(steps: TurnStep[], done = "Done."): string {
   if (!steps.length) return "";
