@@ -118,7 +118,8 @@ async function enginePost(path: string, body: unknown, timeoutMs?: number, signa
 export function isTransientEngineError(e: unknown): boolean {
   if (!(e instanceof AgentEngineError)) return false;
   if (e.code === "network" || e.code === "empty" || e.code === "rate_limit") return true;
-  return e.code === "http" && typeof e.status === "number" && e.status >= 500;
+  // 504: the engine's model step ran out of time. Asking again only queues behind the same busy GPU.
+  return e.code === "http" && typeof e.status === "number" && e.status >= 500 && e.status !== 504;
 }
 
 /**

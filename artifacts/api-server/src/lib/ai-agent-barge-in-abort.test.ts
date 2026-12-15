@@ -79,7 +79,8 @@ assert.match(agent, /isCurrent,\s*signal: turnAbort\.signal,/, "engine run");
 assert.match(agent, /requestId: turnRequestId,\s*signal: turnAbort\.signal,/, "createAgentRun");
 assert.match(agent, /gwCfg\.chatTimeoutMs,\s*signal: turnAbort\.signal,/, "gateway fallback");
 const gateway = readFileSync(new URL("./ai-agent-gateway.ts", import.meta.url), "utf8");
-assert.match(gateway, /opts\?\.signal\?\.addEventListener\("abort", \(\) => controller\.abort\(\), \{ once: true \}\);/);
+assert.match(gateway, /const onCancel = \(\) => controller\.abort\(\);/);
+assert.match(gateway, /opts\?\.signal\?\.addEventListener\("abort", onCancel, \{ once: true \}\);/);
 
 // ── 4. The same interruption rule for every model (gpt-oss, qwen) ──
 const { VEDA_TURN_RULES } = await import("./ai-agent-system-prompt.ts");

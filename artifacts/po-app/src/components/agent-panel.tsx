@@ -1549,7 +1549,7 @@ async function speakAndMaybeCapture(
 }
 
 
-const AI_UNREACHABLE = "I can't reach the AI right now.";
+const AI_UNREACHABLE = "I couldn't reach the AI service right now. Please try again in a moment.";
 
 
 

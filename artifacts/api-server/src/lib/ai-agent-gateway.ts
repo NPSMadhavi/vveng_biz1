@@ -61,12 +61,12 @@ export function sanitizeGatewayError(err: unknown): string {
 /** Soft user-facing AI failure. Never exposes gateway/API details, stacks, or "ran into an issue". */
 export function publicAiError(err: unknown): string {
   const raw = sanitizeGatewayError(err);
-  if (raw) console.warn("[veda-gateway] error:", raw);
+  if (raw) console.warn("[veda-gateway] error:", raw, err instanceof GatewayCallError ? { kind: err.kind, status: err.status ?? null, url: urlForLog(err.url), cause: err.rootCause || null } : {});
   return AI_UNREACHABLE;
 }
 
-/** The only thing said when the model cannot be reached: nothing is guessed or done in its place. */
-export const AI_UNREACHABLE = "I can't reach the AI right now.";
+/** The only thing said when the model cannot be reached (after one retry): nothing is guessed or done in its place. */
+export const AI_UNREACHABLE = "I couldn't reach the AI service right now. Please try again in a moment.";
 
 let modelLookup: Promise<string> | null = null;
 let modelLookupAt = 0;
@@ -172,7 +172,63 @@ function clipGatewayMessage(text: string): string {
   return trimmed.slice(trimmed.length - limit);
 }
 
-/** Simple chat completion against the AI gateway. Returns plain text. */
+/** Why a call to the model failed: what the server log and the retry go by. */
+export type GatewayFailureKind = "timeout" | "network" | "http" | "empty" | "cancelled";
+
+export class GatewayCallError extends Error {
+  kind: GatewayFailureKind;
+  status?: number;
+  url: string;
+  rootCause?: string;
+  constructor(message: string, kind: GatewayFailureKind, url: string, status?: number, rootCause?: string) {
+    super(message);
+    this.name = "GatewayCallError";
+    this.kind = kind;
+    this.url = url;
+    this.status = status;
+    this.rootCause = rootCause;
+  }
+}
+
+/**
+ * Worth one more try: the request never got through (network), the model took too long (timeout),
+ * the model server sent nothing, or a proxy in between failed (500/502/503/504). Not a refused key,
+ * a bad request or the user cancelling.
+ */
+export function isTransientGatewayError(err: unknown): boolean {
+  if (!(err instanceof GatewayCallError)) return false;
+  if (err.kind === "network" || err.kind === "timeout" || err.kind === "empty") return true;
+  return err.kind === "http" && [500, 502, 503, 504].includes(Number(err.status));
+}
+
+/** The address without its query, for the log: says whether the gateway, llama-server or the tunnel failed. */
+function urlForLog(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return url.split("?")[0];
+  }
+}
+
+function logGatewayFailure(err: GatewayCallError, attempt: number, elapsedMs: number, willRetry: boolean): void {
+  console.warn("[veda-gateway] chat call failed", {
+    attempt,
+    willRetry,
+    kind: err.kind,
+    status: err.status ?? null,
+    url: urlForLog(err.url),
+    cause: err.rootCause || null,
+    elapsedMs,
+    detail: sanitizeGatewayError(err).slice(0, 240),
+  });
+}
+
+/**
+ * Simple chat completion against the AI gateway. Returns plain text.
+ * A network error, timeout, empty reply or 500/502/503/504 is tried once more (with its own time
+ * limit) before the turn fails; every failure is logged with its address, status and cause.
+ */
 export async function vedaChat(
   message: string,
   opts?: { timeoutMs?: number; systemPrompt?: string; think?: boolean; retries?: number; signal?: AbortSignal },
@@ -182,14 +238,9 @@ export async function vedaChat(
     throw new Error("VEDA_GATEWAY_URL is not configured");
   }
 
-  const controller = new AbortController();
   // qwen3.5:9b on the Ubuntu box often needs 1–2+ minutes on a cold start.
   const cfg = vedaGatewayConfig();
   const timeoutMs = opts?.timeoutMs ?? cfg.chatTimeoutMs;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  // The user cancelled (barge-in, browser left): close the model request now so it stops generating.
-  if (opts?.signal?.aborted) controller.abort();
-  opts?.signal?.addEventListener("abort", () => controller.abort(), { once: true });
   const model = await ensureGatewayModel();
   const root = base.replace(/\/v1$/i, "");
   const rawMessage = clipGatewayMessage(message);
@@ -201,73 +252,96 @@ export async function vedaChat(
       : rawMessage;
   const completionsUrl = /\/v1$/i.test(base) ? `${base}/chat/completions` : `${root}/v1/chat/completions`;
   const systemPrompt = (opts?.systemPrompt || "").trim();
+  const messages = systemPrompt
+    ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
+    : [{ role: "user", content: userMessage }];
 
-  const post = (url: string, body: unknown) => fetch(url, {
-    method: "POST",
-    headers: gatewayHeaders(),
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  });
+  const cancelled = (url: string) =>
+    new GatewayCallError("AI gateway request cancelled by the user", "cancelled", url);
 
-  try {
-        const doRequest = async (): Promise<string> => {
-          // Prefer the Central AI Platform chat endpoint first (fastest on the LAN gateway).
-          const platformBody: Record<string, unknown> = {
-            message: userMessage,
-            model,
-            think: !disableThink,
+  /** One attempt, with its own time limit. The user's cancel (barge-in, browser left) closes it at once. */
+  const attempt = async (): Promise<string> => {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const onCancel = () => controller.abort();
+    if (opts?.signal?.aborted) controller.abort();
+    opts?.signal?.addEventListener("abort", onCancel, { once: true });
+    const post = async (url: string, body: unknown): Promise<Response> => {
+      try {
+        return await fetch(url, {
+          method: "POST",
+          headers: gatewayHeaders(),
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+      } catch (e: any) {
+        if (opts?.signal?.aborted) throw cancelled(url);
+        if (timedOut || e?.name === "AbortError") {
+          throw new GatewayCallError(`AI gateway timed out after ${timeoutMs} ms`, "timeout", url);
+        }
+        const cause = String(e?.cause?.code || e?.cause?.message || e?.code || "").slice(0, 80);
+        throw new GatewayCallError(`AI gateway network error: ${String(e?.message || e).slice(0, 160)}`, "network", url, undefined, cause);
+      }
+    };
+    try {
+      // Prefer the Central AI Platform chat endpoint first (fastest on the LAN gateway).
+      const platformBody: Record<string, unknown> = { message: userMessage, model, think: !disableThink };
+      if (systemPrompt) platformBody.system_prompt = systemPrompt;
+      // The gateway stops the model at the same moment this call gives up. Without it the gateway
+      // waited its own 300 s, so a call the app had left kept its place in the GPU's queue.
+      platformBody.timeout_sec = Math.min(600, Math.max(5, Math.ceil(timeoutMs / 1000)));
+      let url = `${root}/api/v1/chat`;
+      let res = await post(url, platformBody);
+      // Only fall back when the primary route is missing — avoid extra round-trips on success.
+      if (res.status === 404 || res.status === 405) {
+        url = completionsUrl;
+        res = await post(url, { model, messages, max_tokens: cfg.maxTokens, temperature: cfg.temperature, think: !disableThink });
+      }
+      if (res.status === 404 || res.status === 405) {
+        url = `${root}/api/chat`;
+        res = await post(url, {
+          model,
+          messages,
+          stream: false,
+          think: !disableThink,
+          options: { temperature: cfg.temperature, num_predict: cfg.maxTokens },
+        });
+      }
+      let raw: string;
+      try {
+        raw = await res.text();
+      } catch (e: any) {
+        if (opts?.signal?.aborted) throw cancelled(url);
+        if (timedOut) throw new GatewayCallError(`AI gateway timed out after ${timeoutMs} ms`, "timeout", url, res.status);
+        throw new GatewayCallError(`AI gateway connection dropped: ${String(e?.message || e).slice(0, 160)}`, "network", url, res.status);
+      }
+      if (!res.ok) {
+        throw new GatewayCallError(`AI gateway ${res.status}: ${raw.slice(0, 200)}`, "http", url, res.status);
+      }
+      const text = textFromGatewayBody(raw);
+      if (!text.trim()) throw new GatewayCallError("AI gateway returned an empty response", "empty", url, res.status);
+      return text.trim();
+    } finally {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onCancel);
+    }
   };
-  if (systemPrompt) platformBody.system_prompt = systemPrompt;
-  let res = await post(`${root}/api/v1/chat`, platformBody);
 
-  // Only fall back when the primary route is missing — avoid extra round-trips on success.
-  if (res.status === 404 || res.status === 405) {
-    const messages = systemPrompt
-      ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
-      : [{ role: "user", content: userMessage }];
-    res = await post(completionsUrl, { model, messages, max_tokens: cfg.maxTokens, temperature: cfg.temperature, think: !disableThink });
+  const retries = Math.max(0, opts?.retries ?? 1);
+  for (let n = 0; ; n++) {
+    const started = Date.now();
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!(err instanceof GatewayCallError) || err.kind === "cancelled") throw err;
+      const willRetry = n < retries && isTransientGatewayError(err) && !opts?.signal?.aborted;
+      logGatewayFailure(err, n + 1, Date.now() - started, willRetry);
+      if (!willRetry) throw err;
+      await new Promise((r) => setTimeout(r, cfg.retryDelayMs));
+      if (opts?.signal?.aborted) throw cancelled(err.url);
+    }
   }
-
-    if (res.status === 404 || res.status === 405) {
-      res = await post(`${root}/api/chat`, {
-        model,
-        messages: systemPrompt
-          ? [{ role: "system", content: systemPrompt }, { role: "user", content: userMessage }]
-          : [{ role: "user", content: userMessage }],
-        stream: false,
-        think: !disableThink,
-        options: { temperature: cfg.temperature, num_predict: cfg.maxTokens },
-      });
-    }
-
-    const raw = await res.text();
-    if (!res.ok) {
-      const err: any = new Error(`AI gateway ${res.status}: ${raw.slice(0, 200)}`);
-      err.status = res.status;
-      throw err;
-    }
-
-    const text = textFromGatewayBody(raw);
-    if (!text.trim()) {
-      throw new Error("AI gateway returned an empty response");
-    }
-    return text.trim();
-  };
-
-  try {
-    return await doRequest();
-  } catch (firstErr: any) {
-    if (controller.signal.aborted) throw firstErr;
-    const status = Number(firstErr?.status || 0);
-    const isTransient = !status || status >= 500 || /empty response/i.test(String(firstErr?.message || ""));
-    const retries = opts?.retries ?? 1;
-    if (!isTransient || retries < 1) throw firstErr;
-    await new Promise((r) => setTimeout(r, cfg.retryDelayMs));
-    return await doRequest();
-  }
-} finally {
-  clearTimeout(timer);
-}
 }
 
 /** Speech to text on the same gateway: POST /api/v1/stt/transcribe, field "file" (fast-whisper). */

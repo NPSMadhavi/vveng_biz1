@@ -24,6 +24,7 @@ assert.equal(isTransientEngineError(new AgentEngineError("x", "timeout")), false
 assert.equal(isTransientEngineError(new AgentEngineError("x", "cancelled")), false);
 assert.equal(isTransientEngineError(new AgentEngineError("x", "auth", 401)), false);
 assert.equal(isTransientEngineError(new AgentEngineError("x", "http", 400)), false);
+assert.equal(isTransientEngineError(new AgentEngineError("x", "http", 504)), false, "a model step that timed out is not started again");
 
 // ── createAgentRun: a dropped connection is retried once; a run the engine already has is used ──
 process.env.AGENT_ENGINE_URL = "http://engine.test";
