@@ -18,7 +18,12 @@ export type HistoryMessage = {
   content: string;
   toolCalls?: string[];
   complete?: boolean;
+  /** A panel notice (standing by), not something she said: shown, never sent to the model. */
+  notice?: boolean;
 };
+
+/** Panel notices are saved under ids that start like this, so they stay notices after a reload. */
+export const STANDBY_NOTICE_ID = "idle-standby-";
 
 type ServerMessage = {
   id: number;
@@ -45,6 +50,7 @@ function toHistory(m: ServerMessage): HistoryMessage {
     content: m.content,
     toolCalls: m.tools?.length ? m.tools : undefined,
     complete: true,
+    ...(String(m.clientId || "").startsWith(STANDBY_NOTICE_ID) ? { notice: true } : {}),
   };
 }
 

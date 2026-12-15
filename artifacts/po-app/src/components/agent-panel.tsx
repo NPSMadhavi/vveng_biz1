@@ -129,7 +129,7 @@ import {
   inferEntityFromPath,
   preloadEntityNames,
 } from "@/lib/ai-agent-stt-names";
-import { useVedaHistorySync } from "@/lib/ai-agent-history-sync";
+import { STANDBY_NOTICE_ID, useVedaHistorySync } from "@/lib/ai-agent-history-sync";
 import { queueVedaFormFill, clearVedaFormFillQueue, waitForVedaFormFill, recentFillProblems, scanVisibleFormFields, scrollToAskedField } from "@/hooks/useAiAgentFormFill";
 import { getActiveVedaForm } from "@/hooks/useAiAgentForm";
 import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } from "@/hooks/useAiAgentActions";
@@ -3189,8 +3189,9 @@ export function AgentPanel() {
             // Still quiet: stand by without a word. She keeps listening for her name (the loop
             // ends and the wake-word listener takes over); nothing is said about shutting down.
             voiceTimelineMark("idle_standby");
+            // A notice, not a reply: the model never sees it (it copied "Standing by" as its answer).
             setMessages(p => [...p, {
-              id: `idle-standby-${Date.now()}`, role: "assistant", complete: true,
+              id: `${STANDBY_NOTICE_ID}${Date.now()}`, role: "assistant", complete: true, notice: true,
               content: standbyMessage(),
             }]);
             break;
