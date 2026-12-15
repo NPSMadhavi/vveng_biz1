@@ -164,7 +164,7 @@ import {
 } from "@workspace/api-client-react";
 import { VEDA_EMAIL_DOC_TYPES, vedaAutoSendDocumentEmail, type VedaEmailDocType } from "@/lib/ai-agent-send-email";
 import { collectFormSnapshot } from "@/lib/ai-agent-form-snapshot";
-import { describeScreen, openMenu, settledScreen, visibleSections } from "@/lib/ai-agent-screen-report";
+import { describeScreen, openMenu, settledScreen, visibleMetrics, visibleSections } from "@/lib/ai-agent-screen-report";
 import { judgeSave, SAVE_CHECK_MAX_MS } from "@/lib/ai-agent-save-check";
 import { runPageAction, visiblePageActions, type PageActionFormat, type PageActionKind } from "@/lib/ai-agent-page-action";
 import { useToast } from "@/hooks/use-toast";
@@ -1766,6 +1766,8 @@ async function streamChat(
       // Sections the page adds rows to (Create Payroll "Earnings"), and a dropdown open now.
       pageSections: typeof document !== "undefined" ? visibleSections() : [],
       openMenu: typeof document !== "undefined" ? openMenu() : null,
+      // The figures on the page's cards (dashboard totals), so "read the dashboard" reads them.
+      pageMetrics: typeof document !== "undefined" ? visibleMetrics() : [],
       agentSessionId, requestId,
       // The user cut off her last reply: she answers the new message directly.
       previousInterrupted: takePreviousInterrupted(),

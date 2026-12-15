@@ -45,7 +45,7 @@ import { customerReceivablesForName } from "../lib/ai-agent-customer-ar.js";
 import { focusPromptLine, parseFocusHint, resolveFocus } from "../lib/ai-agent-record-focus.js";
 import { createBlockedByOpenForm, createBlockedMessage } from "../lib/ai-agent-form-targets.js";
 import { createAgentRun } from "../lib/agent-engine-client.js";
-import { sanitizeMenu, sanitizeScreen, sanitizeSections, screenAfterLoad, screenIntentFor, screenOutcome } from "../lib/ai-agent-screen-check.js";
+import { sanitizeMenu, sanitizeMetrics, sanitizeScreen, sanitizeSections, screenAfterLoad, screenIntentFor, screenOutcome } from "../lib/ai-agent-screen-check.js";
 import {
   brainMessage,
   brainOwner,
@@ -2475,6 +2475,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     : [];
   const sectionsNow = sanitizeSections(req.body?.pageSections);
   const menuNow = sanitizeMenu(req.body?.openMenu);
+  // The figures on the page's cards (dashboard totals): before, a page with no table and no form
+  // read as empty, so "read the dashboard" had no amounts and the reply was refused.
+  const metricsNow = sanitizeMetrics(req.body?.pageMetrics);
   const screenState = () => {
     const ack = latestUiAck({ companyId, userId, sessionId: String(agentSessionId || "") }, "screen");
     if (ack?.screen && ack.at >= turnStartedAt) return { ok: true, source: "after_last_action", ...ack.screen };
@@ -2491,6 +2494,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
       // Rows the page adds (Create Payroll "Earnings": each payhead and its amount, counted).
       ...(sectionsNow.length ? { sections: sectionsNow } : {}),
       ...(menuNow ? { menu: menuNow } : {}),
+      ...(metricsNow ? { metrics: metricsNow } : {}),
       screen: screenContext || null,
     };
   };

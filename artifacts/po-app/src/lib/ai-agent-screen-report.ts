@@ -181,7 +181,8 @@ export function pageBusy(): boolean {
 }
 
 /** Summary cards marked data-veda-metric (label) with their shown value. */
-function visibleMetrics(root: ParentNode): { label: string; value: string }[] {
+/** The figures the page shows on its cards (marked data-veda-metric), e.g. the dashboard totals. */
+export function visibleMetrics(root: ParentNode = document.querySelector("main") || document): { label: string; value: string }[] {
   return Array.from(root.querySelectorAll<HTMLElement>("[data-veda-metric]")).filter(visible).slice(0, 20)
     .map((el) => ({
       label: String(el.dataset.vedaMetric || "").slice(0, 60),

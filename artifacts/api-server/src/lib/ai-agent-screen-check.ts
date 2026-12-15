@@ -182,7 +182,7 @@ export function sanitizeScreen(raw: unknown): ScreenInfo | null {
   };
 }
 
-function sanitizeMetrics(raw: unknown): { label: string; value: string }[] | undefined {
+export function sanitizeMetrics(raw: unknown): { label: string; value: string }[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out = raw.slice(0, 20).flatMap((m) => {
     if (!m || typeof m !== "object") return [];
