@@ -14,7 +14,7 @@
     "maxCompletionTokens": 8192,
     "maxToolIterations": 5,
     "systemPromptMaxChars": 24000,
-    "systemPromptClipChars": 16000,
+    "systemPromptClipChars": 24000,
     "systemPromptGatewayChars": 12000,
     "modelProbeTimeoutMs": 4000,
     "modelLookupTtlMs": 30000,
