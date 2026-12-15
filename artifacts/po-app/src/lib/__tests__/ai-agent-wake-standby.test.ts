@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   HUNG_TURN_MS, IDLE_THINKING_MS, WAKE_TAKES_OVER_MS, STALE_BARGE_MS, STALE_SPEAKING_MS,
-  standbyRepair, wakeWhileActive, type StandbyState,
+  sameRequest, standbyRepair, wakeWhileActive, type StandbyState,
 } from "../ai-agent-standby-repair.ts";
 import { DEFAULT_VAD, evaluateVadFrame, vadConfigForSensitivity } from "../ai-agent-voice-engine.ts";
 
@@ -84,3 +84,8 @@ for (const gone of ["assertSpeakerForVoice", "speakerCheckId", "speaker-gate", "
 }
 
 console.log("veda-wake-standby: ok");
+
+// ── Saying the same request again while it runs lets it finish ──
+assert.equal(sameRequest("Open payroll.", "open  payroll"), true);
+assert.equal(sameRequest("open payroll", "open project"), false);
+assert.equal(sameRequest("", ""), false);

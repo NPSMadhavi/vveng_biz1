@@ -89,3 +89,10 @@ export function wakeWhileActive(s: { waitingForSpeech: boolean; turnBusyForMs: n
   // Not waiting, not working, not speaking: the loop is lost. Give it a moment between steps.
   return s.quietForMs >= 1500 ? "restart" : "ack";
 }
+
+/** Two spoken requests that say the same thing (case, punctuation and spacing aside). */
+export function sameRequest(a: string, b: string): boolean {
+  const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const x = norm(a);
+  return x.length > 0 && x === norm(b);
+}

@@ -142,7 +142,7 @@ import {
 import { matchAssistantWake, getAssistantIdentity, getAssistantName, canonicalAssistantText, standbyMessage } from "@/lib/assistant-identity";
 import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { joinReplyChunk } from "@/lib/ai-agent-reply-join";
-import { wakeWhileActive } from "@/lib/ai-agent-standby-repair";
+import { sameRequest, wakeWhileActive } from "@/lib/ai-agent-standby-repair";
 import { idleCheckIn } from "@/lib/ai-agent-idle-checkin";
 import { settledConvState, settleMessage } from "@/lib/ai-agent-status-settle";
 import {
@@ -2725,6 +2725,8 @@ export function AgentPanel() {
   const inFlightRef = useRef(false);
   /** When the running turn started (a hung one is noticed when her name is called). */
   const inFlightSinceRef = useRef(0);
+  /** What the waiting request asked, so saying the same thing again does not restart it. */
+  const inFlightTextRef = useRef("");
   // Watchdog: the working bubble ("✓ Opened …" + spinner, or "Thinking…") with no turn in flight and
   // nothing playing settles within 3 s, whatever left it on.
   useEffect(() => {
@@ -3295,6 +3297,7 @@ export function AgentPanel() {
         panelInterrupt.current = "";
         inFlightRef.current = true;
         inFlightSinceRef.current = Date.now();
+        inFlightTextRef.current = command;
         try {
           await runTurnRef.current?.(command, true);
         } finally {
@@ -3507,6 +3510,13 @@ export function AgentPanel() {
             // "Maya, open dashboard" while an older request still waits: the new one is what they
             // want now. Drop the waiting request so this runs next instead of queuing behind it.
             const busyFor = inFlightRef.current ? Date.now() - inFlightSinceRef.current : 0;
+            // The same request said again while it still runs: let it finish (the engine can take
+            // ten seconds or more); restarting it would throw away the work that is nearly done.
+            if (busyFor > 0 && sameRequest(command, inFlightTextRef.current)) {
+              voiceTimelineMark("wake_repeat_while_busy", { busyFor });
+              playWakeChime();
+              return;
+            }
             if (wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: busyFor, speaking: false, quietForMs: busyFor }) === "restart" && busyFor > 0) {
               voiceTimelineMark("wake_command_takes_over", { busyFor });
               try { abortRef.current?.abort(); } catch { /* ignore */ }
@@ -4175,7 +4185,8 @@ export function AgentPanel() {
     }
     if (!text.trim() || (!isShutdownCommand(text) && (thinking || inFlightRef.current))) return;
     inFlightRef.current = true;
-        inFlightSinceRef.current = Date.now();
+    inFlightSinceRef.current = Date.now();
+    inFlightTextRef.current = text;
     try {
       await runTurn(text, fromVoice);
     } finally {
