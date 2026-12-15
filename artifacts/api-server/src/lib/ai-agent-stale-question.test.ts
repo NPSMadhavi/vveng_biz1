@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { AgentRunView } from "./agent-engine-client.ts";
 import { brainOwner, driveBrainTurn } from "./ai-agent-brain.ts";
-import { afterQuestionMessage, questionPending } from "./ai-agent-confirm-loop.ts";
+import { newMessageNote } from "./ai-agent-confirm-loop.ts";
 import { reasonFromUser, VOID_REASON_NEEDED } from "./ai-agent-turn-reply.ts";
 import { sanitizeMetrics } from "./ai-agent-screen-check.ts";
 
@@ -37,9 +37,9 @@ async function main() {
       let started = 0;
       let continued = 0;
       let sentMessage = "";
-      const history = [{ role: "user", content: "earlier request" }, { role: "assistant", content: t.asked }, { role: "user", content: t.say }];
-      const asked = questionPending(history as any, t.say);
-      const message = asked ? afterQuestionMessage(t.say, asked) : t.say;
+      // What the route sends: the user's words and the one note, never her earlier question.
+      const message = newMessageNote(t.say);
+      assert.ok(!message.includes(t.asked), "her earlier question is not quoted (quoted, she asked it again)");
       const out = await driveBrainTurn({
         owner, message, requestId: "r",
         pending: { runId: "old", pendingId: "p-old", status, owner, at: Date.now() },
@@ -56,17 +56,10 @@ async function main() {
   }
 
   // ── 2. "apex" answers "Which customer should the tax invoice be for?" ──
-  // It goes with the question, and her rules say a short reply to her question is its answer.
-  {
-    const history = [
-      { role: "user", content: "create a tax invoice" },
-      { role: "assistant", content: "Which customer should the tax invoice be for?" },
-      { role: "user", content: "apex" },
-    ];
-    const asked = questionPending(history as any, "apex");
-    assert.equal(asked, "Which customer should the tax invoice be for?");
-    assert.match(afterQuestionMessage("apex", asked), /^apex\n\n\(Your last reply asked the user: "Which customer/);
-  }
+  // The note and her rules say a short reply to her question is its answer.
+  assert.match(newMessageNote("apex"), /^apex\n\n\(This is the user's new message: answer it\. If it answers your last question, even in one word, use it as the answer and carry on\./);
+  const route = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(!route.includes("afterQuestionMessage("), "the route never quotes her question");
   const guidance = readFileSync(new URL("../../config/veda/engine-guidance.md", import.meta.url), "utf8");
   assert.match(guidance, /A short reply to your own question is its answer, not a fragment: "apex"/);
   assert.match(guidance, /while your question is unanswered is a new request: do it now and drop that question/);
@@ -96,7 +89,6 @@ async function main() {
     "the reason given in answer to her question counts");
   assert.equal(reasonFromUser("wrong amount", ["void INV-3 because the amount was wrong"]), true);
   assert.match(VOID_REASON_NEEDED, /Ask them why/);
-  const route = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.ok(route.includes(`    case "voidInvoice": {
       // The reason is the user's, never one the model made up: ask them for it first.
       if (!reasonFromUser(String(args.reason ?? ""), turn?.userTexts?.() ?? [])) {`), "checked before the void and before its confirmation");

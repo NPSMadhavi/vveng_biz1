@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { afterQuestionMessage, confirmedQuestion, isNewRequestWhilePending, questionPending, yesToChoice, yesToChoiceMessage } from "./ai-agent-confirm-loop.ts";
+import { confirmedQuestion, isNewRequestWhilePending, newMessageNote, yesToChoice, yesToChoiceMessage } from "./ai-agent-confirm-loop.ts";
 process.env.DATABASE_URL ||= "postgres://test:test@localhost:5432/test"; // imported modules need it; never connected
 const { DATA_ENTITIES } = await import("./ai-agent-data-tools.ts");
 const { AGENT_TOOLS } = await import("./ai-agent-catalog.ts");
@@ -48,17 +48,11 @@ const quarter = [
 ];
 assert.equal(yesToChoice(quarter, "what are the options"), "");
 assert.equal(confirmedQuestion(quarter, "what are the options"), "");
-assert.equal(questionPending(quarter, "what are the options"), "Which quarter sale are you referring to?");
-const withQuestion = afterQuestionMessage("what are the options", questionPending(quarter, "what are the options"));
-assert.match(withQuestion, /^what are the options\n\n\(/, "the user's own words come first");
-assert.match(withQuestion, /Which quarter sale are you referring to\?/);
-assert.match(withQuestion, /list the options in words/);
-assert.match(withQuestion, /no tool that fills, saves or opens anything/);
-assert.equal(questionPending(quarter, "Q4"), "Which quarter sale are you referring to?", "an answer goes with the question too");
-// A new request after her question goes as it is (with the question beside it she kept asking it).
-assert.equal(questionPending([...quarter.slice(0, 2), { role: "user", content: "open payroll" }], "open payroll"), "");
-// No question before it: nothing added.
-assert.equal(questionPending([{ role: "assistant", content: "Opened Payroll." }, { role: "user", content: "what are the options" }], "what are the options"), "");
+// "what are the options" goes with the one note for every message; her rules list the choices in words.
+const note = newMessageNote("what are the options");
+assert.match(note, /^what are the options\n\n\(/, "the user's own words come first");
+assert.match(note, /If it answers your last question, even in one word, use it as the answer/);
+assert.doesNotMatch(note, /Which quarter/, "her question is not quoted back (quoted, she asked it again)");
 
 // ── Vendor invoices can be counted and listed (their own page, not Purchase Orders) ──
 assert.equal(DATA_ENTITIES.vendor_invoices.table, "vendor_invoices");
@@ -74,8 +68,8 @@ for (const name of ["countRecords", "listRecords"]) {
 // ── The route and the rules ──
 const route = readFileSync(new URL("../routes/agent.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 assert.ok(route.includes(`const choiceYes = yesTo || pending?.status === "awaiting_approval" ? "" : yesToChoice(messages, String(latestUserText));`));
-assert.ok(route.includes('const askedBefore = choiceYes || yesTo || pending?.status === "awaiting_approval" ? "" : questionPending(messages, String(latestUserText));'));
-assert.ok(route.includes("choiceYes ? yesToChoiceMessage(choiceYes)\n              : askedBefore ? afterQuestionMessage(String(latestUserText), askedBefore)\n              : asSaid ? String(latestUserText)\n              : newMessageNote(String(latestUserText)),"));
+assert.ok(route.includes("choiceYes ? yesToChoiceMessage(choiceYes)\n              : asSaid ? String(latestUserText)\n              : newMessageNote(String(latestUserText)),"));
+assert.ok(!route.includes("afterQuestionMessage("), "her earlier question is never quoted to the model");
 const guidance = readFileSync(new URL("../../config/veda/engine-guidance.md", import.meta.url), "utf8");
 assert.match(guidance, /"what are the options\?"[^\n]*answered in words[^\n]*Q1, Q2, Q3 or Q4[^\n]*Call no tool that fills, saves or opens/);
 assert.match(guidance, /pending vendor invoices are on Vendor Invoices, not Purchase Orders/);

@@ -104,7 +104,7 @@ import { claimsDataChange, isReadOnlyTool } from "../lib/ai-agent-verify.js";
 import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
 import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, reasonFromUser, repeatsEarlierReply, replyNotYetSaid, VOID_REASON_NEEDED, type TurnStep } from "../lib/ai-agent-turn-reply.js";
-import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser, yesToChoice, yesToChoiceMessage, questionPending, afterQuestionMessage, newMessageNote } from "../lib/ai-agent-confirm-loop.js";
+import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser, yesToChoice, yesToChoiceMessage, newMessageNote } from "../lib/ai-agent-confirm-loop.js";
 import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
 import { batchStillPending, finishBatchMessage, itemsLeft, pendingBatchFromQuestion, type BatchCall, type PendingBatch } from "../lib/ai-agent-pending-batch.js";
@@ -2813,17 +2813,15 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           // "yes" to her "Do you mean X or something else?": the model is told it means X, so it acts.
           // Not for an approval the engine is waiting on (a save or send): that "yes" goes to it as it is.
           const choiceYes = yesTo || pending?.status === "awaiting_approval" ? "" : yesToChoice(messages, String(latestUserText));
-          // Any other reply to her question goes with the question, so the model reads it as an answer,
-          // a question about it ("what are the options") or a new request.
-          const askedBefore = choiceYes || yesTo || pending?.status === "awaiting_approval" ? "" : questionPending(messages, String(latestUserText));
           // Any other message after earlier conversation is answered on its own ("total bank balance"
-          // after invoice talk got the invoice reply again). Not a yes to a save or send, and not an
-          // approval the engine is waiting on: those go exactly as said.
+          // after invoice talk got the invoice reply again), or as the answer to her last question when
+          // it is one ("apex", "200"). Her question is NOT quoted to the model: quoted, it made her ask
+          // it again in reply to a new request (the one-turn lag in the accounting test). Not a yes to a
+          // save or send, and not an approval the engine is waiting on: those go exactly as said.
           const hadConversation = (messages as any[]).some((m) => m?.role === "assistant" && String(m?.content ?? "").trim());
           const asSaid = Boolean(yesTo) || pending?.status === "awaiting_approval" || !hadConversation;
           let outcome = await drive(
             choiceYes ? yesToChoiceMessage(choiceYes)
-              : askedBefore ? afterQuestionMessage(String(latestUserText), askedBefore)
               : asSaid ? String(latestUserText)
               : newMessageNote(String(latestUserText)),
             requestId, pending);

@@ -116,7 +116,7 @@ export function afterQuestionMessage(userText: string, question: string): string
  * that refers back ("show me those") still uses the conversation.
  */
 export function newMessageNote(userText: string): string {
-  return `${userText}\n\n(This is the user's new message: answer it. Use the earlier conversation only where this message refers back to it.)`;
+  return `${userText}\n\n(This is the user's new message: answer it. If it answers your last question, even in one word, use it as the answer and carry on. Use the earlier conversation only where this message refers back to it.)`;
 }
 
 export function doItNowMessage(question: string): string {
