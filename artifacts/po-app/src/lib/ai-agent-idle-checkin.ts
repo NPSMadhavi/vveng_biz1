@@ -15,11 +15,15 @@ export function awaitsAnswer(lastAssistant: string): boolean {
   return /\b(?:which|what|who|whom|when|where|how many|how much|shall i|should i|do you want|would you like|can you (?:tell|give|confirm)|please (?:tell|say|give|confirm|choose|pick|select))\b/i.test(last);
 }
 
-/** Silent extra rounds of listening while a question or a form is still open (10 s each). */
-export const PATIENT_ROUNDS = 2;
+/**
+ * Silent extra rounds of listening while a question (her greeting included) or a form is still
+ * open (10 s each): about two minutes. Standing by is silent, so it must not come while the user
+ * is still thinking, reading or looking something up; 30 s felt like her switching off.
+ */
+export const PATIENT_ROUNDS = 11;
 
-/** Silent rounds after a finished task before standing by (as long as the old check-in took). */
-export const DONE_ROUNDS = 1;
+/** Silent rounds after a finished task before standing by: about a minute (20 s cut people off mid-conversation). */
+export const DONE_ROUNDS = 5;
 
 export type IdleDecision = "keep_listening" | "standby";
 

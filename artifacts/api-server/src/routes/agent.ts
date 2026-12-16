@@ -96,7 +96,7 @@ import { sanitizeScrollDetail, scrollTargetFor } from "../lib/ai-agent-scroll-ta
 import { saveStopReason, stopReasonFor, type StepResult } from "../lib/ai-agent-stop-reason.js";
 import {
   checkPageAction, clearFileWindow, isConfirmImportLabel, isConfirmImportText,
-  noteFileWindow, notePageAction, opensFileWindow,
+  noteFileWindow, notePageAction, opensFileWindow, pageActionForLabel,
 } from "../lib/ai-agent-page-action-guard.js";
 import { capturePageScreenshot, assertSelectorOnUrl } from "../lib/ai-agent-browser-verify.js";
 import { selectToolsForTurn, turnTextForToolSelection } from "../lib/ai-agent-tool-select.js";
@@ -930,6 +930,8 @@ async function executeTool(
       if (!["export", "import", "print", "confirm_import"].includes(action)) return { error: "action must be export, import, print or confirm_import." };
       const format = ["excel", "csv", "pdf"].includes(String(args.format || "").toLowerCase()) ? String(args.format).toLowerCase() : undefined;
       const label = String(args.label || "").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
+      // Export only the rows matching this text: the page's own search box is filled first.
+      const search = action === "export" ? String(args.search || "").replace(/\s+/g, " ").trim().slice(0, 60) || undefined : undefined;
       const owner = brainOwner(companyId, userId);
       // "Click Import" / "import them" with rows staged: add those rows; never a second import or a
       // "done a moment ago" refusal (the window was opened by the import just before).
@@ -944,12 +946,13 @@ async function executeTool(
       // Import from the page's built-in sample file: no file window opens.
       const source = action === "import" && String(args.source || "").toLowerCase() === "sample" ? "sample" : undefined;
       const kind = source ? `${action}:${source}` : action;
-      const check = checkPageAction(owner, kind, format, String(currentPath || ""), turn?.userText?.() || "");
+      const check = checkPageAction(owner, kind, format, String(currentPath || ""), turn?.userText?.() || "", Date.now(), search);
       if (!check.ok) return { error: check.error, notRun: true, note: check.note };
-      notePageAction(owner, kind, format, String(currentPath || ""));
       if (action === "import" && !source) noteFileWindow(owner);
       return {
-        _pageAction: true, action, format, ...(source ? { source } : {}), ...(label ? { label } : {}),
+        _pageAction: true, action, format, ...(source ? { source } : {}), ...(label ? { label } : {}), ...(search ? { search } : {}),
+        // Noted as done only once the browser confirms it (a menu left open is not an export).
+        _done: { owner, kind, format, path: String(currentPath || ""), search },
         summary: args.summary || (source ? "Loading the sample file into the import preview" : `${action[0].toUpperCase()}${action.slice(1)}${format ? ` (${format})` : ""}`),
       };
     }
@@ -963,6 +966,13 @@ async function executeTool(
       // confirm, pressed and checked like pageAction confirm_import (not a new file window).
       if (isConfirmImportLabel(label) || (/^import$/i.test(label) && isConfirmImportText(turn?.userText?.() || ""))) {
         return executeTool("pageAction", { action: "confirm_import", summary: args.summary }, companyId, userId, auth, currentPath, turn);
+      }
+      // The page's Export / Print button: pressed by pageAction, which also picks the file type in
+      // its menu and reports what the page said. A plain click only opened the menu, and "clicked
+      // Export" was told as a download that never came.
+      const pageKind = pageActionForLabel(label);
+      if (pageKind) {
+        return executeTool("pageAction", { action: pageKind.action, ...(pageKind.format ? { format: pageKind.format } : {}), summary: args.summary }, companyId, userId, auth, currentPath, turn);
       }
       if (opensFileWindow(label)) noteFileWindow(brainOwner(companyId, userId));
       return { _uiClick: true, label, summary: args.summary || `Clicking ${label}` };
@@ -2148,10 +2158,16 @@ async function emitExecutedTool(
 
   if (toolResult && toolResult._pageAction) {
     // The browser presses the page's own Export / Import / Print button and reports what it did.
-    res.write(`data: ${JSON.stringify({ type: "page_action", action: toolResult.action, format: toolResult.format || null, source: toolResult.source || null, label: toolResult.label || null })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: "page_action", action: toolResult.action, format: toolResult.format || null, source: toolResult.source || null, label: toolResult.label || null, search: toolResult.search || null })}\n\n`);
     // Confirming an import waits for the page's own answer (window closes, "3 imported").
-    const ack = ackScope ? await awaitUiAck(ackScope, "page_action", { timeoutMs: toolResult.action === "confirm_import" ? 9000 : 4000 }) : null;
+    const ack = ackScope ? await awaitUiAck(ackScope, "page_action", { timeoutMs: toolResult.action === "confirm_import" ? 9000 : toolResult.action === "export" ? 8000 : 4000 }) : null;
     const detail = (ack?.detail || {}) as Record<string, unknown>;
+    // An export counts as done only when the page said so ("Export successful"); then "export it"
+    // again a moment later is a repeat. Unconfirmed or failed ones may be retried at once.
+    const done = toolResult._done;
+    if (done && ack?.ok && (toolResult.action !== "export" || detail.result)) {
+      notePageAction(done.owner, done.kind, done.format, done.path, Date.now(), done.search);
+    }
     toolResult = ack
       ? {
         ok: ack.ok,

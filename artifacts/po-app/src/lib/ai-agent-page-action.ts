@@ -43,7 +43,7 @@ export type PageActionResult = {
   available?: string[];
   /** Several buttons fit ("Import Customer PO", "Import from PDF/Excel"): ask which; nothing was pressed. */
   choices?: string[];
-  /** confirm_import: what the screen showed afterwards (a message, or the window still open). */
+  /** confirm_import / export: what the screen showed afterwards (a message, or the window still open). */
   result?: string;
   note: string;
 };
@@ -152,6 +152,33 @@ export function pageActionLabels(labels: string[]): string[] {
 /** The format item in a menu that opened after the first press. */
 export function chooseFormatItem(format: PageActionFormat, labels: string[]): number {
   return labels.findIndex((l) => FORMAT_WORDS[format].test(String(l || "")) && !NEVER.test(String(l || "")));
+}
+
+/** The file types a menu that opened after "Export" offers ("Excel", "PDF"). */
+export function formatItems(labels: string[]): number[] {
+  const out: number[] = [];
+  labels.forEach((l, i) => {
+    const t = String(l || "");
+    if (!NEVER.test(t) && Object.values(FORMAT_WORDS).some((re) => re.test(t))) out.push(i);
+  });
+  return out;
+}
+
+/**
+ * "Export" opened a menu and the user named no file type: the only one offered is pressed; with
+ * several, nothing is downloaded yet and the user is asked which. Pressing "Export" alone used to
+ * be reported as done while the menu just sat open, so no file ever came.
+ */
+export function formatMenuChoice(labels: string[]): { index: number; choices: string[] } {
+  const items = formatItems(labels);
+  if (items.length === 1) return { index: items[0], choices: [] };
+  return { index: -1, choices: items.map((i) => labels[i]) };
+}
+
+/** What the app said after an export (its toast), as the tool reports it. */
+export function exportOutcome(messages: string[]): { failed: boolean; text: string } {
+  const text = messages.join(" | ").slice(0, 300);
+  return { failed: /\b(?:fail|failed|error|unable|no data|could not|couldn't)\b/i.test(text), text };
 }
 
 // ------------------------------------------------------------------ the page
@@ -265,7 +292,29 @@ export async function confirmStagedImport(): Promise<PageActionResult> {
   };
 }
 
-export async function runPageAction(action: PageActionKind, format?: PageActionFormat, source?: PageActionSource, label?: string): Promise<PageActionResult> {
+/** The page's own search box (list pages: "Search..."), not the assistant's or the app bar's. */
+function pageSearchBox(): HTMLInputElement | null {
+  const boxes = Array.from(document.querySelectorAll<HTMLInputElement>("input")).filter((el) => {
+    if (!visible(el) || el.disabled || el.readOnly) return false;
+    if (el.closest("[data-veda-panel], [data-veda-ignore='true'], nav, aside, [role='dialog']")) return false;
+    const header = el.closest("header");
+    if (header && !header.closest("main")) return false;
+    const name = `${el.type} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""} ${el.name || ""}`;
+    return /\bsearch\b/i.test(name);
+  });
+  return boxes[0] || null;
+}
+
+/** Type into a React-controlled input the way a person would (the page's filter runs on "input"). */
+function typeInto(el: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  el.focus();
+  if (setter) setter.call(el, value); else el.value = value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+export async function runPageAction(action: PageActionKind, format?: PageActionFormat, source?: PageActionSource, label?: string, search?: string): Promise<PageActionResult> {
   // Rows already staged in an open import window: "import" / "click import" means add them.
   if (action === "confirm_import" || (action === "import" && source !== "sample" && stagedImportButton())) {
     // Nothing staged and no window open: "click import" means the page's own Import button.
@@ -283,7 +332,26 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
       return { ok: false, action, clicked: [], note: "The sample file could not be loaded into the import preview." };
     }
   }
-  const controls = pageControls();
+  if (action === "export" && search) {
+    // "Export EMP-1234 only": the page exports the rows its list shows, so filter the list first.
+    const box = pageSearchBox();
+    if (!box) {
+      return { ok: false, action, format, clicked: [], note: `This page has no search box, so "${search}" alone cannot be exported. Nothing was downloaded; offer the whole list instead.` };
+    }
+    typeInto(box, search);
+    await wait(600);
+  }
+  // Just after the page opened, its list is still loading and Export is disabled until it has rows:
+  // wait a moment for the button before saying the page has none.
+  let controls = pageControls();
+  const found = (labels: string[]) => {
+    const among = pickAmongActions(action, labels, label);
+    return choosePageControl(action, format, labels) >= 0 || among.index >= 0 || among.choices.length > 0;
+  };
+  for (let waited = 0; waited < 3000 && !found(controls.map((c) => c.label)); waited += 300) {
+    await wait(300);
+    controls = pageControls();
+  }
   // Several Imports on one form ("Import Customer PO", "Import from PDF/Excel"): the named one, or ask.
   const among = format ? { index: -1, choices: [] as string[] } : pickAmongActions(action, controls.map((c) => c.label), label);
   if (among.choices.length) {
@@ -300,27 +368,62 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
     return { ok: false, action, format, clicked: [], available, note: `This page has no ${action} button.` };
   }
   const first = controls[i];
+  const messagesBefore = new Set(screenMessages());
+  const shownBefore = new Set(controls.map((c) => c.el));
   press(first.el);
   const clicked = [first.label];
-  // "Export" may open a menu of formats: pick the one asked for.
-  if (format && !FORMAT_WORDS[format].test(first.label)) {
+  // "Export" may open a menu of formats: pick the one asked for, or ask which.
+  if (format ? !FORMAT_WORDS[format].test(first.label) : action === "export" && !Object.values(FORMAT_WORDS).some((re) => re.test(first.label))) {
     await wait(350);
-    const after = pageControls().filter((c) => c.el !== first.el);
-    const j = chooseFormatItem(format, after.map((c) => c.label));
-    if (j >= 0) {
-      press(after[j].el);
-      clicked.push(after[j].label);
+    // Only what appeared after the press (the menu), not buttons the page already showed.
+    const menu = pageControls().filter((c) => c.el !== first.el && !shownBefore.has(c.el));
+    const labels = menu.map((c) => c.label);
+    const pick = format ? { index: chooseFormatItem(format, labels), choices: [] as string[] } : formatMenuChoice(labels);
+    if (pick.index >= 0) {
+      press(menu[pick.index].el);
+      clicked.push(menu[pick.index].label);
     } else {
-      const offered = after.map((c) => c.label).filter((l) => Object.values(FORMAT_WORDS).some((re) => re.test(l)));
+      const offered = format ? labels.filter((_, k) => formatItems(labels).includes(k)) : pick.choices;
       if (offered.length) {
-        return { ok: false, action, format, clicked, available: offered, note: `Pressed ${first.label}; it offers ${offered.join(", ")}, not ${format}.` };
+        closeMenu();
+        return {
+          ok: false, action, format, clicked: [], available: offered, choices: format ? undefined : offered,
+          note: format
+            ? `${first.label} offers ${offered.join(", ")}, not ${format}. Nothing was downloaded. Tell the user which types there are.`
+            : `${first.label} offers ${offered.join(", ")}. Nothing was downloaded yet: ask the user which one in one short question, then call pageAction again with format.`,
+        };
       }
     }
   }
   // The file window is the computer's own: "open" / "select it" next is about it (veda-voice-text).
   if (action === "import") noteFilePickerOpened();
+  if (action === "export") {
+    // Report what the app said (its "Export successful" / "No data to export" message), not a guess.
+    let messages: string[] = [];
+    for (let waited = 0; waited < 2500 && !messages.length; waited += 250) {
+      await wait(250);
+      messages = screenMessages().filter((m) => !messagesBefore.has(m));
+    }
+    const out = exportOutcome(messages);
+    if (out.failed) {
+      return { ok: false, action, format, clicked, result: out.text, note: `Pressed ${clicked.join(" → ")}; the screen says: ${out.text} Tell the user; no file was downloaded.` };
+    }
+    return {
+      ok: true, action, format, clicked, result: out.text || undefined,
+      note: out.text
+        ? `Pressed ${clicked.join(" → ")}. The screen says: ${out.text}`
+        : `Pressed ${clicked.join(" → ")}. The browser downloads the file; the app showed no message, so say the download was started, not that it finished.`,
+    };
+  }
   const note = action === "import"
     ? `Pressed ${clicked.join(" → ")}. The person chooses the file themselves in the window that opened (browser security); do not press Import again when they say "open" or "select it".`
     : `Pressed ${clicked.join(" → ")}.`;
   return { ok: true, action, format, clicked, note };
+}
+
+/** Close a menu that was opened but not used (Escape, as a person would). */
+function closeMenu(): void {
+  const ev = () => new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
+  (document.activeElement || document.body).dispatchEvent(ev());
+  document.dispatchEvent(ev());
 }

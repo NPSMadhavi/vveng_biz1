@@ -104,7 +104,7 @@ assert.match(panel, /pageSections: typeof document !== "undefined" \? visibleSec
 assert.match(panel, /openMenu: typeof document !== "undefined" \? openMenu\(\) : null/);
 
 // ── No stray "Anything else I can help with?" while her question or a form is open ──
-const { awaitsAnswer, idleCheckIn, PATIENT_ROUNDS } = await import("../ai-agent-idle-checkin.ts");
+const { awaitsAnswer, idleCheckIn, PATIENT_ROUNDS, DONE_ROUNDS } = await import("../ai-agent-idle-checkin.ts");
 const asked = '"Add earnings" section added. Which employee should we use?';
 assert.equal(awaitsAnswer(asked), true);
 assert.equal(awaitsAnswer("Opened Create Payroll. Please choose the employee"), true);
@@ -118,9 +118,10 @@ assert.equal(idleCheckIn({ lastAssistant: asked, formOpen: false, prompted: fals
 assert.equal(idleCheckIn({ lastAssistant: asked, formOpen: true, prompted: false, quietRounds: PATIENT_ROUNDS }), "standby");
 // A form still open after a step (no question): no check-in either.
 assert.equal(idleCheckIn({ lastAssistant: "Filled in the basic salary.", formOpen: true, prompted: false, quietRounds: 0 }), "keep_listening");
-// Task finished: one quiet round, then stand by. Never a spoken check-in.
+// Task finished: quiet rounds for about a minute, then stand by. Never a spoken check-in.
 assert.equal(idleCheckIn({ lastAssistant: "Saved the payroll.", formOpen: false, quietRounds: 0 }), "keep_listening");
-assert.equal(idleCheckIn({ lastAssistant: "Saved the payroll.", formOpen: false, quietRounds: 1 }), "standby");
+assert.equal(idleCheckIn({ lastAssistant: "Saved the payroll.", formOpen: false, quietRounds: DONE_ROUNDS - 1 }), "keep_listening");
+assert.equal(idleCheckIn({ lastAssistant: "Saved the payroll.", formOpen: false, quietRounds: DONE_ROUNDS }), "standby");
 
 assert.match(panel, /const idle = idleCheckIn\(\{ lastAssistant: lastReply, formOpen: formOpenNow, quietRounds \}\);/);
 assert.match(panel, /if \(idle === "keep_listening"\) \{\s*quietRounds\+\+;\s*continue;/);

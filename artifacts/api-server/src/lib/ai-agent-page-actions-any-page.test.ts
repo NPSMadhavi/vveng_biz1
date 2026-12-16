@@ -66,7 +66,7 @@ assert.match(route, /if \(action === "confirm_import"\) \{\s*clearFileWindow\(ow
 assert.match(route, /isConfirmImportLabel\(label\)[^\n]*\n\s*return executeTool\("pageAction", \{ action: "confirm_import"/);
 assert.match(route, /const target = resolveEmailArgs\(args \|\| \{\}, String\(currentPath \|\| ""\)\);/);
 assert.match(route, /actions: pageActionsNow,/);
-assert.match(route, /timeoutMs: toolResult\.action === "confirm_import" \? 9000 : 4000/);
+assert.match(route, /timeoutMs: toolResult\.action === "confirm_import" \? 9000 : toolResult\.action === "export" \? 8000 : 4000/);
 const catalog = readFileSync(new URL("./ai-agent-catalog.ts", import.meta.url), "utf8");
 assert.match(catalog, /enum: \["export", "import", "print", "confirm_import"\]/);
 const guidance = readFileSync(new URL("../../config/veda/engine-guidance.md", import.meta.url), "utf8");

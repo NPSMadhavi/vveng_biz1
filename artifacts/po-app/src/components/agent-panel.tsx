@@ -1868,7 +1868,7 @@ async function streamChat(
         }
         if (ev.type === "page_action" && ev.action) {
           // The page's own Export / Import / Print button; the server waits for what really happened.
-          void runPageAction(ev.action as PageActionKind, (ev.format || undefined) as PageActionFormat | undefined, ev.source === "sample" ? "sample" : undefined, ev.label ? String(ev.label) : undefined)
+          void runPageAction(ev.action as PageActionKind, (ev.format || undefined) as PageActionFormat | undefined, ev.source === "sample" ? "sample" : undefined, ev.label ? String(ev.label) : undefined, ev.search ? String(ev.search) : undefined)
             .then((r) => postVedaUiAck({ action: "page_action", ok: r.ok, detail: r, at: Date.now() }))
             .catch(() => postVedaUiAck({ action: "page_action", ok: false, detail: { clicked: [], note: "The page action failed in the browser." }, at: Date.now() }));
         }
@@ -3090,6 +3090,11 @@ export function AgentPanel() {
     voiceCmdQueueRef.current = [];
     voiceCmdWaitersRef.current = [];
 
+    // Her spoken greeting is not a chat message, but it is her last line until she replies:
+    // "How can I help?" waits for an answer like any question of hers.
+    const repliesAtStart = messagesRef.current.length;
+    let spokenGreeting = "";
+
     try {
       _userHasInteracted = true;
       let pendingFirst = (firstCommand || "").trim();
@@ -3108,6 +3113,7 @@ export function AgentPanel() {
         });
         const greetResult = await speakWakeGreeting(greetingText, ctrl.signal);
         if (ctrl.signal.aborted || !convActiveRef.current) return;
+        spokenGreeting = greetingText;
         if (greetResult.stop) {
           setConvState("speaking");
           setConvText(""); // half-duplex: never put spoken text under the mic
@@ -3186,7 +3192,9 @@ export function AgentPanel() {
             }
             // A question she asked, or a form still open: keep listening quietly; the check-in is
             // only for a finished task (it came right after "Which employee should we use?").
-            const lastReply = [...messagesRef.current].reverse().find((m) => m.role === "assistant" && m.content)?.content || "";
+            const repliedSince = messagesRef.current.slice(repliesAtStart).some((m) => m.role === "assistant" && m.content);
+            const lastReply = (!repliedSince && spokenGreeting)
+              || [...messagesRef.current].reverse().find((m) => m.role === "assistant" && m.content)?.content || "";
             let formOpenNow = false;
             try { formOpenNow = describeScreen().formOpen; } catch { /* no screen */ }
             const idle = idleCheckIn({ lastAssistant: lastReply, formOpen: formOpenNow, quietRounds });

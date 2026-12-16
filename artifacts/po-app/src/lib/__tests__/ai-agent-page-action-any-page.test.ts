@@ -61,7 +61,7 @@ assert.match(sampleImportNote({ ok: true, rows: 3, label: "sample employee CSV" 
 
 // The panel passes the label through; the screen report and each request carry the page's buttons.
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
-assert.match(panel, /ev\.label \? String\(ev\.label\) : undefined\)/);
+assert.match(panel, /ev\.label \? String\(ev\.label\) : undefined, ev\.search \? String\(ev\.search\) : undefined\)/);
 assert.match(panel, /pageActions: typeof document !== "undefined" \? visiblePageActions\(\) : \[\]/);
 const report = readFileSync(new URL("../ai-agent-screen-report.ts", import.meta.url), "utf8");
 assert.match(report, /actions: a/);

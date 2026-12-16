@@ -3,6 +3,8 @@
  * - A message about e-mailing the file ("send it to premsai688@gmail.com", "import to that e-mail")
  *   is not a request to export again: no tool e-mails an exported file.
  * - The same action on the same page a moment ago is not repeated unless the user says again.
+ *   Only actions the page confirmed count: an export whose menu just opened, or that showed
+ *   nothing, may be tried again straight away ("it didn't work" was refused as "already done").
  */
 
 const RECENT_MS = 3 * 60_000;
@@ -21,6 +23,7 @@ export function checkPageAction(
   path: string,
   userText: string,
   now = Date.now(),
+  search?: string,
 ): PageActionCheck {
   const text = String(userText || "");
   if (action !== "print" && (EMAIL_RE.test(text) || MAIL_WORD_RE.test(text))) {
@@ -30,7 +33,7 @@ export function checkPageAction(
       note: "No tool e-mails an exported file. Say in one sentence that the file already downloaded can be attached to an e-mail from their mail app (repeat the address they gave, as written). Do not export again unless they ask.",
     };
   }
-  const key = `${action}|${format || ""}|${path.split("?")[0]}`;
+  const key = pageActionKey(action, format, path, search);
   const last = recent.get(owner);
   if (last && last.key === key && now - last.at < RECENT_MS && !AGAIN_RE.test(text)) {
     return {
@@ -42,9 +45,13 @@ export function checkPageAction(
   return { ok: true };
 }
 
-/** Called when a page action has been sent to the browser. */
-export function notePageAction(owner: string, action: string, format: string | undefined, path: string, now = Date.now()): void {
-  recent.set(owner, { key: `${action}|${format || ""}|${path.split("?")[0]}`, at: now });
+function pageActionKey(action: string, format: string | undefined, path: string, search?: string): string {
+  return `${action}|${format || ""}|${path.split("?")[0]}|${String(search || "").toLowerCase()}`;
+}
+
+/** Called when the browser confirmed the page action happened. */
+export function notePageAction(owner: string, action: string, format: string | undefined, path: string, now = Date.now(), search?: string): void {
+  recent.set(owner, { key: pageActionKey(action, format, path, search), at: now });
 }
 
 // ── The computer's own file window (Import / Upload Statement) ──────────────────────────────
@@ -84,3 +91,16 @@ export function screenHasStagedImport(screen: { dialog?: string | null; actions?
   return [...(screen.actions || []), ...(screen.buttons || [])].some(isConfirmImportLabel);
 }
 
+
+/**
+ * A button label that is the page's own Export or Print ("Export", "Export Excel", "Download PDF",
+ * "Print"): clicks on it go through pageAction. Not templates, samples or anything delete-like.
+ */
+export function pageActionForLabel(label: string): { action: "export" | "print"; format?: "excel" | "csv" | "pdf" } | null {
+  const l = String(label || "").replace(/\s+/g, " ").trim();
+  if (!l || l.length > 40 || /\b(?:template|sample|delete|remove|void|e-?mail|send)\b/i.test(l)) return null;
+  const format = /\b(?:excel|xlsx|xls|spreadsheet)\b/i.test(l) ? "excel" : /\bcsv\b/i.test(l) ? "csv" : /\bpdf\b/i.test(l) ? "pdf" : undefined;
+  if (/^export\b/i.test(l) || (/^download\b/i.test(l) && format)) return { action: "export", ...(format ? { format } : {}) };
+  if (/^print$/i.test(l)) return { action: "print" };
+  return null;
+}
