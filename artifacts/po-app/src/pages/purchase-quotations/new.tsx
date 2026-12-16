@@ -1,7 +1,7 @@
 import { useDocNav } from "@/lib/doc-nav";
 import { emptyManpowerDetails, manpowerDetailsSchema, ManpowerCustomerExtraFields, ManpowerLineItemsTable, ManpowerServiceDateFields, quotationLineAmount, ManpowerCustomerBillingRatesCard, ManpowerRequirementsCard, blankManpowerLine } from "@/components/manpower-quotation-fields";
 import { useState, useEffect, useRef, Fragment } from "react";
-import { useForm, useFieldArray, type FieldErrors } from "react-hook-form";
+import { useForm, useFieldArray, type FieldErrors, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
@@ -91,8 +91,8 @@ export default function PurchaseQuotationNew() {
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
   const attachment = useVoucherAttachment({ label: "Upload Quotation" });
 
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema) as Resolver<z.input<typeof schema>, unknown, z.output<typeof schema>>,
     defaultValues: {
       vendorName: "", vendorAddress: "", vendorContact: "", vendorContactEmail: "",
       issueDate: getToday(), deliveryDate: "", paymentTerms: "30 Days Net", notes: "",
@@ -175,7 +175,7 @@ export default function PurchaseQuotationNew() {
     return `${prefix}${String(counter)}${suffix}`;
   })();
 
-  const items = form.watch("items");
+  const items = form.watch("items") ?? [];
   const taxPercent = isOverseas ? 0 : Number(form.watch("tax") ?? 0);
 
   const appendLock = useRef(false);
@@ -618,7 +618,7 @@ export default function PurchaseQuotationNew() {
                                   <div className="flex-1 min-w-0">
                                     <FormField control={form.control} name={`items.${index}.sectionLabel`} render={({ field: f }) => (
                                       <FormItem><FormControl>
-                                        <RichTextEditor value={f.value} onChange={f.onChange}  />
+                                        <RichTextEditor value={f.value ?? ""} onChange={f.onChange}  />
                                       </FormControl></FormItem>
                                     )} />
                                   </div>
@@ -665,10 +665,10 @@ export default function PurchaseQuotationNew() {
                             <td className="px-4 py-2 align-top">
                               <div className="flex gap-2 items-start">
                                 <FormField control={form.control} name={`items.${index}.description`} render={({ field }) => (
-                                  <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value} onChange={field.onChange}  /></FormControl></FormItem>
+                                  <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value ?? ""} onChange={field.onChange}  /></FormControl></FormItem>
                                 )} />
                                 <FormField control={form.control} name={`items.${index}.itemImage`} render={({ field }) => (
-                                  <FormItem><FormControl><ItemImageField value={field.value} onChange={field.onChange} /></FormControl></FormItem>
+                                  <FormItem><FormControl><ItemImageField value={field.value ?? ""} onChange={field.onChange} /></FormControl></FormItem>
                                 )} />
                               </div>
                             </td>
@@ -855,7 +855,7 @@ export default function PurchaseQuotationNew() {
  entityName={directoryCurrencyName}
  entityType="vendor"
  defaultCurrency={directoryCurrency}
- selectedCurrency={form.getValues("currency")}
+ selectedCurrency={form.getValues("currency") ?? ""}
  onContinue={async () => {
           setCurrencyDialogOpen(false);
           if (pendingConfirmValues) await doSubmit(pendingConfirmValues, true);

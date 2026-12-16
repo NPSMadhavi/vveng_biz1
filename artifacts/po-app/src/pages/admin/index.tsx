@@ -24,7 +24,7 @@ function syncPosParent(modules: string[]): string[] {
   return [...selected];
 }
 import {
-  useListUsers, getListUsersQueryKey, useCreateUser, useDeleteUser, useUpdateUser, useListCompanies,
+  useListUsers, getListUsersQueryKey, useCreateUser, useDeleteUser, useUpdateUser, useListCompanies, getListCompaniesQueryKey,
   type User, type Company,
 } from "@workspace/api-client-react";
 import { Card } from "@/components/ui/card";
@@ -298,7 +298,7 @@ export default function Admin() {
   });
 
   const { data: assignableCompanies = [] } = useListCompanies({
-    query: { enabled: canView && (mode === "create" || mode === "edit") },
+    query: { queryKey: getListCompaniesQueryKey(), enabled: canView && (mode === "create" || mode === "edit") },
   });
 
   const userList = users ?? [];

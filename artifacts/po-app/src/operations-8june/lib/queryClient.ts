@@ -80,7 +80,7 @@ export function parseApiResponse<T>(json: unknown): T {
 type UnauthorizedBehavior = "returnNull" | "throw";
 export const getQueryFn: <T>(options: {
   on401: UnauthorizedBehavior;
-}) => QueryFunction<T> =
+}) => QueryFunction<T | null> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
     // Build URL from queryKey - properly handle the first element as base URL

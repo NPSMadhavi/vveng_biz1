@@ -51,7 +51,7 @@ const blank = () => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
   contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "",
   creditLimitEnabled: false, creditLimit: "",
-  shipToAddress: "", quotationTerms: "", invoiceTerms: "", perHourAmount: "", usageType: "manpower" as const, isActive: true, employeeIds: [] as number[],
+  shipToAddress: "", quotationTerms: "", invoiceTerms: "", perHourAmount: "", usageType: "manpower" as "general" | "manpower", isActive: true, employeeIds: [] as number[],
   supervisors: [] as CustomerSupervisorInput[],
 });
 

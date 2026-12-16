@@ -425,7 +425,7 @@ export default function SalesOrderView() {
         onOpenChange={setPreviewOpen}
         title={`Sales Order ${doc.soNumber}`}
         generatePdf={(opts) => generateSalesOrder_PDF(
-          doc,
+          doc as any,
           selectedCompany,
           {
             ...(docSettings as any),

@@ -15,6 +15,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error @types/archiver 8 describes archiver 8; this app runs archiver 7, whose default export is archiver().
 import archiver from "archiver";
 import extractZip from "extract-zip";
 import pg from "pg";
@@ -1240,6 +1241,15 @@ export async function getCompanyBackupDashboardData(companyId: number): Promise<
   company: { id: number; name: string; databaseName: string };
   backups: any[];
   schedule: any;
+  localHistory?: any[];
+  agentStatus?: {
+    connected: boolean;
+    lastContactAt: any;
+    lastSuccessfulDownloadAt: any;
+    lastDownloadStatus: any;
+    agentToken: any;
+    timezone: string;
+  };
   summary: {
     totalBackups: number;
     lastSuccessfulBackup: any | null;

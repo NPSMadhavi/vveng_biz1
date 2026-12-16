@@ -1009,7 +1009,7 @@ router.get("/gst-f5", async (req, res): Promise<void> => {
       }),
     });
   } catch (err: any) {
-    logServerError(logger, "Failed to load GST F5 data", err);
+    logServerError(logger, err, { where: "Failed to load GST F5 data" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to load GST F5 data") });
   }
 });
@@ -3274,7 +3274,7 @@ router.post("/exchange-rate/backfill", async (req, res): Promise<void> => {
 
     res.json({ updated, failed, errors: errors.slice(0, 20) });
   } catch (err: any) {
-    logServerError(logger, "Failed to backfill exchange rates", err);
+    logServerError(logger, err, { where: "Failed to backfill exchange rates" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to backfill exchange rates") });
   }
 });

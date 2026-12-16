@@ -356,7 +356,7 @@ export async function syncVendorInvoicePurchasePrices(opts: {
   companyId: number;
   vendorInvoiceId: number;
   piNumber: string;
-  piDate: string;
+  piDate: string | null;
   items: ViPriceLine[];
   userId?: number | null;
 }): Promise<void> {

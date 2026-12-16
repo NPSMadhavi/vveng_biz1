@@ -2,7 +2,7 @@ import { useDocNav } from "@/lib/doc-nav";
 import { blankManpowerLine, emptySalesManpower, ManpowerCustomerExtraFields, ManpowerLineItemsTable, salesManpowerSchema, ManpowerCustomerBillingRatesCard, ManpowerRequirementsCard } from "@/components/manpower-quotation-fields";
 import { DocumentAdditionalInfoFields } from "@/components/document-additional-info-fields";
 import { useState, useEffect, useRef, Fragment } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, type Resolver } from "react-hook-form";
 import type { FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -130,8 +130,8 @@ export default function PurchaseOrderNew() {
     },
   });
 
-  const form = useForm<z.infer<typeof poSchema>>({
-    resolver: zodResolver(poSchema),
+  const form = useForm<z.input<typeof poSchema>, unknown, z.output<typeof poSchema>>({
+    resolver: zodResolver(poSchema) as Resolver<z.input<typeof poSchema>, unknown, z.output<typeof poSchema>>,
     defaultValues: {
       vendorName: "",
       vendorAddress: "",
@@ -956,7 +956,7 @@ export default function PurchaseOrderNew() {
                                 <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-2" />
                                 <div className="flex-1 min-w-0">
                                   <FormField control={form.control} name={`items.${index}.sectionLabel`} render={({ field: f }) => (
-                                    <FormItem><FormControl><RichTextEditor value={f.value} onChange={f.onChange}  /></FormControl></FormItem>
+                                    <FormItem><FormControl><RichTextEditor value={f.value ?? ""} onChange={f.onChange}  /></FormControl></FormItem>
                                   )} />
                                 </div>
                                 <div className="flex items-center gap-1 shrink-0 mt-1">
@@ -1005,7 +1005,7 @@ export default function PurchaseOrderNew() {
                                 <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value} onChange={field.onChange}  /></FormControl></FormItem>
                               )} />
                               <FormField control={form.control} name={`items.${index}.itemImage`} render={({ field }) => (
-                                <FormItem><FormControl><ItemImageField value={field.value} onChange={field.onChange} /></FormControl></FormItem>
+                                <FormItem><FormControl><ItemImageField value={field.value ?? ""} onChange={field.onChange} /></FormControl></FormItem>
                               )} />
                             </div>
                           </td>
@@ -1153,7 +1153,7 @@ export default function PurchaseOrderNew() {
  entityName={directoryCurrencyName}
  entityType="vendor"
  defaultCurrency={directoryCurrency}
- selectedCurrency={form.getValues("currency")}
+ selectedCurrency={form.getValues("currency") ?? ""}
  onContinue={async () => {
           setCurrencyDialogOpen(false);
           if (pendingConfirmValues) await doSaveAndPreview(pendingConfirmValues);

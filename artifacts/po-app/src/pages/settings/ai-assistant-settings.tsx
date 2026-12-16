@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, AudioLines, Bot, Check, Play, RotateCcw, Save, Square } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import {
-  DEFAULT_ASSISTANT, displayWakeWord, setAssistantIdentity, type VoiceAccessMode,
+  DEFAULT_ASSISTANT, displayWakeWord, followWakeWord, setAssistantIdentity, type VoiceAccessMode,
 } from "@/lib/assistant-identity";
 import { parseVoiceId } from "@/lib/ai-agent-voice";
 import { Button } from "@/components/ui/button";
@@ -120,12 +120,9 @@ export function AiAssistantSettings() {
     }
   }
 
-  /** Renaming the assistant moves a default wake word along with it ("Hey Veda" → "Hey Nova"). */
+  /** Renaming the assistant moves a wake word that is its name along with it ("maya" → "nova", "Hey maya" → "Hey nova"). */
   function setAgentName(agentName: string) {
-    setForm((f) => {
-      const wasDefault = !f.wakeWord.trim() || f.wakeWord.trim().toLowerCase() === `hey ${f.agentName.trim()}`.toLowerCase();
-      return { ...f, agentName, wakeWord: wasDefault ? `Hey ${agentName.trim() || DEFAULT_ASSISTANT.agentName}` : f.wakeWord };
-    });
+    setForm((f) => ({ ...f, agentName, wakeWord: followWakeWord(f.agentName, f.wakeWord, agentName) }));
   }
 
   function putConfig(cfg: typeof form) {

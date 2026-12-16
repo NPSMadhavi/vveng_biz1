@@ -112,7 +112,7 @@ export async function provisionCompanyDatabase(slug: string): Promise<string> {
       await tenant.query(stmt).catch(() => undefined);
     }
     // schema-postgres.sql may omit HR tables — install them on every new company DB.
-    const { migrateOperationsOnPool } = await import("./migrate-operations-tables.js");
+    const { migrateOperationsOnPool } = await import("../migrate-operations-tables.js");
     await migrateOperationsOnPool(tenant).catch((err) => {
       console.error("[signup] operations schema install failed:", safePgMessage(err));
     });

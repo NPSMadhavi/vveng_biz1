@@ -277,7 +277,7 @@ export default function DeliveryOrderList() {
         companyName={companyName}
         partyName={bulk.partyFilter !== "all" ? bulk.partyFilter : (bulk.selectedDocs[0]?.customerName || "customer")}
         contactName={bulk.selectedDocs.find(d => d.customerContact)?.customerContact || "Sir/Madam"}
-        email={bulk.selectedDocs.find(d => (d as any).customerContactEmail)?.customerContactEmail || ""}
+        email={(bulk.selectedDocs.find(d => (d as any).customerContactEmail) as any)?.customerContactEmail || ""}
         docLabel="Delivery Orders"
         numbers={bulk.selectedDocs.map(d => d.doNumber)}
         generateAttachments={async () => {

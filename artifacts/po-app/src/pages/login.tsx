@@ -176,7 +176,7 @@ export default function Login() {
 
           const companyId =
             data.user.selectedCompanyId ??
-            data.user.companyId ??
+            (data.user as { companyId?: number | null }).companyId ??
             (data.user.companies?.length === 1 ? data.user.companies[0]?.id : null);
 
           let userWithCompany = { ...data.user, selectedCompanyId: companyId ?? data.user.selectedCompanyId };

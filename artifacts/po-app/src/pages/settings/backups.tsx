@@ -155,16 +155,18 @@ function formatSize(n: number | null | undefined) {
 }
 
 function formatDateTime(dtStr?: string | null) {
-  if (!dtStr) return "—";
+  if (!dtStr) return { date: "—", time: "", full: "—", dateOnly: "—" };
   try {
     const d = new Date(dtStr);
+    const date = d.toLocaleDateString("en-SG", { day: "2-digit", month: "short", year: "numeric" });
     return {
-      date: d.toLocaleDateString("en-SG", { day: "2-digit", month: "short", year: "numeric" }),
+      date,
       time: d.toLocaleTimeString("en-SG", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }),
       full: d.toLocaleString("en-SG"),
+      dateOnly: date,
     };
   } catch {
-    return { date: dtStr, time: "", full: dtStr };
+    return { date: dtStr, time: "", full: dtStr, dateOnly: dtStr };
   }
 }
 

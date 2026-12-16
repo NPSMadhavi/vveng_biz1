@@ -1,7 +1,7 @@
 import { useDocNav } from "@/lib/doc-nav";
 import { blankManpowerLine, emptySalesManpower, ManpowerLineItemsTable, ManpowerSalesCustomerFields, ManpowerSalesDateFields, salesManpowerSchema, quotationLineAmount , ManpowerRequirementsCard, ManpowerCustomerBillingRatesCard } from "@/components/manpower-quotation-fields";
 import { useState, useEffect, useRef, Fragment } from "react";
-import { useForm, useFieldArray, type FieldErrors } from "react-hook-form";
+import { useForm, useFieldArray, type FieldErrors, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useParams } from "wouter";
@@ -121,8 +121,8 @@ export default function SalesOrderEdit() {
     query: { queryKey: getGetSettingsQueryKey() },
   });
 
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema) as Resolver<z.input<typeof schema>, unknown, z.output<typeof schema>>,
     defaultValues: {
       customerName: "", customerAddress: "", customerContact: "", customerContactEmail: "",
       issueDate: "", qtNumber: "", deliveryDate: "", paymentTerms: "", notes: "",
@@ -292,7 +292,7 @@ export default function SalesOrderEdit() {
           customerRate: String(rate || md.customerRate || ""),
           supplierRate: String(md.supplierRate || ""),
         });
-        values.items = [seedLine];
+        values.items = [{ ...seedLine, selectedSerials: [], selectedSerialIds: [] }];
         filledItems.length = 0;
         filledItems.push(seedLine as any);
       }
@@ -552,7 +552,7 @@ export default function SalesOrderEdit() {
                             if (c.quotationTerms) {
                               form.setValue("notes", c.quotationTerms);
                             } else {
-                              form.setValue("notes", docSettings?.quotationTerms ?? "");
+                              form.setValue("notes", (docSettings as { quotationTerms?: string | null } | undefined)?.quotationTerms ?? "");
                             }
                           }}
                         />
@@ -801,7 +801,7 @@ export default function SalesOrderEdit() {
                                   <div className="flex-1 min-w-0">
                                     <FormField control={form.control} name={`items.${index}.sectionLabel`} render={({ field: f }) => (
                                       <FormItem><FormControl>
-                                        <RichTextEditor value={f.value} onChange={f.onChange}  />
+                                        <RichTextEditor value={f.value ?? ""} onChange={f.onChange}  />
                                       </FormControl></FormItem>
                                     )} />
                                   </div>
@@ -846,7 +846,7 @@ export default function SalesOrderEdit() {
                             <td className="px-4 py-2 align-top"><div className="flex gap-2 items-start"><FormField control={form.control} name={`items.${index}.description`} render={({ field }) => (
                               <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value} onChange={field.onChange}  /></FormControl></FormItem>
                             )} /><FormField control={form.control} name={`items.${index}.itemImage`} render={({ field }) => (
-                              <FormItem><FormControl><ItemImageField value={field.value} onChange={field.onChange} /></FormControl></FormItem>
+                              <FormItem><FormControl><ItemImageField value={field.value ?? ""} onChange={field.onChange} /></FormControl></FormItem>
                             )} /></div></td>
                             <td className="px-4 py-2"><FormField control={form.control} name={`items.${index}.qty`} render={({ field }) => (
                               <FormItem><FormControl><Input inputMode="numeric" className="h-8 text-sm text-right border-0 bg-transparent focus:bg-background" {...field} /></FormControl></FormItem>
@@ -1045,7 +1045,7 @@ export default function SalesOrderEdit() {
  entityName={directoryCurrencyName}
  entityType="customer"
  defaultCurrency={directoryCurrency}
- selectedCurrency={form.getValues("currency")}
+ selectedCurrency={form.getValues("currency") ?? ""}
  onContinue={async () => {
           setCurrencyDialogOpen(false);
           if (pendingConfirmValues) await doSubmit(pendingConfirmValues, true);
@@ -1068,7 +1068,7 @@ export default function SalesOrderEdit() {
           if (!open) setLocation(`/sales-orders`);
         }}
  title={doc ? `SalesOrder ${doc.soNumber}` : "Sales Order Preview"}
- generatePdf={(opts) => generateSalesOrder_PDF(doc!, selectedCompany, docSettings as any, opts)}
+ generatePdf={(opts) => generateSalesOrder_PDF(doc as any, selectedCompany, docSettings as any, opts)}
  pdfFilename={doc ? `${doc.soNumber}.pdf` : "sales-order.pdf"}
  defaultEmailTo={(doc as any)?.customerContactEmail || ""}
  defaultEmailSubject={doc ? `SalesOrder ${doc.soNumber}` : "SalesOrder"}

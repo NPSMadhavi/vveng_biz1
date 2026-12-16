@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, type Resolver } from "react-hook-form";
 import type { FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -76,8 +76,8 @@ export default function DeliveryOrderEdit() {
     query: { queryKey: getGetDeliveryOrderQueryKey(id), enabled: !!id },
   });
 
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema) as Resolver<z.input<typeof schema>, unknown, z.output<typeof schema>>,
     defaultValues: {
       customerName: "", customerAddress: "", customerContact: "", customerContactEmail: "",
       deliveryAddress: "",
@@ -101,10 +101,10 @@ export default function DeliveryOrderEdit() {
         deliveryDate: doc.deliveryDate || "",
         paymentTerms: (doc as any).paymentTerms || "",
         notes: doc.notes || "",
-        termsAndConditions: doc.termsAndConditions || "",
-        deliveryInstructions: doc.deliveryInstructions || "",
-        customerNote: doc.customerNote || "",
-        authorisedSignature: doc.authorisedSignature || "",
+        termsAndConditions: (doc as any).termsAndConditions || "",
+        deliveryInstructions: (doc as any).deliveryInstructions || "",
+        customerNote: (doc as any).customerNote || "",
+        authorisedSignature: (doc as any).authorisedSignature || "",
         isPrivate: (doc as any).isPrivate ?? false,
         status: (["draft", "confirmed", "cancelled", "sent"].includes(doc.status) ? doc.status : "draft") as any,
         items: items.length > 0 ? items.map((i: any) => ({
@@ -183,7 +183,7 @@ export default function DeliveryOrderEdit() {
     }
     const isCancelled = values.status === "cancelled";
     const newStatus = isCancelled ? "cancelled" : openPreview ? "confirmed" : values.status;
-    updateMutation.mutate({ id, data: { ...values, status: newStatus, items: filledItems as any } }, {
+    updateMutation.mutate({ id, data: { ...values, status: newStatus as any /* "sent" is a real status the generated type leaves out */, items: filledItems as any } }, {
       onSuccess: async () => {
         await queryClient.refetchQueries({ queryKey: getGetDeliveryOrderQueryKey(id) });
         await queryClient.invalidateQueries({ queryKey: getListDeliveryOrdersQueryKey() });
@@ -386,7 +386,7 @@ export default function DeliveryOrderEdit() {
                               <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value} onChange={field.onChange}  /></FormControl></FormItem>
                             )} />
                             <FormField control={form.control} name={`items.${index}.itemImage`} render={({ field }) => (
-                              <FormItem><FormControl><ItemImageField value={field.value} onChange={field.onChange} /></FormControl></FormItem>
+                              <FormItem><FormControl><ItemImageField value={field.value ?? ""} onChange={field.onChange} /></FormControl></FormItem>
                             )} />
                           </div>
                         </td>

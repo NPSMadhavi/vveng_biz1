@@ -485,7 +485,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
   const { data: allEmployees = [] } = useQuery({
     queryKey: ["timesheet-employees"],
     queryFn: async () => {
-      const list = await fetchJson<any[]>("/api/employees");
+      const list = await fetchJson<any>("/api/employees");
       return Array.isArray(list)
         ? list.filter((e: any) => !e.demobilizationDate && e.status !== "resigned" && e.status !== "terminated")
         : [];

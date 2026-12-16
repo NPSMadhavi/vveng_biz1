@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useParams } from "wouter";
@@ -72,6 +72,7 @@ const schema = z.object({
 });
 
 type FormValues = z.infer<typeof schema>;
+type FormInput = z.input<typeof schema>;
 
 function calcAmount(qty: number, unitPrice: number, discount: number): number {
   const q = Number(qty) || 0;
@@ -150,8 +151,8 @@ export default function CreditNoteEdit() {
     },
   });
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+  const form = useForm<FormInput, unknown, FormValues>({
+    resolver: zodResolver(schema) as Resolver<FormInput, unknown, FormValues>,
     defaultValues: {
       customerName: "", customerAddress: "", contactPerson: "", contactEmail: "",
       refInvNumber: "", reason: "", issueDate: getToday(),
@@ -211,7 +212,7 @@ export default function CreditNoteEdit() {
   const watchDiscount = form.watch("discountAmount");
 
   const subtotal = watchItems.filter(i => i.type !== "section").reduce((s, i) => {
-    return s + calcAmount(i.qty, i.unitPrice, i.discount);
+    return s + calcAmount(i.qty ?? 0, i.unitPrice ?? 0, i.discount ?? 0);
   }, 0);
   const docDiscount = Number(watchDiscount) || 0;
   const taxableAmount = subtotal - docDiscount;
@@ -305,7 +306,7 @@ export default function CreditNoteEdit() {
         ...values,
         items: values.items.map((item) => ({
           ...item,
-          amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
+          amount: item.type === "section" ? 0 : calcAmount(item.qty ?? 0, item.unitPrice ?? 0, item.discount ?? 0),
         })),
         subtotal, tax, totalAmount: total, status,
       }, isManpower);

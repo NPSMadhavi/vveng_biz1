@@ -1,7 +1,7 @@
 import { useDocNav } from "@/lib/doc-nav";
 import { getEffectiveCompanyGstRate, isCompanyGstRegistered } from "@/lib/gst";
 import { useState, useEffect, useRef, Fragment } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
@@ -109,8 +109,8 @@ export default function QuotationNew() {
   const { data: settings } = useGetSettings({ query: { queryKey: getGetSettingsQueryKey() } });
   const attachment = useVoucherAttachment({ label: "Upload Sales Quotation" });
 
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema) as Resolver<z.input<typeof schema>, unknown, z.output<typeof schema>>,
     defaultValues: {
       customerName: "", customerAddress: "", customerContact: "", customerContactEmail: "",
       issueDate: getToday(), validUntil: "", deliveryDate: "", salesPerson: "", paymentTerms: "30 Days Net", notes: "",
@@ -570,7 +570,7 @@ export default function QuotationNew() {
                             if (c.quotationTerms) {
                               form.setValue("notes", c.quotationTerms);
                             } else {
-                              form.setValue("notes", settings?.quotationTerms ?? "");
+                              form.setValue("notes", (settings as { quotationTerms?: string | null } | undefined)?.quotationTerms ?? "");
                             }
                             const manpower = manpowerLineFromCustomer(c);
                             if (manpower) {
@@ -858,7 +858,7 @@ export default function QuotationNew() {
                                   <div className="flex-1 min-w-0">
                                     <FormField control={form.control} name={`items.${index}.sectionLabel`} render={({ field: f }) => (
                                       <FormItem><FormControl>
-                                        <RichTextEditor value={f.value} onChange={f.onChange}  />
+                                        <RichTextEditor value={f.value ?? ""} onChange={f.onChange}  />
                                       </FormControl></FormItem>
                                     )} />
                                   </div>
@@ -908,7 +908,7 @@ export default function QuotationNew() {
                                   <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={field.value} onChange={field.onChange}  /></FormControl></FormItem>
                                 )} />
                                 <FormField control={form.control} name={`items.${index}.itemImage`} render={({ field }) => (
-                                  <FormItem><FormControl><ItemImageField value={field.value} onChange={field.onChange} /></FormControl></FormItem>
+                                  <FormItem><FormControl><ItemImageField value={field.value ?? ""} onChange={field.onChange} /></FormControl></FormItem>
                                 )} />
                               </div>
                             </td>
@@ -1115,7 +1115,7 @@ export default function QuotationNew() {
  entityName={directoryCurrencyName}
  entityType="customer"
  defaultCurrency={directoryCurrency}
- selectedCurrency={form.getValues("currency")}
+ selectedCurrency={form.getValues("currency") ?? ""}
  onContinue={async () => {
           setCurrencyDialogOpen(false);
           if (pendingConfirmValues) await doSubmit(pendingConfirmValues, true);

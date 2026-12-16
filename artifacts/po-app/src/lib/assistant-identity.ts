@@ -206,6 +206,24 @@ function expandTerm(term: string): string[] {
 }
 
 /** The wake word shown in settings: the saved one, or "Hey <name>". */
+/**
+ * The wake word after the assistant is renamed in Settings. A wake word that is just the name
+ * ("maya") or "Hey <name>" follows the new name in the same form ("nova", "Hey nova"); one the
+ * admin chose themselves ("Computer") stays as it is.
+ */
+export function followWakeWord(prevName: string, prevWakeWord: string, nextName: string): string {
+  const wake = String(prevWakeWord || "").trim();
+  const old = String(prevName || "").trim().toLowerCase();
+  const next = String(nextName || "").trim();
+  if (!wake) return next; // emptied with the name a moment ago: it follows the name as typed
+  const m = /^((?:hey|hi|hello|ok|okay)\s+)?(.*)$/i.exec(wake);
+  const greeting = m?.[1] || "";
+  const core = (m?.[2] || "").trim().toLowerCase();
+  if (core !== old) return prevWakeWord;
+  if (!next) return ""; // the name was cleared: the wake word empties with it (placeholder shows the default)
+  return `${greeting}${next}`;
+}
+
 export function displayWakeWord(identity: AssistantIdentity = current): string {
   return (identity.wakeWord || "").trim() || `Hey ${identity.agentName || DEFAULT_ASSISTANT.agentName}`;
 }

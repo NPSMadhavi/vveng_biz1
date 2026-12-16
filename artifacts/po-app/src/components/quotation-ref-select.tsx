@@ -1,5 +1,5 @@
 ﻿import { useState } from "react";
-import { useListQuotations, useListPurchaseQuotations } from "@workspace/api-client-react";
+import { useListQuotations, useListPurchaseQuotations, getListQuotationsQueryKey, getListPurchaseQuotationsQueryKey } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
@@ -27,10 +27,10 @@ export function QuotationRefSelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const salesQuery = useListQuotations({
-    query: { enabled: source === "sales" },
+    query: { queryKey: getListQuotationsQueryKey(), enabled: source === "sales" },
   });
   const purchaseQuery = useListPurchaseQuotations({
-    query: { enabled: source === "purchase" },
+    query: { queryKey: getListPurchaseQuotationsQueryKey(), enabled: source === "purchase" },
   });
   const isLoading = source === "purchase" ? purchaseQuery.isLoading : salesQuery.isLoading;
   const rows = (source === "purchase" ? purchaseQuery.data : salesQuery.data) as any[] | undefined;

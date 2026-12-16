@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertEmployeeDocumentSchema, documentTypeEnum, type Employee } from "@shared/schema";
 import { z } from "zod";
@@ -38,6 +38,7 @@ const formSchema = insertEmployeeDocumentSchema
   });
 
 type DocumentFormData = z.infer<typeof formSchema>;
+type DocumentFormInput = z.input<typeof formSchema>;
 
 interface DocumentFormProps {
   documentId?: number;
@@ -77,8 +78,9 @@ export default function DocumentForm({
     enabled: !!documentId && isOpen,
   });
 
-  const form = useForm<DocumentFormData>({
-    resolver: zodResolver(formSchema),
+  const form = useForm<DocumentFormInput, unknown, DocumentFormData>({
+    // @hookform/resolvers 3.x is typed for older react-hook-form: name the values it returns.
+    resolver: zodResolver(formSchema) as Resolver<DocumentFormInput, unknown, DocumentFormData>,
     defaultValues: {
       employeeId: employeeId || "",
       documentType: "passport",

@@ -1394,7 +1394,7 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
 }
 
 
-export const salesManpowerSchema = z.object({
+const salesManpowerShape = {
   customerPoNumber: z.string().optional(),
   customerPoDate: z.string().optional(),
   workLocation: z.string().optional(),
@@ -1428,9 +1428,13 @@ export const salesManpowerSchema = z.object({
   supplierRate: z.string().optional(),
   workingDates: z.string().optional(),
   otSupplierRate: z.string().optional(),
-}).passthrough();
+};
 
-export const emptySalesManpower = {
+// Extra keys pass through at runtime; forms are typed by the named fields only.
+export const salesManpowerSchema = z.object(salesManpowerShape).passthrough() as unknown as z.ZodType<SalesManpowerDetails>;
+export type SalesManpowerDetails = z.infer<z.ZodObject<typeof salesManpowerShape>>;
+
+export const emptySalesManpower: SalesManpowerDetails = {
   customerPoNumber: "",
   customerPoDate: "",
   workLocation: "",

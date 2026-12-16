@@ -35,7 +35,7 @@ interface Vendor {
 
 const blank = () => ({
   name: "", address: "", postalCode: "", country: "Singapore", contactPerson: "",
-  contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "", usageType: "general" as const, isActive: true,
+  contactEmail: "", phone: "", currency: "SGD", gstRegistered: false, gstNo: "", usageType: "general" as "general" | "manpower", isActive: true,
 });
 
 interface Props {

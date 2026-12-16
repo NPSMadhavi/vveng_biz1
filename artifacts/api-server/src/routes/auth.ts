@@ -22,6 +22,8 @@ declare module "express-session" {
     permissions?: string[];
     employeeId?: number;
     isEmployee?: boolean;
+    isSuperAdmin?: boolean;
+    companyName?: string;
   }
 }
 

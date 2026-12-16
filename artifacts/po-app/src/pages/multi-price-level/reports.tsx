@@ -154,10 +154,9 @@ export default function MultiPriceLevelReportsPage() {
 
   const mappedItemsCount = useMemo(() => {
     return (stockItems as any[]).filter(stock => {
-      if (appliedFilters.item !== "all" && String(stock.id) !== appliedFilters.item) return false;
       return priceMap[String(stock.id)] && Object.values(priceMap[String(stock.id)]).some(Boolean);
     }).length;
-  }, [stockItems, priceMap, appliedFilters.item]);
+  }, [stockItems, priceMap]);
 
   const totalCustomersMapped = useMemo(() => {
     const set = new Set<string>();

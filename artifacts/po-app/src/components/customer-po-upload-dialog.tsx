@@ -19,6 +19,7 @@ export interface ExtractedPoData {
     qty: number;
     uom: string;
     unitPrice: number;
+    hours?: string | number;
   }>;
 }
 

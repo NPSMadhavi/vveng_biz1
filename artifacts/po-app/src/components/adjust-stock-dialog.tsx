@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useListStockItems } from "@workspace/api-client-react";
+import { useListStockItems, getListStockItemsQueryKey } from "@workspace/api-client-react";
 import { inventoryApi } from "@/lib/inventory-api";
 import { invalidateInventoryQueries } from "@/lib/invalidate-inventory";
 import { useToast } from "@/hooks/use-toast";
@@ -78,7 +78,7 @@ export function AdjustStockDialog({ open, onOpenChange }: AdjustStockDialogProps
   const [saving, setSaving] = useState(false);
 
   const { data: items = [] } = useListStockItems({} as any, {
-    query: { enabled: open, staleTime: 30_000 },
+    query: { queryKey: getListStockItemsQueryKey({} as any), enabled: open, staleTime: 30_000 },
   });
 
   const { data: warehouses = [] } = useQuery({

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -88,7 +88,7 @@ const DEFAULT_LICENSE_TYPES = [
   { value: "other", label: "Other" },
 ] as const;
 
-const ENUM_LICENSE_TYPES = new Set(DEFAULT_LICENSE_TYPES.map((t) => t.value));
+const ENUM_LICENSE_TYPES = new Set<string>(DEFAULT_LICENSE_TYPES.map((t) => t.value));
 
 type LicenseTypeOption = { value: string; label: string };
 
@@ -191,6 +191,7 @@ const createLicenseFormSchema = (hasLicenseKey: boolean) => {
 const licenseFormSchema = createLicenseFormSchema(true);
 
 type LicenseFormValues = z.infer<typeof licenseFormSchema>;
+type LicenseFormInput = z.input<typeof licenseFormSchema>;
 
 type CustomRenewalUnit = "days" | "weeks" | "months" | "years";
 
@@ -268,8 +269,9 @@ export default function LicenseForm({
     storedTypeLabel
       ? slugifyLicenseType(storedTypeLabel)
       : license?.type || "software";
-  const form = useForm<LicenseFormValues>({
-    resolver: zodResolver(createLicenseFormSchema(hasLicenseKey)),
+  const form = useForm<LicenseFormInput, unknown, LicenseFormValues>({
+    // @hookform/resolvers 3.x is typed for older react-hook-form: name the values it returns.
+    resolver: zodResolver(createLicenseFormSchema(hasLicenseKey)) as Resolver<LicenseFormInput, unknown, LicenseFormValues>,
     defaultValues: {
       name: license?.name || "",
       licenseKey: license?.licenseKey || "",
@@ -281,10 +283,10 @@ export default function LicenseForm({
       seats: license?.seats || null,
       notes: license?.notes || "",
       vendorId: license?.vendorId || null,
-      renewalCycle: license?.renewalCycle || "none",
+      renewalCycle: (license?.renewalCycle || "none") as LicenseFormInput["renewalCycle"],
       customRenewalEvery: parsedCustom.every,
       customRenewalUnit: parsedCustom.unit,
-      status: license?.status || "active",
+      status: (license?.status || "active") as LicenseFormInput["status"],
     },
   });
   // Veda: let the assistant fill this form like a user would.

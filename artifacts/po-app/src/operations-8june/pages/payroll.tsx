@@ -2160,7 +2160,7 @@ export default function PayrollPage() {
           generatePdf={(opts) => generatePayslip_PDF(payslipViewerData, {
             returnBase64: opts?.returnBase64,
             filename: payslipViewerFilename,
-          })}
+          }) as Promise<string | void>}
           pdfFilename={payslipViewerFilename}
           showEmail={false}
         />

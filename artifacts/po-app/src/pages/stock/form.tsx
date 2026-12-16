@@ -696,7 +696,7 @@ export default function StockItemFormPage() {
         if (fields.category !== undefined) next.category = String(fields.category);
         if (fields.brand !== undefined) next.brand = String(fields.brand);
         if (fields.barcode !== undefined) next.barcode = String(fields.barcode);
-        if (fields.salesPerson !== undefined) next.salesPerson = String(fields.salesPerson);
+        if (fields.salesPerson !== undefined) (next as Record<string, unknown>).salesPerson = String(fields.salesPerson);
         if (fields.unitPrice !== undefined) next.unitPrice = String(fields.unitPrice);
         if (fields.purchasePrice !== undefined) next.purchasePrice = String(fields.purchasePrice);
         if (fields.stockQty !== undefined) (next as any).stockQty = String(fields.stockQty);

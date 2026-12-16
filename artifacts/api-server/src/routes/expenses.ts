@@ -108,7 +108,7 @@ router.get("/expenses", async (req, res): Promise<void> => {
 
     res.json(expenses.map(e => ({ ...e, receiptData: undefined })));
   } catch (err) {
-    logServerError(logger, "Failed to list expenses", err);
+    logServerError(logger, err, { where: "Failed to list expenses" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to load expenses") });
   }
 });
@@ -135,7 +135,7 @@ router.get("/expenses/:id", async (req, res): Promise<void> => {
 
     res.json(expense);
   } catch (err) {
-    logServerError(logger, "Failed to get expense", err);
+    logServerError(logger, err, { where: "Failed to get expense" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to load expense") });
   }
 });
@@ -195,7 +195,7 @@ router.post("/expenses", async (req, res): Promise<void> => {
     logAudit({ req, action: "create", entityType: "expense", entityId: created.id, entityLabel: `${created.category} — ${created.vendorName}` });
     res.status(201).json({ ...created, receiptData: undefined });
   } catch (err) {
-    logServerError(logger, "Failed to create expense", err);
+    logServerError(logger, err, { where: "Failed to create expense" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to create expense") });
   }
 });
@@ -264,7 +264,7 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
     logAudit({ req, action: "update", entityType: "expense", entityId: id, entityLabel: updated.vendorName });
     res.json({ ...updated, receiptData: undefined });
   } catch (err) {
-    logServerError(logger, "Failed to update expense", err);
+    logServerError(logger, err, { where: "Failed to update expense" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to update expense") });
   }
 });
@@ -305,7 +305,7 @@ router.delete("/expenses/:id", async (req, res): Promise<void> => {
     logAudit({ req, action: "delete", entityType: "expense", entityId: id, entityLabel: existing.vendorName });
     res.json({ success: true });
   } catch (err) {
-    logServerError(logger, "Failed to delete expense", err);
+    logServerError(logger, err, { where: "Failed to delete expense" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to delete expense") });
   }
 });
@@ -337,7 +337,7 @@ router.post("/expenses/:id/confirm", async (req, res): Promise<void> => {
     logAudit({ req, action: "status:confirmed", entityType: "expense", entityId: id, entityLabel: updated.vendorName });
     res.json({ ...updated, receiptData: undefined });
   } catch (err) {
-    logServerError(logger, "Failed to confirm expense", err);
+    logServerError(logger, err, { where: "Failed to confirm expense" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to confirm expense") });
   }
 });
@@ -361,7 +361,7 @@ router.get("/expenses/:id/receipt", async (req, res): Promise<void> => {
 
     res.json({ receiptData: expense.receiptData, receiptMimeType: expense.receiptMimeType });
   } catch (err) {
-    logServerError(logger, "Failed to get expense receipt", err);
+    logServerError(logger, err, { where: "Failed to get expense receipt" });
     res.status(500).json({ error: sanitizeErrorMessage(err, "Failed to load receipt") });
   }
 });

@@ -1614,7 +1614,7 @@ router.post("/employees", async (req, res): Promise<void> => {
     }
 
     // Automatically send credentials to employee email
-    let emailResult = { sent: false, reason: "No email provided" };
+    let emailResult: { sent: boolean; reason?: string } = { sent: false, reason: "No email provided" };
     if (typeof body.email === "string" && body.email.includes("@")) {
       emailResult = await sendEmployeeCredentialsEmail({
         companyId,
@@ -2381,7 +2381,7 @@ function readClockLocation(
       };
     }
   }
-  return { ok: true as const, present: true as const, ...gps, distance, verified, locationStatus };
+  return { present: true as const, ...gps, ok: true as const, distance, verified, locationStatus };
 }
 
 async function resolveEmployeeWorksite(tenantPool: any, companyId: number, employeeId: number) {
@@ -3647,8 +3647,6 @@ router.post("/payslips/:id/signature", async (req, res): Promise<void> => {
     res.json({
       success: true,
       message: "Signature saved on your payslip.",
-      signatureUrl: detail.signatureUrl,
-      signatureSvg: detail.signatureSvg,
       ...detail,
     });
   } catch (err: any) {

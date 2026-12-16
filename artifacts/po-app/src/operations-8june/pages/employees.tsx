@@ -667,7 +667,7 @@ function EmployeeViewDetails({ employeeId }: { employeeId: number }) {
     return <div className="text-center py-10">Employee not found</div>;
   }
 
-  const getExpiryStatus = (expiryDate?: Date | null) => {
+  const getExpiryStatus = (expiryDate?: Date | string | null) => {
     if (!expiryDate) return null;
     const today = new Date();
     const expiry = new Date(expiryDate);

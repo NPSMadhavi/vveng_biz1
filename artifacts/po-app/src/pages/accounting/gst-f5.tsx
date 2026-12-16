@@ -353,7 +353,7 @@ export default function GstF5Page() {
         viBox5 += net;
       } else if (gst > 0 || rule.decision === "include_sr" || rule.decision === "include_import") {
         viBox5 += net;
-        if (contributesToBox7(rule.decision === "exclude" ? "include_sr" : rule.decision, gst)) {
+        if (contributesToBox7(rule.decision, gst)) {
           viBox7 += gst;
         } else if (gst > 0) {
           viBox7 += gst;
@@ -379,7 +379,6 @@ export default function GstF5Page() {
       const rule = evaluateBox5Purchase({
         category: e.category,
         description: e.description,
-        vendorName: e.vendorName,
         gstTreatment: e.gstTreatment,
         gstAmount: e.gstAmount,
       });

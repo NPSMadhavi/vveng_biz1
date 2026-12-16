@@ -193,6 +193,8 @@ const formSchema = insertAssetSchema.extend({
 });
 
 type AssetFormData = z.infer<typeof formSchema>;
+// What is sent: dates go as ISO strings.
+type AssetPayload = Omit<AssetFormData, "purchaseDate" | "warrantyExpiry" | "depreciationStartDate"> & { purchaseDate?: string; warrantyExpiry?: string; depreciationStartDate?: string };
 
 interface AssetFormProps {
   assetId?: number;
@@ -966,7 +968,7 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
   };
 
   const createAssetMutation = useMutation({
-    mutationFn: async (data: AssetFormData) => {
+    mutationFn: async (data: AssetPayload) => {
       const res = await apiRequest("POST", "/api/assets", data);
       const responseData = await res.json();
       if (!res.ok) {
@@ -1003,7 +1005,7 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
   });
   
   const updateAssetMutation = useMutation({
-    mutationFn: async (data: AssetFormData) => {
+    mutationFn: async (data: AssetPayload) => {
       const res = await apiRequest("PUT", `/api/assets/${assetId}`, data);
       const responseData = await res.json();
       if (!res.ok) {

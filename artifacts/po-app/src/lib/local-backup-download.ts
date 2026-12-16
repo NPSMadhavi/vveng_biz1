@@ -1,3 +1,11 @@
+// Chromium's folder permission calls are not in TypeScript's DOM types yet.
+declare global {
+  interface FileSystemHandle {
+    queryPermission(desc?: { mode?: "read" | "readwrite" }): Promise<PermissionState>;
+    requestPermission(desc?: { mode?: "read" | "readwrite" }): Promise<PermissionState>;
+  }
+}
+
 const DB_NAME = "bizone-local-backup";
 const STORE = "handles";
 const HANDLE_KEY = "folder";

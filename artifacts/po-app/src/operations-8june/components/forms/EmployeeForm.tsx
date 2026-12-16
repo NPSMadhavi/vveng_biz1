@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useForm, useFieldArray, type FieldErrors } from "react-hook-form";
+import { useForm, useFieldArray, type FieldErrors, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertEmployeeSchema, insertDependentSchema, Employee } from "@shared/schema";
 import { z } from "zod";
@@ -299,7 +299,7 @@ export default function EmployeeForm({
   const toFormString = (value: unknown) =>
     value == null || value === "" ? "" : String(value);
 
-  const getDefaultValues = (emp?: Employee) => ({
+  const getDefaultValues = (emp?: Employee): EmployeeFormData => ({
     employeeId: toFormString(emp?.employeeId),
     name: emp?.name || "",
     email: (emp as any)?.email || "",
@@ -310,7 +310,7 @@ export default function EmployeeForm({
     designation: emp?.designation || "",
     joinDate: emp?.joinDate ? new Date(emp.joinDate) : new Date(),
     dateOfBirth: (emp as any)?.dateOfBirth ? new Date((emp as any).dateOfBirth) : undefined,
-    status: emp?.status || "active",
+    status: (emp?.status || "active") as EmployeeFormData["status"],
     salary: (emp as any)?.salary?.toString() || "",
     annualSalary: (emp as any)?.annualSalary?.toString() || "",
     employmentType: (emp as any)?.employmentType || "",
@@ -327,7 +327,7 @@ export default function EmployeeForm({
     nricExpiry: (emp as any)?.nricExpiry ? new Date((emp as any).nricExpiry) : null,
     demobilizationDate: (emp as any)?.demobilizationDate ? new Date((emp as any).demobilizationDate) : null,
     demobLetterName: (emp as any)?.demobLetterName || "",
-    visaType: emp?.visaType || null,
+    visaType: (emp?.visaType || null) as EmployeeFormData["visaType"],
     visaRemarks: emp?.visaRemarks || "",
     passportScan: emp?.passportScan || "",
     visaScan: emp?.visaScan || "",
@@ -344,7 +344,8 @@ export default function EmployeeForm({
   });
   
   const form = useForm<EmployeeFormData>({
-    resolver: zodResolver(employeeFormSchema),
+    // @hookform/resolvers 3.x is typed for older react-hook-form: name the values it returns.
+    resolver: zodResolver(employeeFormSchema) as Resolver<EmployeeFormData>,
     defaultValues: getDefaultValues(employee),
     shouldFocusError: true,
   });
@@ -666,8 +667,8 @@ export default function EmployeeForm({
   }, [watchedNationality, isOpen, employee?.id]);
   const isPrNationality = nationality === "PR";
   const isHourlyWork = form.watch("workType") === "hourly";
-  const watchedEmploymentType = form.watch("employmentType");
-  const isSPass = watchedEmploymentType === "S Pass";
+  // The pass is the visa type (s_pass, work_permit…); employment type is full time / part time / hourly.
+  const isSPass = form.watch("visaType") === "s_pass";
   const lockedMoneyClass = "disabled:cursor-not-allowed disabled:bg-[#F3F4F6] disabled:text-[#6B7280]";
   const isForeigner = nationality === "Foreigner";
 
@@ -960,7 +961,8 @@ export default function EmployeeForm({
     const designation = form.getValues("designation") || "";
     const department = form.getValues("department") || "";
     const salary = form.getValues("salary") || "";
-    const salaryTypeRaw = String(form.getValues("salaryType") || "monthly").toLowerCase();
+    // Paid by the hour or the month: the Work Type field (there is no separate salary type).
+    const salaryTypeRaw = String(form.getValues("workType") || "monthly").toLowerCase();
     const salaryUnit = salaryTypeRaw === "hourly" ? "hour" : "month";
     const employmentType = form.getValues("employmentType") || "";
     const address = form.getValues("address") || "";
@@ -1612,7 +1614,7 @@ export default function EmployeeForm({
                           field.onChange(value);
                           setNationality(value);
                           if (value !== "PR") {
-                            form.setValue("prStatus", "");
+                            form.setValue("prStatus", null);
                           }
                         }}
                         value={field.value || undefined}
@@ -1632,7 +1634,7 @@ export default function EmployeeForm({
                     </FormItem>
                   )} />
                   {nationality === "Foreigner" && (
-                    <FormField control={form.control} name="employmentType" render={({ field }) => (
+                    <FormField control={form.control} name="visaType" render={({ field }) => (
                       <FormItem>
                         <FormLabel className={formLabelClass}>Visa Type</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value || undefined}>
@@ -1642,9 +1644,9 @@ export default function EmployeeForm({
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="Work Permit">Work Permit</SelectItem>
-                            <SelectItem value="S Pass">S Pass</SelectItem>
-                            <SelectItem value="Employment Pass">Employment Pass</SelectItem>
+                            <SelectItem value="work_permit">Work Permit</SelectItem>
+                            <SelectItem value="s_pass">S Pass</SelectItem>
+                            <SelectItem value="employment_pass">Employment Pass</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -2350,7 +2352,7 @@ export default function EmployeeForm({
             {employee?.id ? <EmployeeUploadedDocuments employeeId={employee.id} /> : null}
           </section>
 
-          {form.watch("employmentType") !== "Work Permit" && form.watch("visaType") !== "work_permit" && (
+          {form.watch("visaType") !== "work_permit" && (
           <section className="space-y-4">
             <ModalSectionHeader
               icon={Users}
@@ -2879,7 +2881,7 @@ export default function EmployeeForm({
 
   return (
     <>
-      <Dialog open={isOpen} onOpenChange={onClose}>
+      <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
         <FormModalShell
           title={isEditMode ? "Edit employee" : "Create new employee"}
           maxWidth="max-w-5xl"
