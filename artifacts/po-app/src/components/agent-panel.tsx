@@ -145,6 +145,7 @@ import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { joinReplyChunk } from "@/lib/ai-agent-reply-join";
 import { sameRequest, wakeWhileActive } from "@/lib/ai-agent-standby-repair";
 import { idleCheckIn } from "@/lib/ai-agent-idle-checkin";
+import { idleClockPaused, pageActive } from "@/lib/ai-agent-focus-resume";
 import { settledConvState, settleMessage } from "@/lib/ai-agent-status-settle";
 import {
   isGuidedCreatePath,
@@ -3049,9 +3050,17 @@ export function AgentPanel() {
     document.addEventListener("keydown", onUserActivity, true);
     document.addEventListener("pointerdown", onUserActivity, true);
     let timedOut = false;
+    let awaySince = 0;
     const tick = window.setInterval(() => {
       const phase = getMicPhase();
       if (phase === "SPEAKING" || phase === "THINKING" || _isSpeakingTts || isSpeakingRef.current || inFlightRef.current) {
+        activeAt = Date.now();
+        return;
+      }
+      // A Save As window (export with "Ask where to save") has the focus: that time is not silence.
+      const here = pageActive(document);
+      if (here) awaySince = 0; else if (!awaySince) awaySince = Date.now();
+      if (idleClockPaused(here, awaySince ? Date.now() - awaySince : 0)) {
         activeAt = Date.now();
         return;
       }

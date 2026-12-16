@@ -7,6 +7,7 @@ import { getSpeechVoicePrefs, speakingGender } from "@/lib/ai-agent-voice";
 import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
 import { voiceTimelineMark } from "@/lib/ai-agent-voice-timeline";
 import { standbyRepair } from "@/lib/ai-agent-standby-repair";
+import { micErrorAction, pageActive, shouldResumeOnReturn } from "@/lib/ai-agent-focus-resume";
 import {
   BARGE_HOLD_MAX_MS,
   isSilentReply,
@@ -50,6 +51,9 @@ export function lastHeardSpeechAt(): number {
   return _lastHeardAt;
 }
 let _sessionActive = false; // after wake until stop — commands without wake
+/** The recogniser stopped while a Save As window (or another app) had focus: restart on return. */
+let _waitingForReturn = false;
+const docActive = () => (typeof document === "undefined" ? true : pageActive(document));
 let _rec: any = null;
 let _recDesired = false;
 let _restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -990,6 +994,8 @@ function scheduleRestart(delayMs: number) {
 
 function ensureRecognition() {
   if (_micHeld || _bargeListenerActive) return;
+  // Away on a Save As window: starting now only fails again; the return restarts it.
+  if (_waitingForReturn && !docActive()) return;
   if (!_recDesired || micBlocked() || _phase === "SPEAKING" || _phase === "THINKING") {
     if (_recDesired && micBlocked()) scheduleRestart(80);
     return;
@@ -1159,7 +1165,14 @@ function ensureRecognition() {
       voiceTimelineMark("sr_onerror", { error: code, phase: _phase });
       clearTimers();
       _rec = null;
-      if (code === "not-allowed" || code === "service-not-allowed") {
+      const what = micErrorAction(code, docActive());
+      if (what === "resume_on_focus") {
+        // A Save As / Open window has focus: not a blocked mic. Keep the session; resume on return.
+        _waitingForReturn = true;
+        voiceTimelineMark("sr_wait_for_return", { error: code, phase: _phase });
+        return;
+      }
+      if (what === "blocked") {
         _callbacks.onError?.(code, `Microphone permission blocked — allow mic for ${getAssistantName()}`);
         _recDesired = false;
         return;
@@ -1183,6 +1196,7 @@ function ensureRecognition() {
       if (_rec !== rec) return;
       voiceTimelineMark("sr_onend", { desired: _recDesired, phase: _phase });
       _rec = null;
+      if (_recDesired && !docActive()) _waitingForReturn = true;
       if (_watchdogTimer) clearTimeout(_watchdogTimer);
       _watchdogTimer = null;
       if (_recDesired && pendingWake) activateWake(pendingWake, undefined, pendingWakeIndex);
@@ -1309,6 +1323,7 @@ export function startVoiceRuntime(opts?: { session?: boolean }) {
 
 export function stopVoiceRuntime() {
   stopStandbySupervisor();
+  _waitingForReturn = false;
   _sessionActive = false;
   _recDesired = false;
   _resumeRecAfterSpeak = false;
@@ -1319,6 +1334,7 @@ export function stopVoiceRuntime() {
 }
 
 export function stopIdleVoiceListening() {
+  _waitingForReturn = false;
   _sessionActive = false;
   _resumeRecAfterSpeak = false;
   pauseRecognition("idle_listening_disabled");
@@ -1388,16 +1404,40 @@ export async function warmVoiceServices(opts?: { wakeGreeting?: string }): Promi
   return out;
 }
 
-/** Visibility / focus: re-check unlock. */
+/**
+ * Back on the page (after a Save As window, another tab or app): listening resumes if it was on.
+ * Stopped by the user (stopVoiceRuntime / shutdown) stays stopped.
+ */
+export function resumeAfterReturn(reason: string): boolean {
+  if (!shouldResumeOnReturn({
+    active: docActive(),
+    recDesired: _recDesired,
+    recRunning: Boolean(_rec),
+    waitingForReturn: _waitingForReturn,
+    // Off on purpose (hands-free off, shut down) or paused while she thinks / speaks: not ours to start.
+    stoppedByUser: !_recDesired,
+  })) {
+    if (docActive()) _waitingForReturn = false;
+    return false;
+  }
+  const was = _waitingForReturn;
+  _waitingForReturn = false;
+  voiceTimelineMark("sr_resume_on_return", { reason, waited: was, phase: _phase, session: _sessionActive });
+  scheduleRestart(60);
+  return true;
+}
+
+/** Visibility / focus: re-check unlock, and resume listening after a Save As window. */
 export function attachVoiceVisibilityHandlers() {
   if (typeof document === "undefined") return () => {};
   const onVis = () => {
-    if (document.visibilityState === "visible" && _audioCtx?.state === "suspended") {
-      void unlockVoiceAudio("visibility");
-    }
+    if (document.visibilityState !== "visible") return;
+    if (_audioCtx?.state === "suspended") void unlockVoiceAudio("visibility");
+    resumeAfterReturn("visible");
   };
   const onFocus = () => {
     if (_audioCtx?.state === "suspended") void unlockVoiceAudio("focus");
+    resumeAfterReturn("focus");
   };
   document.addEventListener("visibilitychange", onVis);
   window.addEventListener("focus", onFocus);
