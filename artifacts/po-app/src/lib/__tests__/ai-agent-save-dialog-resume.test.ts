@@ -104,6 +104,24 @@ assert.equal(micErrorAction("no-speech", false), "retry");
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
 assert.match(panel, /if \(idleClockPaused\(here, awaySince \? Date\.now\(\) - awaySince : 0\)\) \{\s*activeAt = Date\.now\(\);/);
 
+// The mic-button listener waits for the page instead of spinning or giving up.
+const { waitForPageReturn } = await import("../ai-agent-focus-resume.ts");
+focused = false;
+let back: boolean | null = null;
+void waitForPageReturn().then((v) => { back = v; });
+await tick(50);
+assert.equal(back, null, "still away: keeps waiting");
+focused = true; win.dispatchEvent(new Event("focus"));
+await tick(50);
+assert.equal(back, true, "resolves when the page has focus again");
+const gone = new AbortController();
+focused = false;
+const abortedWait = waitForPageReturn(gone.signal);
+gone.abort();
+assert.equal(await abortedWait, false, "an aborted wait ends without restarting");
+focused = true;
+assert.match(panel, /if \(!pageActive\(document\)\) \{\s*\/\/ A Save As window has the focus: wait for the page, then keep listening \(not a block\)\.\s*void waitForPageReturn\(signal\)/);
+
 detach();
 rt.stopVoiceRuntime();
 console.log("veda-save-dialog-resume: ok");

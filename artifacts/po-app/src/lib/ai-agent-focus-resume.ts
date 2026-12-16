@@ -48,3 +48,24 @@ export const AWAY_PAUSE_MAX_MS = 3 * 60_000;
 export function idleClockPaused(active: boolean, awayForMs: number): boolean {
   return !active && awayForMs < AWAY_PAUSE_MAX_MS;
 }
+
+/**
+ * Resolves when the page has the user's attention again (focus, or visible and focused), or at once
+ * if it already has. Used by listeners that must not spin while a Save As window is up.
+ */
+export function waitForPageReturn(signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || typeof document === "undefined" || pageActive(document)) { resolve(true); return; }
+    const done = (back: boolean) => {
+      window.removeEventListener("focus", onBack);
+      document.removeEventListener("visibilitychange", onBack);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(back);
+    };
+    const onBack = () => { if (pageActive(document)) done(true); };
+    const onAbort = () => done(false);
+    window.addEventListener("focus", onBack);
+    document.addEventListener("visibilitychange", onBack);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}

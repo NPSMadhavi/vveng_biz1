@@ -145,7 +145,7 @@ import { useAssistantName } from "@/contexts/ai-assistant-context";
 import { joinReplyChunk } from "@/lib/ai-agent-reply-join";
 import { sameRequest, wakeWhileActive } from "@/lib/ai-agent-standby-repair";
 import { idleCheckIn } from "@/lib/ai-agent-idle-checkin";
-import { idleClockPaused, pageActive } from "@/lib/ai-agent-focus-resume";
+import { idleClockPaused, pageActive, waitForPageReturn } from "@/lib/ai-agent-focus-resume";
 import { settledConvState, settleMessage } from "@/lib/ai-agent-status-settle";
 import {
   isGuidedCreatePath,
@@ -2490,7 +2490,12 @@ function listenForCommand(
             sawNoSpeech = true;
             if (!resolved) restartTimer = setTimeout(startRec, 80);
           } else if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-            done("");
+            if (!pageActive(document)) {
+              // A Save As window has the focus: wait for the page, then keep listening (not a block).
+              void waitForPageReturn(signal).then((back) => { if (back && !resolved) startRec(); });
+            } else {
+              done("");
+            }
           } else if (e.error === "network") {
             networkFailures += 1;
             _preferWhisperSttUntil = Date.now() + 5 * 60_000;
@@ -2512,6 +2517,10 @@ function listenForCommand(
           if (resolved) return;
           if (latestText && !isLikelyNoise(latestText) && !isKnownVedaEcho(latestText)) {
             done(normalizeVoiceTranscript(latestText));
+            return;
+          }
+          if (!pageActive(document)) {
+            void waitForPageReturn(signal).then((back) => { if (back && !resolved) startRec(); });
             return;
           }
           restartTimer = setTimeout(startRec, 80);
