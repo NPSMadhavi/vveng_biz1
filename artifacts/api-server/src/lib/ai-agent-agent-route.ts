@@ -38,6 +38,16 @@ export function engineHistoryFromMessages(
 }
 
 /**
+ * A fact for the model when nothing came before: with an empty history it quoted the question
+ * itself for "previously what I said". Said only when there is no earlier user message.
+ */
+export const NO_EARLIER_MESSAGE_LINE =
+  "Earlier user messages in this conversation: none (the current message is the first one; it is not an earlier message).";
+export function earlierMessagesLine(messages: Array<{ role?: string; content?: unknown }> | undefined): string {
+  return engineHistoryFromMessages(messages, 12).some((m) => m.role === "user") ? "" : NO_EARLIER_MESSAGE_LINE;
+}
+
+/**
  * The recent part of a conversation that only ever grows at its end between turns. The model
  * server reuses what it has already read only when the new prompt starts exactly like the last
  * one; a "last 12" window drops the oldest message on every turn, so every turn was read again

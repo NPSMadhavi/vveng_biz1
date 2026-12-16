@@ -68,7 +68,7 @@ import {
 import { READ_ONLY_TOOL_NAMES, changesStoredData } from "../lib/ai-agent-tool-registry.js";
 import { isMemoryTool, memoryTools, runMemoryTool } from "../lib/ai-agent-memory-tools.js";
 import {
-  engineHistoryFromMessages,
+  engineHistoryFromMessages, earlierMessagesLine,
   engineSessionId,
 } from "../lib/ai-agent-agent-route.js";
 import { speechToText, ensureCompatibleFormat } from "@workspace/integrations-openai-ai-server/audio";
@@ -2745,6 +2745,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
                   })}${formSessionBlock}${focusPromptLine(verifiedFocus)}`,
                   formCtxLine, screenControlsPromptLine(screenControls), sidebarPromptLine(pageCatalog), appPagesPromptBlock(pageCatalog), memoryBlock, interruptedLine,
                   unfinishedBulkFillLine(owner),
+                  earlierMessagesLine(messages),
                   hasSaveAccess(owner)
                     ? "SAVE ACCESS IS ON: the user said not to ask before saving. Never ask \"shall I save?\" or for permission: fill the form, save it, then say in one sentence what was saved. Ask only for a value you cannot work out (and first try the field's listed options)."
                     : "",

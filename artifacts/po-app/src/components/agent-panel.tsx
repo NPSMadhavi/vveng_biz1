@@ -3442,6 +3442,13 @@ export function AgentPanel() {
   }, [shutdownAssistant]);
 
   const [wakeError, setWakeError] = useState<string | null>(null);
+  // Header toggles: the tooltip and the screen-reader label say the state now and what a click does.
+  const voiceToggleLabel = wakeError
+    ? "Voice off: microphone blocked by the browser"
+    : handsFree
+    ? `Voice on: say "${assistantName}". Click to turn off`
+    : "Voice off. Click to turn on";
+  const dockToggleLabel = isDocked ? "Docked to the side. Click to float" : "Floating. Click to dock to the side";
   const [voiceUnlockNeeded, setVoiceUnlockNeeded] = useState(false);
   const [voiceGettingReady, setVoiceGettingReady] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -4375,19 +4382,16 @@ export function AgentPanel() {
           </div>
           <span className="text-sm font-semibold tracking-tight text-foreground">{assistantName}</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {wakeSupported && (
             <button
+              type="button"
               onClick={toggleHandsFree}
-              title={
-                wakeError
-                  ? "Mic blocked by browser"
-                  : handsFree
-                  ? `Hands-free voice ON (say '${assistantName}')`
-                  : "Turn on hands-free voice"
-              }
+              title={voiceToggleLabel}
+              aria-label={voiceToggleLabel}
+              aria-pressed={handsFree}
               className={cn(
-                "relative w-7 h-7 flex items-center justify-center rounded-lg transition-colors",
+                "relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors",
                 wakeError
                   ? "text-yellow-600 hover:bg-yellow-500/10"
                   : handsFree
@@ -4403,17 +4407,22 @@ export function AgentPanel() {
           )}
           {hasMessages && (
             <button
+              type="button"
               onClick={clear}
               title="New chat"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              aria-label="New chat"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               <Plus className="h-4 w-4" />
             </button>
           )}
           <button
+            type="button"
             onClick={toggleDocked}
-            title={isDocked ? "Float panel" : "Dock to side"}
-            className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            title={dockToggleLabel}
+            aria-label={dockToggleLabel}
+            aria-pressed={isDocked}
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             {isDocked ? (
               <PanelRightClose className="h-3.5 w-3.5" />
@@ -4422,9 +4431,11 @@ export function AgentPanel() {
             )}
           </button>
           <button
+            type="button"
             onClick={close}
-            title="Close"
-            className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            title={`Close ${assistantName}`}
+            aria-label={`Close ${assistantName}`}
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -4480,7 +4491,7 @@ export function AgentPanel() {
               </div>
             ) : (
               <div key={msg.id} className={cn(
-                "flex gap-2.5",
+                "group flex gap-2.5",
                 msg.role === "user" ? "justify-end" : "justify-start",
               )}>
                 {msg.role === "assistant" && (
@@ -4493,8 +4504,9 @@ export function AgentPanel() {
                   "flex flex-col gap-1.5",
                   msg.role === "user" ? "items-end max-w-[80%]" : "items-start max-w-[85%]",
                 )}>
-                  {/* Internal steps: one live status while working, one collapsible summary after. */}
-                  {msg.toolCalls && msg.toolCalls.length > 0 && (msg.complete || !thinking ? (
+                  {/* Internal steps ("Completed 2 steps", "Reading the screen") are for developers only
+                      (vedaDebug = 1): users see her reply, not how she got there. */}
+                  {vedaDebugOn() && msg.toolCalls && msg.toolCalls.length > 0 && (msg.complete || !thinking ? (
                     <div className="flex flex-col items-start gap-1" data-veda-steps="done">
                       <button
                         type="button"
@@ -4548,8 +4560,8 @@ export function AgentPanel() {
                     </span>
                   )}
 
-                  {/* Navigation chip */}
-                  {msg.navigated && (
+                  {/* Navigation chip: her reply already says what opened (developers only). */}
+                  {vedaDebugOn() && msg.navigated && (
                     <span className="text-xs rounded-full px-2.5 py-1 flex items-center gap-1 bg-blue-50 border border-blue-200 text-blue-700 dark:bg-blue-950/30 dark:border-blue-800 dark:text-blue-400">
                       <Navigation className="h-2.5 w-2.5" />
                       Opened {msg.navigated.label}
@@ -4674,11 +4686,13 @@ export function AgentPanel() {
 
                   {msg.role === "assistant" && msg.content && (
                     <button
+                      type="button"
                       onClick={() => { cancelSpeech(); void speak(msg.content, undefined, "other", { force: true, messageId: msg.id }); }}
-                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      title="Read aloud"
+                      aria-label="Read this reply aloud"
+                      className="-mt-0.5 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
                     >
-                      <Volume2 className="h-3 w-3" />
-                      Listen
+                      <Volume2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
@@ -4711,7 +4725,7 @@ export function AgentPanel() {
                   <Sparkles className="h-3.5 w-3.5 animate-spin text-white" />
                 </div>
                 <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-muted/40 border border-border/50 text-foreground text-sm">
-                  {stepDone ? (
+                  {stepDone && vedaDebugOn() ? (
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                       <span className="text-xs text-foreground font-medium">{stepDone}</span>
@@ -4892,7 +4906,7 @@ export function AgentPanel() {
             </div>
           </div>
         </div>
-        <p className="text-[10px] text-muted-foreground/60 text-center mt-1.5">
+        <p className="text-[10px] text-slate-500 text-center mt-1.5">
           {assistantName} can make mistakes. Verify important financial info.
         </p>
       </div>
