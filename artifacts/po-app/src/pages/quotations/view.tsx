@@ -425,7 +425,7 @@ export default function QuotationView() {
       <PdfPreviewModal
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        title={`Quotation ${doc.qtNumber}`}
+        title={`Sales Quotation ${doc.qtNumber}`}
         generatePdf={(opts) => generateQuotation_PDF(
           doc,
           selectedCompany,
@@ -438,7 +438,7 @@ export default function QuotationView() {
         )}
         pdfFilename={`${doc.qtNumber}.pdf`}
         defaultEmailTo={(doc as any).customerContactEmail || ""}
-        defaultEmailSubject={`Quotation ${doc.qtNumber}`}
+        defaultEmailSubject={`Sales Quotation ${doc.qtNumber}`}
         defaultEmailBody={`Dear ${doc.customerContact || "Sir/Madam"},\n\nPlease find attached our Quotation ${doc.qtNumber} for your consideration.\n\nDo not hesitate to contact us if you have any questions.\n\nThank you.`}
         docInfo={{
           docType: "Quotation",

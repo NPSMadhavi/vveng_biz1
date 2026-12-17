@@ -1,6 +1,7 @@
 /** Shared Singapore GST classification types (IRAS-aligned). */
 
 export const GST_TREATMENTS = [
+  "none",
   "standard_rated",
   "zero_rated",
   "exempt",

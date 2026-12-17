@@ -138,6 +138,7 @@ export default function PurchaseQuotationView() {
   if (!doc) return <div className="text-center py-20 text-muted-foreground">{isManpower ? "Vendor quotation not found." : "Purchase quotation not found."}</div>;
 
   const canConvert = ["confirmed", "sent"].includes(doc.status);
+  const canConvertToVi = ["confirmed", "sent", "converted_to_po"].includes(doc.status);
 
   const items = (doc.items as any[]) || [];
   const subtotal = Number(doc.subtotal) || 0;
@@ -212,8 +213,8 @@ export default function PurchaseQuotationView() {
             variant="outline"
             className="gap-2 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
             onClick={handleConvertToVendorInvoice}
-            disabled={!!converting || !canConvert}
-            title={!canConvert ? "Confirm the purchase quotation before converting" : undefined}
+            disabled={!!converting || !canConvertToVi}
+            title={!canConvertToVi ? "Confirm the purchase quotation before converting" : undefined}
           >
             {converting === "vendor-invoice" ? <span className="h-4 w-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" /> : <Receipt className="h-4 w-4" />}
             Convert to Vendor Invoice

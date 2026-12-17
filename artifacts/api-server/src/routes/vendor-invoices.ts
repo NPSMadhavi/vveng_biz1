@@ -1,3 +1,4 @@
+import { ensurePaymentLedgerColumns, paymentLedgerForRequest } from "../lib/payment-ledger.js";
 import { Router, type IRouter } from "express";
 import { db, pool, vendorInvoicesTable, vendorPaymentsTable, usersTable } from "@workspace/db";
 import { logAudit } from "../lib/audit.js";
@@ -30,6 +31,7 @@ declare module "express-session" {
 }
 
 const router: IRouter = Router();
+router.use("/vendor-invoices", async (_req, _res, next) => { try { await ensurePaymentLedgerColumns(); next(); } catch (error) { next(error); } });
 
 async function ensureManpowerDetails(): Promise<void> {
   try {
@@ -67,13 +69,16 @@ function calcViLineAmount(
   discount: number,
   hours?: number | string,
   uom?: string,
+  hoursPerWorker = false,
 ): number {
   const hrs = Number(hours) || 0;
   const u = String(uom || "").toLowerCase();
   const hourly = u.startsWith("hour") || u === "hr" || u === "hrs";
   // Prefer hours when billing is Hourly, or hours were entered but billing left blank
   const useHours = hourly || (hrs > 0 && !u);
-  const base = useHours ? (hrs > 0 ? hrs : qty) : qty;
+  const base = hoursPerWorker
+    ? qty * (hours == null || String(hours).trim() === "" ? 1 : hrs)
+    : useHours ? (hrs > 0 ? hrs : qty) : qty;
   return +(base * unitPrice - (base * unitPrice * discount) / 100).toFixed(2);
 }
 
@@ -100,11 +105,12 @@ function normalizeViItems(items: any[]) {
       description: String(it.description || "").trim(),
       qty,
       hours,
+      hoursPerWorker: it.hoursPerWorker === true,
       unitPrice,
       discount,
       uom,
       isFoc: !!it.isFoc,
-      amount: it.type === "section" ? 0 : calcViLineAmount(qty, unitPrice, discount, hours, uom),
+      amount: it.type === "section" || it.isFoc ? 0 : calcViLineAmount(qty, unitPrice, discount, hours, uom, it.hoursPerWorker === true),
       isStockItem: hasStockLink,
       stockItemId: Number.isFinite(stockItemId) && stockItemId > 0 ? stockItemId : undefined,
       warehouseId: Number.isFinite(warehouseId) && warehouseId > 0 ? warehouseId : undefined,
@@ -557,15 +563,17 @@ router.post("/vendor-invoices/:id/payments", async (req, res): Promise<void> => 
   const id = parseInt(req.params.id);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid ID" }); return; }
 
-  const [existing] = await db.select().from(vendorInvoicesTable).where(eq(vendorInvoicesTable.id, id));
+  const [existing] = await db.select().from(vendorInvoicesTable).where(and(eq(vendorInvoicesTable.id, id), eq(vendorInvoicesTable.companyId, req.session.companyId!)));
   if (!existing) { res.status(404).json({ error: "Vendor invoice not found" }); return; }
 
-  const { paymentDate, amount, reference, paymentMethod, notes } = req.body;
+  const { paymentDate, amount, reference, paymentMethod, paymentAccount, notes } = req.body;
   if (!paymentDate) { res.status(400).json({ error: "Payment date is required" }); return; }
   if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
     res.status(400).json({ error: "Valid payment amount is required" }); return;
   }
 
+  const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+  if (!selectedLedger) return;
   const [payment] = await db.insert(vendorPaymentsTable).values({
     companyId,
     vendorInvoiceId: id,
@@ -573,12 +581,13 @@ router.post("/vendor-invoices/:id/payments", async (req, res): Promise<void> => 
     amount: parseFloat(amount).toFixed(2),
     reference: reference || null,
     paymentMethod: paymentMethod || "bank_transfer",
+    paymentAccount: String(selectedLedger.id),
     notes: notes || null,
     createdBy: userId,
   }).returning();
 
   await recalcPI(id, companyId);
-  const [updatedPI] = await db.select().from(vendorInvoicesTable).where(eq(vendorInvoicesTable.id, id));
+  const [updatedPI] = await db.select().from(vendorInvoicesTable).where(and(eq(vendorInvoicesTable.id, id), eq(vendorInvoicesTable.companyId, req.session.companyId!)));
 
   await postPaymentJE(
     {
@@ -607,15 +616,26 @@ router.put("/vendor-invoices/:id/payments/:paymentId", async (req, res): Promise
   const [existing] = await db.select().from(vendorInvoicesTable).where(eq(vendorInvoicesTable.id, id));
   if (!existing) { res.status(404).json({ error: "Vendor invoice not found" }); return; }
 
-  const { paymentDate, amount, reference, paymentMethod, notes } = req.body;
+  const [oldPayment] = await db.select().from(vendorPaymentsTable).where(and(eq(vendorPaymentsTable.id, paymentId), eq(vendorPaymentsTable.vendorInvoiceId, id), eq(vendorPaymentsTable.companyId, req.session.companyId!))).limit(1);
+  if (!oldPayment) { res.status(404).json({ error: "Payment not found" }); return; }
+  const { paymentDate, amount, reference, paymentMethod, paymentAccount, notes } = req.body;
+  const selectedLedger = await paymentLedgerForRequest(res, oldPayment.companyId, paymentMethod ?? oldPayment.paymentMethod, paymentAccount !== undefined ? paymentAccount : oldPayment.paymentAccount);
+  if (!selectedLedger) return;
   const updates: any = { updatedAt: new Date() };
   if (paymentDate !== undefined) updates.paymentDate = paymentDate;
   if (amount !== undefined) updates.amount = parseFloat(amount).toFixed(2);
   if (reference !== undefined) updates.reference = reference || null;
   if (paymentMethod !== undefined) updates.paymentMethod = paymentMethod;
+  updates.paymentAccount = String(selectedLedger.id);
   if (notes !== undefined) updates.notes = notes || null;
 
   await db.update(vendorPaymentsTable).set(updates).where(eq(vendorPaymentsTable.id, paymentId));
+  const [savedPayment] = await db.select().from(vendorPaymentsTable).where(eq(vendorPaymentsTable.id, paymentId));
+  const [sourceInvoice] = await db.select().from(vendorInvoicesTable).where(and(eq(vendorInvoicesTable.id, id), eq(vendorInvoicesTable.companyId, oldPayment.companyId)));
+  if (savedPayment && sourceInvoice) await postPaymentJE({
+    ...savedPayment, currency: sourceInvoice.currency, exchangeRate: (sourceInvoice as any).exchangeRate,
+  }, sourceInvoice.piNumber, sourceInvoice.vendorName, req.session.userId!, req.log);
+
   await recalcPI(id, existing.companyId);
   const [updatedPI] = await db.select().from(vendorInvoicesTable).where(eq(vendorInvoicesTable.id, id));
   logAudit({ req, action: "payment:update", entityType: "vendor_invoice", entityId: id, entityLabel: existing.piNumber, details: { amount: updates.amount, reference: updates.reference } });

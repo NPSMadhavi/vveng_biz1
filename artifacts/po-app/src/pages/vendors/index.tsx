@@ -484,7 +484,7 @@ export default function VendorsPage() {
               </div>
 
               <div className={fieldItemClass}>
-                <Label className={formLabelClass}>Phone Number</Label>
+                <Label className={formLabelClass}>Contact Number</Label>
                 <SingaporePhoneInput
                   value={form.phone || ""}
                   onChange={(digits) => setField("phone", digits)}

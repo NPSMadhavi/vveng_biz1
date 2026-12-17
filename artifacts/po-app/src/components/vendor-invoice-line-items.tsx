@@ -194,7 +194,7 @@ export function VendorInvoiceLineItems({
                   {!manpower && <th className="px-4 py-3 text-left w-36">Item / Part Number</th>}
                   <th className="px-4 py-3 text-left">{manpower ? "Designation" : "Description"}</th>
                   <th className="px-4 py-3 text-right w-20">{manpower ? "Workers" : "Qty"}</th>
-                  {manpower && <th className="px-4 py-3 text-right w-20">Hours</th>}
+                  {manpower && <th className="px-4 py-3 text-right w-28 whitespace-nowrap">No. of Hours</th>}
                   <th className="px-4 py-3 text-center w-28">{manpower ? "Billing" : "UOM"}</th>
                   <th className="px-4 py-3 text-right w-28">{manpower ? "Supplier Rate" : "Unit Price"}</th>
                   <th className="px-4 py-3 text-right w-24">Disc %</th>
@@ -271,7 +271,7 @@ export function VendorInvoiceLineItems({
                     }
 
                     itemNo++;
-                    const amount = calcViLineAmount(item.qty, item.unitPrice, item.discount || 0, !!item.isFoc, item.hours, item.uom);
+                    const amount = calcViLineAmount(item.qty, item.unitPrice, item.discount || 0, !!item.isFoc, item.hours, item.uom, item.hoursPerWorker);
                     return (
                       <Fragment key={rowKey(item, idx)}>
                         {insertBar}

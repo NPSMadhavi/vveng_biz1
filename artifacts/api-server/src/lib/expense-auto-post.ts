@@ -1,3 +1,5 @@
+import { resolvePaymentLedger } from "./payment-ledger.js";
+import { syncPaymentJournal } from "./payment-journal-sync.js";
 /**
  * expense-auto-post.ts
  *
@@ -102,6 +104,8 @@ export async function postExpenseJE(
     description: string;
     category: string;
     accountId?: number | null;
+    paymentAccount?: string | null;
+    paymentMethod?: string | null;
     amount: string | number;
     gstAmount: string | number;
     gstClaimable: boolean;
@@ -116,20 +120,6 @@ export async function postExpenseJE(
 
   const periodCheck = await assertPeriodWritable(expense.companyId, expense.expenseDate);
   if (!periodCheck.ok) throw new Error(periodCheck.error);
-
-  // Idempotency: skip if a JE already exists for this expense
-  const [existing] = await db.select({ id: journalEntriesTable.id })
-    .from(journalEntriesTable)
-    .where(and(
-      eq(journalEntriesTable.companyId, expense.companyId),
-      eq(journalEntriesTable.refType,   "expense"),
-      eq(journalEntriesTable.refId,     expense.id),
-      sql`COALESCE(${journalEntriesTable.isDeleted}, 0) = 0`,
-    ))
-    .limit(1);
-  if (existing) {
-    return existing.id;
-  }
 
   const payrollPayment = isPayrollPayment(expense);
   let fxRate = expense.exchangeRate;
@@ -151,10 +141,7 @@ export async function postExpenseJE(
     CATEGORY_ACCOUNT[expense.category] ??
     (/^\d+$/.test(String(expense.category || "")) ? String(expense.category) : null) ??
     "7200";
-  const creditAcct =
-    (await getAccountByCode(expense.companyId, "1010")) ??
-    (await getAccountByCode(expense.companyId, "1000")) ??
-    (await getAccountByCode(expense.companyId, "1020"));
+  const creditAcct = await resolvePaymentLedger(expense.companyId, expense.paymentMethod, expense.paymentAccount);
   const linkedAcct = expense.accountId
     ? await getAccountById(expense.companyId, Number(expense.accountId))
     : null;
@@ -173,40 +160,35 @@ export async function postExpenseJE(
   const desc = `Expense — ${expense.vendorName} — ${expense.description}`;
 
   try {
-    const [entry] = await db.insert(journalEntriesTable).values({
-      companyId:   expense.companyId,
-      entryDate:   expense.expenseDate,
-      description: desc,
-      refType:     "expense",
-      refId:       expense.id,
-      refNumber:   `EXP-${expense.id}`,
-      status:      "posted",
-      createdBy:   userId,
-    }).returning();
-
+    const entry = { id: 0 };
+    const plannedLines: Array<{ journalEntryId: number; accountId: number; description: string; debit: string; credit: string }> = [];
     if (claimGst && inputTaxAcct) {
       // Split: DR Expense (net) + DR Input Tax (GST) + CR Bank (total)
-      await db.insert(journalLinesTable).values([
+      plannedLines.push(...[
         { journalEntryId: entry.id, accountId: expAcct.id,      description: desc, debit: netAmount.toFixed(2), credit: "0.00"            },
         { journalEntryId: entry.id, accountId: inputTaxAcct.id, description: desc, debit: gstAmount.toFixed(2), credit: "0.00"            },
         { journalEntryId: entry.id, accountId: bankAcct.id,     description: desc, debit: "0.00",               credit: totalPaid.toFixed(2) },
       ]);
     } else {
-      await db.insert(journalLinesTable).values([
+      plannedLines.push(...[
         { journalEntryId: entry.id, accountId: expAcct.id,  description: desc, debit: netAmount.toFixed(2), credit: "0.00"            },
         { journalEntryId: entry.id, accountId: bankAcct.id, description: desc, debit: "0.00",               credit: netAmount.toFixed(2) },
       ]);
     }
 
+    const journalId = await syncPaymentJournal({
+      companyId: expense.companyId, refType: "expense", refId: expense.id, refNumber: `EXP-${expense.id}`,
+      entryDate: expense.expenseDate, description: desc, userId, lines: plannedLines,
+    });
     // Write journalEntryId back so the expense record knows its JE
     await db.update(expensesTable)
-      .set({ journalEntryId: entry.id, updatedAt: new Date() })
+      .set({ journalEntryId: journalId, updatedAt: new Date() })
       .where(eq(expensesTable.id, expense.id));
 
-    return entry.id;
+    return journalId;
   } catch (err) {
     if (log) log.error({ err, expenseId: expense.id }, "expense-auto-post: JE insert failed (non-fatal)");
-    return null;
+    throw err;
   }
 }
 

@@ -47,6 +47,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+const DASHBOARD_REFRESH = {
+  staleTime: 0,
+  refetchOnMount: "always" as const,
+  refetchOnWindowFocus: true,
+  refetchInterval: 15_000,
+  refetchIntervalInBackground: false,
+};
+
 async function fetchJsonList(path: string): Promise<any[]> {
   const res = await fetch(path, { credentials: "include" });
   if (!res.ok) {
@@ -442,6 +450,7 @@ export default function Dashboard() {
 
   const fyQuery = useQuery({
     queryKey: ["financial-years", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: !!companyId,
     queryFn: async () => {
       const res = await fetch("/api/financial-years", { credentials: "include" });
@@ -467,6 +476,7 @@ export default function Dashboard() {
   );
   const openingQuery = useQuery({
     queryKey: ["fy-opening-summary", companyId, selectedFy?.id ?? null],
+    ...DASHBOARD_REFRESH,
     enabled: !!companyId && !!selectedFy?.id,
     queryFn: async () => {
       const res = await fetch(`/api/financial-years/${selectedFy!.id}/opening-summary`, { credentials: "include" });
@@ -506,30 +516,35 @@ export default function Dashboard() {
   const { data: invoices = [] } = useListInvoices({
     query: {
       queryKey: [...getListInvoicesQueryKey(), companyId],
+      ...DASHBOARD_REFRESH,
       enabled: invoicesEnabled,
     },
   });
   const { data: purchaseOrders = [] } = useListPurchaseOrders({
     query: {
       queryKey: [...getListPurchaseOrdersQueryKey(), companyId],
+      ...DASHBOARD_REFRESH,
       enabled: purchaseOrdersEnabled,
     },
   });
   const { data: quotations = [] } = useListQuotations({
     query: {
       queryKey: [...getListQuotationsQueryKey(), companyId],
+      ...DASHBOARD_REFRESH,
       enabled: quotationsEnabled,
     },
   });
   const { data: deliveryOrders = [] } = useListDeliveryOrders({
     query: {
       queryKey: [...getListDeliveryOrdersQueryKey(), companyId],
+      ...DASHBOARD_REFRESH,
       enabled: deliveryOrdersEnabled,
     },
   });
 
   const expensesQuery = useQuery({
     queryKey: ["dashboard-expenses", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: expensesEnabled,
     queryFn: () => fetchJsonList("/api/expenses"),
     retry: false,
@@ -537,6 +552,7 @@ export default function Dashboard() {
   });
   const incomeQuery = useQuery({
     queryKey: ["dashboard-income", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: incomeEnabled,
     queryFn: () => fetchJsonList("/api/income"),
     retry: false,
@@ -544,6 +560,7 @@ export default function Dashboard() {
   });
   const ieDashQuery = useQuery({
     queryKey: ["dashboard-income-expenses", companyId, rangeFromStr, rangeToStr],
+    ...DASHBOARD_REFRESH,
     enabled: ieEnabled,
     queryFn: async () => {
       const qs = new URLSearchParams({ from: rangeFromStr, to: rangeToStr });
@@ -569,18 +586,21 @@ export default function Dashboard() {
   });
   const stockQuery = useQuery({
     queryKey: ["stock-items-dashboard", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: stockEnabled,
     queryFn: () => fetchJsonList("/api/stock-items"),
     retry: false,
   });
   const vendorInvoicesQuery = useQuery({
     queryKey: ["dashboard-vendor-invoices", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: vendorInvoicesEnabled,
     queryFn: () => fetchJsonList("/api/vendor-invoices"),
     retry: false,
   });
   const purchaseQuotationsQuery = useQuery({
     queryKey: ["dashboard-purchase-quotations", companyId],
+    ...DASHBOARD_REFRESH,
     enabled: purchaseQuotationsEnabled,
     queryFn: () => fetchJsonList("/api/purchase-quotations"),
     retry: false,

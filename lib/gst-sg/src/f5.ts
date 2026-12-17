@@ -37,6 +37,7 @@ export function contributeToF5(opts: {
   claimable?: boolean;
 }): F5Contribution {
   const out = emptyF5Contribution();
+  if (opts.gstTreatment === "none") return out;
   const code = (opts.taxCode ||
     taxCodeFromTreatment(opts.gstTreatment, opts.side, {
       claimable: opts.claimable,

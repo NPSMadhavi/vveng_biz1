@@ -2438,7 +2438,8 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                     <Input
                       type="text"
                       inputMode="decimal"
-                      value={selectedPayrollMonth == null ? "" : (actualHours === "" ? String(autoNormalHours) : actualHours)}
+                      value={selectedPayrollMonth == null ? "" : actualHours}
+                      placeholder={selectedPayrollMonth != null && autoNormalHours > 0 ? String(autoNormalHours) : undefined}
                       onChange={(event) => {
                         const value = event.target.value;
                         if (value === "" || /^\d*\.?\d*$/.test(value)) setActualHours(value);

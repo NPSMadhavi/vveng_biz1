@@ -291,13 +291,23 @@ body {
 .emp-table td.val.ic-value { font-size: 8.5pt; word-break: break-all; }
 .emp-uline td.val { border-bottom: var(--b); }
 
-.cell-paydate {
-  padding: 6pt 8pt;
+.cell-paydate-cpf {
+  padding: 0;
+  vertical-align: top;
+}
+.paydate-box {
+  padding: 3.5pt 8pt;
   font-weight: bold;
   font-size: 10.5pt;
-  vertical-align: top;
-  border-bottom: none; /* no line above CPF Deduction */
+  border-bottom: var(--b);
 }
+.cpf-box {
+  padding: 78pt 8pt 8pt;
+  vertical-align: top;
+  line-height: 1.65;
+}
+.cpf-title { font-weight: bold; margin: 0 0 18pt; }
+.cpf-line { margin: 0; }
 
 /* Payment (left 60%) spans CPF + Other rows — large gap before Overtime */
 .cell-payment {
@@ -320,55 +330,29 @@ body {
 .pay-title td { padding-bottom: 10pt; }
 .pay-gap td { height: 78pt; padding: 0; line-height: 0; font-size: 0; }
 
-/* CPF Deduction — no horizontal line above (merged with Salary Pay Date) */
-.cell-cpf {
-  padding: 8pt;
-  height: 174pt;
-  vertical-align: top;
-  line-height: 1.65;
-  border-top: none;
-}
-.cpf-title { margin: 0 0 28pt; }
-.cpf-line { margin: 0; }
-
 .cell-other {
   padding: 5pt 8pt;
   height: 22pt;
   vertical-align: middle;
 }
 
-/* Gross pay — no line below (merged with Employee CPF / Net Pay) */
-.cell-gross {
-  padding: 5pt 8pt;
-  height: 20pt;
-  vertical-align: middle;
-  border-bottom: none;
+.cell-summary {
+  padding: 5pt 8pt 12pt;
+  height: 78pt;
+  vertical-align: top;
 }
-.cell-gross .sum { width: 100%; border-collapse: collapse; }
-.cell-gross .sum td { border: none; padding: 0; font-size: 10.5pt; font-weight: bold; }
-.cell-gross .sum .amt { text-align: right; width: 54pt; }
-
-/* Monthly Gross — no line below (merged with empty cell) */
-.cell-monthly {
+.cell-summary .sum { width: 100%; border-collapse: collapse; }
+.cell-summary .sum td { border: none; padding: 2pt 0; font-size: 10.5pt; }
+.cell-summary .sum .amt { text-align: right; width: 54pt; }
+.cell-summary .sum .gross-row td { font-weight: bold; padding-bottom: 6pt; }
+.cell-summary .sum .net-row td { padding-top: 14pt; font-weight: bold; font-size: 11pt; }
+.cell-monthly-summary {
   padding: 5pt 8pt;
-  height: 20pt;
-  vertical-align: middle;
+  height: 78pt;
+  vertical-align: top;
   font-weight: bold;
   white-space: nowrap;
-  border-bottom: none;
 }
-
-.cell-net {
-  padding: 5pt 8pt 12pt;
-  height: 58pt;
-  vertical-align: top;
-  border-top: none;
-}
-.cell-net .sum { width: 100%; border-collapse: collapse; }
-.cell-net .sum td { border: none; padding: 2pt 0; font-size: 10.5pt; }
-.cell-net .sum .amt { text-align: right; width: 54pt; }
-.cell-net .sum .net-row td { padding-top: 14pt; font-weight: bold; font-size: 11pt; }
-.cell-net-empty { border-top: none; padding: 0; }
 
 .row-sig td {
   height: 72pt;
@@ -469,7 +453,14 @@ body {
           </tr>
         </table>
       </td>
-      <td class="cell-paydate">Salary Pay Date : ${escapeHtml(salaryPayDate)}</td>
+      <td rowspan="2" class="cell-paydate-cpf">
+        <div class="paydate-box">Salary Pay Date : ${escapeHtml(salaryPayDate)}</div>
+        <div class="cpf-box">
+          <div class="cpf-title">CPF Deduction :</div>
+          <p class="cpf-line">Employee CPF = SGD ${formatAmount(data.employeeCpf)}</p>
+          <p class="cpf-line">Employer CPF = SGD ${formatAmount(data.employerCpf)}</p>
+        </div>
+      </td>
     </tr>
 
     <tr>
@@ -499,11 +490,6 @@ body {
           </tr>
         </table>
       </td>
-      <td class="cell-cpf">
-        <div class="cpf-title">CPF Deduction :</div>
-        <p class="cpf-line">Employee CPF = SGD ${formatAmount(data.employeeCpf)}</p>
-        <p class="cpf-line">Employer CPF = SGD ${formatAmount(data.employerCpf)}</p>
-      </td>
     </tr>
 
     <tr>
@@ -511,18 +497,12 @@ body {
     </tr>
 
     <tr>
-      <td colspan="2" class="cell-gross">
-        <table class="sum"><tr>
-          <td>Gross pay</td>
-          <td class="amt">${formatAmount(data.grossPay)}</td>
-        </tr></table>
-      </td>
-      <td class="cell-monthly">Monthly Gross : SGD ${formatAmount(data.grossPay)}</td>
-    </tr>
-
-    <tr>
-      <td colspan="2" class="cell-net">
+      <td colspan="2" class="cell-summary">
         <table class="sum">
+          <tr class="gross-row">
+            <td>Gross pay</td>
+            <td class="amt">${formatAmount(data.grossPay)}</td>
+          </tr>
           <tr>
             <td>Employee CPF</td>
             <td class="amt">${formatAmount(data.employeeCpf)}</td>
@@ -533,7 +513,7 @@ body {
           </tr>
         </table>
       </td>
-      <td class="cell-net-empty"></td>
+      <td class="cell-monthly-summary">Monthly Gross : SGD ${formatAmount(data.grossPay)}</td>
     </tr>
 
     <tr class="row-sig">

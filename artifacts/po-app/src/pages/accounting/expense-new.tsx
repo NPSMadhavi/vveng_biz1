@@ -279,6 +279,7 @@ export default function ExpenseNew() {
     try {
       const payload = {
         ...data,
+        paymentAccount: selectedBank || null,
         amount: netValue.toFixed(2),
         gstAmount: gstValue ? gstValue.toFixed(2) : "",
         accountId: data.accountId,

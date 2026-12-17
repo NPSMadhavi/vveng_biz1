@@ -633,12 +633,12 @@ export function taxCodeFromTreatment(
   if (side === "supply") {
     if (t === "zero_rated") return "ZR";
     if (t === "exempt") return "ES33";
-    if (t === "out_of_scope") return "OS";
+    if (t === "none" || t === "out_of_scope") return "OS";
     return "SR";
   }
   if (t === "zero_rated") return "ZP";
   if (t === "exempt") return "EP";
-  if (t === "out_of_scope") return "OP";
+  if (t === "none" || t === "out_of_scope") return "OP";
   if (opts?.claimable === false || !(opts?.gstAmount && opts.gstAmount > 0)) return "NR";
   return "TX7";
 }

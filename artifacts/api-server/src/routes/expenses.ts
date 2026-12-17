@@ -1,3 +1,4 @@
+import { paymentLedgerForRequest } from "../lib/payment-ledger.js";
 import { Router, type IRouter } from "express";
 import { db, companyDbContext, pool, expensesTable, companiesTable } from "@workspace/db";
 import { eq, and, desc, sql } from "drizzle-orm";
@@ -16,6 +17,7 @@ const expensesSchemaHealed = new WeakSet<object>();
 /** Ensure expenses table exists and has all columns on the active company pool. */
 export async function ensureExpensesSchema(): Promise<void> {
   const currentPool: any = companyDbContext.getStore() ?? pool;
+  await currentPool.query(`ALTER TABLE IF EXISTS expenses ADD COLUMN IF NOT EXISTS payment_account text`);
   if (currentPool && expensesSchemaHealed.has(currentPool)) return;
 
   await currentPool.query(`
@@ -34,6 +36,7 @@ export async function ensureExpensesSchema(): Promise<void> {
       deductible_pct  integer NOT NULL DEFAULT 100,
       currency        text NOT NULL DEFAULT 'SGD',
       payment_method  text DEFAULT 'bank_transfer',
+      payment_account text,
       receipt_data    text,
       receipt_mime_type text,
       vendor_id       integer,
@@ -152,7 +155,7 @@ router.post("/expenses", async (req, res): Promise<void> => {
     const {
       expenseDate, vendorName, description, category, accountId,
       amount, gstTreatment, gstAmount, gstClaimable, isDeductible, deductiblePct,
-      currency, paymentMethod, receiptData, receiptMimeType,
+      currency, paymentMethod, paymentAccount, receiptData, receiptMimeType,
       vendorId, projectId, voucherId, notes, status,
     } = req.body;
 
@@ -167,6 +170,9 @@ router.post("/expenses", async (req, res): Promise<void> => {
     }
     if (!amount || isNaN(parseFloat(amount))) { res.status(400).json({ error: "Amount is required" }); return; }
 
+
+    const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+    if (!selectedLedger) return;
     const [created] = await db.insert(expensesTable).values({
       companyId,
       expenseDate,
@@ -176,12 +182,13 @@ router.post("/expenses", async (req, res): Promise<void> => {
       accountId: Number.isFinite(parsedAccountId) ? parsedAccountId : null,
       amount: parseFloat(amount).toFixed(2),
       gstTreatment: gstTreatment || "standard_rated",
-      gstAmount: parseFloat(gstAmount ?? 0).toFixed(2),
-      gstClaimable: !!gstClaimable,
+      gstAmount: gstTreatment === "none" ? "0.00" : parseFloat(gstAmount ?? 0).toFixed(2),
+      gstClaimable: gstTreatment === "none" ? false : !!gstClaimable,
       isDeductible: isDeductible !== false,
       deductiblePct: deductiblePct ?? 100,
       currency: currency || "SGD",
       paymentMethod: paymentMethod || "bank_transfer",
+      paymentAccount: String(selectedLedger.id),
       receiptData: receiptData || null,
       receiptMimeType: receiptMimeType || null,
       vendorId: vendorId ? parseInt(vendorId) : null,
@@ -224,7 +231,7 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
     const {
       expenseDate, vendorName, description, category, accountId,
       amount, gstTreatment, gstAmount, gstClaimable, isDeductible, deductiblePct,
-      currency, paymentMethod, receiptData, receiptMimeType,
+      currency, paymentMethod, paymentAccount, receiptData, receiptMimeType,
       vendorId, projectId, voucherId, notes, status,
     } = req.body;
 
@@ -233,7 +240,10 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
       if (!nextPeriod.ok) { res.status(nextPeriod.status).json({ error: nextPeriod.error }); return; }
     }
 
+  const selectedLedger = await paymentLedgerForRequest(res, existing.companyId, paymentMethod ?? existing.paymentMethod, paymentAccount !== undefined ? paymentAccount : existing.paymentAccount);
+  if (!selectedLedger) return;
     const updateData: any = { updatedAt: new Date() };
+  updateData.paymentAccount = String(selectedLedger.id);
     if (expenseDate !== undefined) updateData.expenseDate = expenseDate;
     if (vendorName !== undefined) updateData.vendorName = vendorName.trim();
     if (description !== undefined) updateData.description = description.trim();
@@ -258,9 +268,14 @@ router.put("/expenses/:id", async (req, res): Promise<void> => {
     if (notes !== undefined) updateData.notes = notes || null;
     if (status !== undefined) updateData.status = status;
 
-    const [updated] = await db.update(expensesTable).set(updateData)
+    if ((gstTreatment ?? existing.gstTreatment) === "none") {
+    updateData.gstAmount = "0.00";
+    updateData.gstClaimable = false;
+  }
+  const [updated] = await db.update(expensesTable).set(updateData)
       .where(eq(expensesTable.id, id)).returning();
 
+  if (updated.status === "confirmed") await postExpenseJE(updated, req.session.userId!, req.log);
     logAudit({ req, action: "update", entityType: "expense", entityId: id, entityLabel: updated.vendorName });
     res.json({ ...updated, receiptData: undefined });
   } catch (err) {

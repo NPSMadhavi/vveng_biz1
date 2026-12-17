@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyTransaction } from "./classify";
+import { classifyTransaction, taxCodeFromTreatment } from "./classify";
 import { contributeToF5, finalizeF5Boxes } from "./f5";
 
 describe("Singapore GST classification scenarios", () => {
@@ -155,5 +155,17 @@ describe("Singapore GST classification scenarios", () => {
     });
     assert.equal(r.overrideApplied, true);
     assert.ok(r.reviewFlags.includes("override_missing_reason"));
+  });
+});
+
+
+describe("Explicit None GST treatment", () => {
+  it("never defaults None to standard tax or contributes stale GST to F5", () => {
+    assert.equal(taxCodeFromTreatment("none", "supply"), "OS");
+    assert.equal(taxCodeFromTreatment("none", "purchase", { gstAmount: 9, claimable: true }), "OP");
+    for (const side of ["supply", "purchase"] as const) {
+      const contribution = contributeToF5({ side, gstTreatment: "none", taxCode: side === "supply" ? "SR" : "TX7", netSgd: 100, gstSgd: 9, claimable: true });
+      assert.ok(Object.values(contribution).every((amount) => amount === 0));
+    }
   });
 });

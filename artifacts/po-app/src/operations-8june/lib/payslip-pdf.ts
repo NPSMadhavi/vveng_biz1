@@ -91,7 +91,7 @@ function setTimes(doc: jsPDF, style: "normal" | "bold" = "normal", size = 10.5) 
 
 function drawBox(doc: jsPDF, x: number, y: number, w: number, h: number) {
   doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.4);
+  doc.setLineWidth(0.55);
   doc.setFillColor(255, 255, 255);
   doc.rect(x, y, w, h, "FD");
 }
@@ -160,6 +160,7 @@ export async function generatePayslip_PDF(
   // Header: PAYSLIP | month + period (one cell, no middle vertical line)
   const headerH = 8;
   drawBox(doc, tableX, y, tableW, headerH);
+  doc.setLineWidth(0.55);
   doc.line(x2, y, x2, y + headerH);
   setTimes(doc, "bold", 12);
   doc.text("PAYSLIP", tableX + 2.5, y + 5.5);
@@ -179,12 +180,16 @@ export async function generatePayslip_PDF(
   const labelW = col12 * 0.36;
   const valueW = col12 - labelW - 4;
   let empInner = 4;
+  let firstRowH = 7.3;
   setTimes(doc, "normal", 10.5);
-  for (const row of empRows) {
+  empRows.forEach((row, idx) => {
     const lines = doc.splitTextToSize(row.value || " ", valueW) as string[];
-    empInner += Math.max(5.8, lines.length * 4.8);
-  }
+    const rh = Math.max(5.8, lines.length * 4.8);
+    if (idx === 0) firstRowH = rh + 1.5;
+    empInner += rh;
+  });
   const empH = Math.max(32, empInner);
+  const payDateH = firstRowH;
 
   // Heights from reference PDF (pt→mm)
   const cpfH = 61.4; // 174pt
@@ -193,9 +198,11 @@ export async function generatePayslip_PDF(
   const grossH = 7.1; // 20pt
   const netH = 20.5; // 58pt
 
-  // Left: employee box; Right: Salary Pay Date + CPF merged (no line above CPF)
+  // Left: employee box; Right: Salary Pay Date box + CPF Deduction box below it
   drawBox(doc, tableX, y, col12, empH);
-  drawBox(doc, x3, y, col3, empH + cpfH);
+  drawBox(doc, x3, y, col3, payDateH);
+  drawBox(doc, x3, y + payDateH, col3, empH - payDateH + cpfH);
+  doc.setLineWidth(0.55);
   doc.line(tableX + labelW, y, tableX + labelW, y + empH);
 
   let rowY = y + 5.5;
@@ -207,7 +214,7 @@ export async function generatePayslip_PDF(
     doc.text(lines, tableX + labelW + 2.5, rowY);
     const rowH = Math.max(5.8, lines.length * 4.8);
     if (row.underline) {
-      doc.setLineWidth(0.4);
+      doc.setLineWidth(0.55);
       doc.line(tableX + labelW, rowY + 1.8, tableX + col12, rowY + 1.8);
     }
     rowY += rowH;
@@ -245,10 +252,11 @@ export async function generatePayslip_PDF(
   doc.text("Allowance", tableX + 2.5, allowY);
   doc.text(money(allowanceDisplay), tableX + col12 - 2.5, allowY, { align: "right" });
 
-  // CPF Deduction inside merged Salary Pay Date cell (no line above)
+  // CPF Deduction inside box below Salary Pay Date
   const cpfTop = y + empH;
-  setTimes(doc, "normal", 10.5);
+  setTimes(doc, "bold", 10.5);
   doc.text("CPF Deduction :", x3 + 2.5, cpfTop + 6);
+  setTimes(doc, "normal", 10.5);
   doc.text(`Employee CPF = SGD ${money(data.employeeCpf)}`, x3 + 2.5, cpfTop + 22);
   doc.text(`Employer CPF = SGD ${money(data.employerCpf)}`, x3 + 2.5, cpfTop + 28.2);
 
@@ -282,9 +290,9 @@ export async function generatePayslip_PDF(
   doc.text("Employee", tableX + 2.5, y + sigH - 4, { align: "left" });
 
   const lineY = y + sigH - 10;
-  doc.setLineWidth(0.4);
-  doc.line(x2 + 1.5, lineY, x2 + col2 - 1.5, lineY);
-  doc.line(x3 + 1.5, lineY, x3 + col3 - 1.5, lineY);
+  doc.setLineWidth(0.55);
+  doc.line(x2, lineY, x2 + col2, lineY);
+  doc.line(x3, lineY, x3 + col3, lineY);
 
   setTimes(doc, "bold", 10.5);
   const empSigSize = fitText(doc, employeeName, col2 - 5, 10.5, 7);

@@ -1044,7 +1044,6 @@ export default function EmployeeForm({
       "Joining Date": joinDateStr,
       "Email": email,
       "Contact Number": phone,
-      "Phone Number": phone,
     };
 
     const sigFieldMap = {
@@ -1425,7 +1424,7 @@ export default function EmployeeForm({
                 )} />
                   <FormField control={form.control} name="phone" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className={formLabelClass}>Phone Number <span className="text-[#DC2626]">*</span></FormLabel>
+                      <FormLabel className={formLabelClass}>Contact Number <span className="text-[#DC2626]">*</span></FormLabel>
                       <FormControl>
                         <SingaporePhoneInput
                           value={field.value || ""}
@@ -1904,52 +1903,79 @@ export default function EmployeeForm({
           </section>
 
           <Dialog open={historyViewOpen} onOpenChange={setHistoryViewOpen}>
-            <DialogContent className="sm:max-w-[720px]">
-              <DialogHeader>
-                <DialogTitle>Customer Assignment History</DialogTitle>
-              </DialogHeader>
-              <div className="max-h-[60vh] overflow-y-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b bg-slate-50 text-left text-slate-600">
-                      <th className="py-2 px-3 font-medium">Customer Name</th>
-                      <th className="py-2 px-3 font-medium">Supervisor</th>
-                      <th className="py-2 px-3 font-medium">Site Location</th>
-                      <th className="py-2 px-3 font-medium">Work From Date</th>
-                      <th className="py-2 px-3 font-medium">To Date</th>
-                      <th className="py-2 px-3 font-medium">Close Date</th>
-                      <th className="py-2 px-3 font-medium">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {customerAssignments.map((a: any) => (
-                      <tr key={a.id} className="border-b last:border-0 hover:bg-slate-50/60">
-                        <td className="py-2 px-3 font-medium text-slate-900">{a.customerName || "—"}</td>
-                        <td className="py-2 px-3 text-slate-700">{a.supervisorName || "—"}</td>
-                        <td className="py-2 px-3 text-slate-700">{a.siteLocation || a.worksiteName || "—"}</td>
-                        <td className="py-2 px-3 text-slate-700">{a.fromDate || "—"}</td>
-                        <td className="py-2 px-3 text-slate-700">{a.toDate || "—"}</td>
-                        <td className="py-2 px-3 text-slate-700">
-                          {a.closedAt ? format(new Date(a.closedAt), "yyyy-MM-dd") : "—"}
-                        </td>
-                        <td className="py-2 px-3">
-                          <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                              a.status === "active"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-slate-100 text-slate-600 border border-slate-200"
-                            }`}
-                          >
-                            {a.status === "active" ? "Active" : "Closed"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <DialogContent className={cn(assignModalShellClass, "w-[95vw] max-w-[880px] sm:max-w-[880px]")}>
+              <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+                <div
+                  className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                  aria-hidden
+                />
+                <DialogHeader className="relative space-y-0 text-left">
+                  <div className="flex items-start gap-3 pr-10">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                      <MapPin className="h-5 w-5" strokeWidth={2.1} />
+                    </span>
+                    <div className="min-w-0 pt-0.5">
+                      <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                        Customer Assignment History
+                      </DialogTitle>
+                      <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                        Current and past customer site assignments ({customerAssignments.length})
+                      </DialogDescription>
+                    </div>
+                  </div>
+                </DialogHeader>
               </div>
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setHistoryViewOpen(false)}>
+
+              <div className="min-w-0 px-6 py-5">
+                <div className="max-h-[55vh] w-full overflow-x-auto overflow-y-auto rounded-xl border border-[#E5E7EB]">
+                  <table className="w-full border-collapse text-left font-['Inter',sans-serif]">
+                    <thead>
+                      <tr className="border-b border-[#E5E7EB] bg-[#F8FAFC] text-[13px] font-semibold text-[#334155]">
+                        <th className="whitespace-nowrap px-3.5 py-3">Customer Name</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">Supervisor</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">Site Location</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">Work From Date</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">To Date</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">Close Date</th>
+                        <th className="whitespace-nowrap px-3.5 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF2F7] text-[14px] text-[#334155]">
+                      {customerAssignments.map((a: any) => (
+                        <tr key={a.id} className="transition-colors hover:bg-[#F8FBFF]">
+                          <td className="px-3.5 py-3 font-semibold text-[#0F172A]">{a.customerName || "—"}</td>
+                          <td className="px-3.5 py-3">{a.supervisorName || "—"}</td>
+                          <td className="px-3.5 py-3">{a.siteLocation || a.worksiteName || "—"}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 tabular-nums">{a.fromDate || "—"}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 tabular-nums">{a.toDate || "—"}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 tabular-nums">
+                            {a.closedAt ? format(new Date(a.closedAt), "yyyy-MM-dd") : "—"}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                                a.status === "active"
+                                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                                  : "border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]"
+                              }`}
+                            >
+                              {a.status === "active" ? "Active" : "Closed"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <DialogFooter className="border-t border-[#EEF2F7] bg-[#FAFBFD] px-6 py-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                  onClick={() => setHistoryViewOpen(false)}
+                >
                   Close
                 </Button>
               </DialogFooter>
@@ -2284,25 +2310,26 @@ export default function EmployeeForm({
                   <MapPin className="h-5 w-5 text-[#2B7BE8]" />
                   <h3 className="text-base font-semibold text-[#0F172A]">Assign Customers</h3>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={openAssignCustomerDialog}
-                  className="h-11 w-full justify-start rounded-xl border-[#BFDBFE] bg-[#EFF6FF] px-3 font-semibold text-[#2B7BE8] hover:bg-[#DBEAFE]"
-                >
-                  {activeAssignment ? "Manage Customer Assignment" : "Assigned to Customer"}
-                </Button>
-                {customerAssignments.length > 0 && (
+                <div className="flex items-center gap-2.5">
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-[#2B7BE8] hover:bg-blue-50 hover:text-[#1D4ED8]"
-                    onClick={() => setHistoryViewOpen(true)}
+                    variant="outline"
+                    onClick={openAssignCustomerDialog}
+                    className="h-11 flex-1 justify-start rounded-xl border-[#BFDBFE] bg-[#EFF6FF] px-3 font-semibold text-[#2B7BE8] hover:bg-[#DBEAFE]"
                   >
-                    History View ({customerAssignments.length})
+                    {activeAssignment ? "Manage Customer Assignment" : "Assigned to Customer"}
                   </Button>
-                )}
+                  {customerAssignments.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-11 shrink-0 rounded-xl border-[#E2E8F0] bg-white px-3.5 text-sm font-semibold text-[#2B7BE8] hover:border-[#BFDBFE] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                      onClick={() => setHistoryViewOpen(true)}
+                    >
+                      History View ({customerAssignments.length})
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </section>

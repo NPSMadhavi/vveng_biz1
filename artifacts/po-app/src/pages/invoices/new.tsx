@@ -99,7 +99,7 @@ const schema = z.object({
   customerNote: z.string().optional(),
   currency: z.string().default("SGD"),
   tax: z.coerce.number().min(0).max(100).default(9),
-  gstTreatment: z.enum(["standard_rated", "zero_rated", "exempt", "out_of_scope"]).default("standard_rated"),
+  gstTreatment: z.enum(["none", "standard_rated", "zero_rated", "exempt", "out_of_scope"]).default("standard_rated"),
   gstInclusive: z.boolean().default(false),
   discountAmount: z.coerce.number().min(0).default(0),
   isPrivate: z.boolean().default(false),
@@ -1258,6 +1258,7 @@ export default function InvoiceNew() {
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
+                        <SelectItem value="none">None</SelectItem>
                         <SelectItem value="standard_rated">Standard Rate (SR 9%)</SelectItem>
                         <SelectItem value="zero_rated">Zero-Rated (ZR 0%)</SelectItem>
                         <SelectItem value="exempt">Exempt (ES)</SelectItem>

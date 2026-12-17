@@ -36,6 +36,7 @@ export const expensesTable = pgTable("expenses", {
   isDeductible: boolean("is_deductible").notNull().default(true),
   deductiblePct: integer("deductible_pct").notNull().default(100),
   currency: text("currency").notNull().default("SGD"),
+  paymentAccount: text("payment_account"),
   paymentMethod: text("payment_method").default("bank_transfer"),
   receiptData: text("receipt_data"),
   receiptMimeType: text("receipt_mime_type"),

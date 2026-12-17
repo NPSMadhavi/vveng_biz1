@@ -718,7 +718,7 @@ export default function PurchaseOrderEdit() {
                 <CardTitle className="text-lg">Order Logistics</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <FormField
  control={form.control}
  name="customerId"
@@ -778,23 +778,6 @@ export default function PurchaseOrderEdit() {
                           onSelect={(pqNumber) => {
                             void loadPurchaseQuotationByRef(pqNumber);
                           }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
- control={form.control}
- name="deliveryAddress"
- render={({ field }) => (
-                    <FormItem className="min-w-0">
-                      <FormLabel className="text-[17px] font-semibold text-[#334155]">Delivery Address</FormLabel>
-                      <FormControl>
-                        <Input
-                          className="h-11"
-                          value={String(field.value || "").replace(/\s*\n+\s*/g, ", ")}
-                          onChange={(e) => field.onChange(e.target.value)}
                         />
                       </FormControl>
                       <FormMessage />

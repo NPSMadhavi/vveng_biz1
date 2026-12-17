@@ -138,3 +138,12 @@ describe("GST F5 supporting-details visibility", () => {
     assert.equal(shouldShowVendorInvoiceInGstF5({ vendorName: "OS", gstAmount: 0, gstTreatment: "out_of_scope" }), false);
   });
 });
+
+
+it("None overrides stale GST codes, amounts, and automatic category classification", () => {
+  assert.equal(evaluateBox5Purchase({ gstTreatment: "none", ledgerName: "Office rent", gstAmount: 9 }).decision, "exclude");
+  assert.equal(shouldShowExpenseInGstF5({ gstTreatment: "none", description: "International freight", gstAmount: 9 }), false);
+  assert.equal(shouldShowIncomeInGstF5({ gstTreatment: "none", category: "interest_income", gstAmount: 9 }), false);
+  assert.equal(shouldShowSalesInvoiceInGstF5({ gstTreatment: "none", gstTaxCode: "ZR", gstAmount: 9 }), false);
+  assert.equal(shouldShowVendorInvoiceInGstF5({ gstTreatment: "none", description: "Office rent", gstAmount: 9 }), false);
+});

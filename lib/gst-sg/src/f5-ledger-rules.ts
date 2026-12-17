@@ -151,7 +151,7 @@ export function evaluateBox5Purchase(opts: {
     }
   }
 
-  if (treatment === "exempt" || treatment === "out_of_scope") {
+  if (treatment === "none" || treatment === "exempt" || treatment === "out_of_scope") {
     return {
       decision: "exclude",
       reason: `GST treatment ${treatment} — not a taxable purchase for Box 5`,
@@ -286,6 +286,7 @@ export function shouldShowIncomeInGstF5(opts: {
 }): boolean {
   const gst = Number(opts.gstAmount) || 0;
   const treatment = (opts.gstTreatment || "").toLowerCase();
+  if (treatment === "none") return false;
   if (gst > 0) return true;
   if (treatment === "zero_rated" || treatment === "exempt") return true;
   if (isExemptSupplyText(opts.category, opts.description)) return true;
@@ -305,6 +306,7 @@ export function shouldShowSalesInvoiceInGstF5(opts: {
 }): boolean {
   const gst = Number(opts.gstAmount) || 0;
   const treatment = (opts.gstTreatment || "").toLowerCase();
+  if (treatment === "none") return false;
   const code = (opts.gstTaxCode || "").toUpperCase();
   if (gst > 0) return true;
   if (treatment === "zero_rated" || treatment === "exempt") return true;
@@ -322,7 +324,7 @@ export function shouldShowVendorInvoiceInGstF5(opts: {
   gstAmount?: number;
 }): boolean {
   const treatment = (opts.gstTreatment || "standard_rated").toLowerCase();
-  if (treatment === "exempt" || treatment === "out_of_scope") return false;
+  if (treatment === "none" || treatment === "exempt" || treatment === "out_of_scope") return false;
   const gst = Number(opts.gstAmount) || 0;
   const rule = evaluateBox5Purchase({
     description: `${opts.vendorName || ""} ${opts.description || ""}`.trim(),

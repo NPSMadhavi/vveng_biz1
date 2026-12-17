@@ -1,3 +1,6 @@
+import { WalletCards } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { PaymentDialogContent, paymentPrimaryButtonClass, paymentPrimaryButtonStyle } from "@/components/payment-dialog";
 import { useDocNav } from "@/lib/doc-nav";
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
@@ -134,7 +137,7 @@ export default function VendorInvoiceView() {
           paymentDate: payDate,
           amount: parseFloat(payAmount),
           reference: payRef || null,
-          paymentMethod: payMethod,
+          paymentMethod: payMethod, paymentAccount: payBank || null,
           notes: payNotes || null,
         }),
       });
@@ -173,6 +176,7 @@ export default function VendorInvoiceView() {
     setEpDate(p.paymentDate ? p.paymentDate.split("T")[0] : new Date().toISOString().split("T")[0]);
     setEpAmount(String(p.amount ?? ""));
     setEpMethod(p.paymentMethod || "bank_transfer");
+    setEpBank(p.paymentAccount || "");
     setEpRef(p.reference || "");
     setEpNotes(p.notes || "");
     setEditPaymentOpen(true);
@@ -192,7 +196,7 @@ export default function VendorInvoiceView() {
           paymentDate: epDate,
           amount: parseFloat(epAmount),
           reference: epRef || null,
-          paymentMethod: epMethod,
+          paymentMethod: epMethod, paymentAccount: epBank || null,
           notes: epNotes || null,
         }),
       });
@@ -243,7 +247,7 @@ export default function VendorInvoiceView() {
   const showManpowerCols = isManpower || !!pi.manpowerDetails || lineItems.some((it: any) => it.type !== "section" && it.hours != null && String(it.hours).trim() !== "");
   const hasLineItems = lineItems.some((it) => {
     if (it.type === "section") return false;
-    const amt = calcViLineAmount(Number(it.qty) || 0, Number(it.unitPrice) || 0, Number(it.discount) || 0, !!it.isFoc, it.hours, it.uom);
+    const amt = calcViLineAmount(Number(it.qty) || 0, Number(it.unitPrice) || 0, Number(it.discount) || 0, !!it.isFoc, it.hours, it.uom, it.hoursPerWorker);
     return amt > 0 || Number(it.qty) > 0 || Number(it.unitPrice) > 0 || (it.hours != null && String(it.hours).trim() !== "");
   });
   const hasPartNo = !showManpowerCols && lineItems.some((it) => it.partNumber);
@@ -277,9 +281,9 @@ export default function VendorInvoiceView() {
             Edit
           </Button>
           {pi.status !== "paid" && (
-            <Button onClick={() => setPaymentOpen(true)} className="gap-2">
-              <Plus className="h-4 w-4" />
-              Record Payment
+            <Button onClick={() => setPaymentOpen(true)} className={cn("gap-2", paymentPrimaryButtonClass)} style={paymentPrimaryButtonStyle}>
+              <WalletCards className="h-4 w-4" />
+              Payment Record
             </Button>
           )}
           {canManage && (
@@ -367,7 +371,7 @@ export default function VendorInvoiceView() {
                 </>
               )}
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">PI Total</span>
+                <span className="text-muted-foreground">Invoice Total</span>
                 <span className="font-semibold">{formatCurrency(pi.totalAmount, pi.currency)}</span>
               </div>
               <div className="flex justify-between text-sm">
@@ -410,7 +414,7 @@ export default function VendorInvoiceView() {
                     {hasPartNo && <th className="px-6 py-3 font-medium whitespace-nowrap">Part No.</th>}
                     <th className="px-6 py-3 font-medium">{showManpowerCols ? "Designation" : "Description"}</th>
                     <th className="px-6 py-3 font-medium text-center whitespace-nowrap">{showManpowerCols ? "Workers" : "Qty"}</th>
-                    {showManpowerCols && <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Hours</th>}
+                    {showManpowerCols && <th className="px-6 py-3 font-medium text-right whitespace-nowrap">No. of Hours</th>}
                     {showManpowerCols && <th className="px-6 py-3 font-medium text-center whitespace-nowrap">Billing</th>}
                     <th className="px-6 py-3 font-medium text-right whitespace-nowrap">{showManpowerCols ? "Supplier Rate" : "Unit Price"}</th>
                     <th className="px-6 py-3 font-medium text-right whitespace-nowrap">Disc %</th>
@@ -432,7 +436,7 @@ export default function VendorInvoiceView() {
                     }
                     let lineNum = 0;
                     lineItems.slice(0, idx + 1).forEach((i: any) => { if (i.type !== "section") lineNum++; });
-                    const lineAmount = calcViLineAmount(Number(item.qty) || 0, Number(item.unitPrice) || 0, Number(item.discount) || 0, !!item.isFoc, item.hours, item.uom);
+                    const lineAmount = calcViLineAmount(Number(item.qty) || 0, Number(item.unitPrice) || 0, Number(item.discount) || 0, !!item.isFoc, item.hours, item.uom, item.hoursPerWorker);
                     return (
                       <tr key={idx} className="bg-card">
                         <td className="px-6 py-4 text-center text-muted-foreground align-top">{lineNum}</td>
@@ -604,7 +608,7 @@ export default function VendorInvoiceView() {
       </Card>
 
       <Dialog open={editPaymentOpen} onOpenChange={setEditPaymentOpen}>
-        <DialogContent className="max-w-md">
+        <PaymentDialogContent>
           <DialogHeader>
             <DialogTitle>Edit Payment</DialogTitle>
           </DialogHeader>
@@ -639,18 +643,18 @@ export default function VendorInvoiceView() {
             <Button variant="outline" onClick={() => setEditPaymentOpen(false)}>Cancel</Button>
             <Button onClick={handleEditPaymentSave} disabled={epSaving}>{epSaving ? "Saving..." : "Save Changes"}</Button>
           </DialogFooter>
-        </DialogContent>
+        </PaymentDialogContent>
       </Dialog>
 
       <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
-        <DialogContent className="max-w-md">
+        <PaymentDialogContent>
           <DialogHeader>
             <DialogTitle>Record Payment</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="p-3 bg-muted/50 rounded-lg text-sm space-y-1">
               <div className="flex justify-between">
-                <span className="text-muted-foreground">PI Total</span>
+                <span className="text-muted-foreground">Invoice Total</span>
                 <span className="font-medium">{formatCurrency(pi.totalAmount, pi.currency)}</span>
               </div>
               <div className="flex justify-between">
@@ -697,9 +701,9 @@ export default function VendorInvoiceView() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPaymentOpen(false)}>Cancel</Button>
-            <Button onClick={handleAddPayment} disabled={saving}>{saving ? "Saving..." : "Record Payment"}</Button>
+            <Button onClick={handleAddPayment} disabled={saving}>{saving ? "Saving..." : "Payment Record"}</Button>
           </DialogFooter>
-        </DialogContent>
+        </PaymentDialogContent>
       </Dialog>
 
       <PdfPreviewModal

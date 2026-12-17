@@ -62,6 +62,7 @@ interface AttachFile {
 }
 
 const GST_OPTIONS = [
+  { value: "none", label: "None" },
   { value: "select",         label: "Select" },
   { value: "standard_rated", label: "Standard-Rated (9%)" },
   { value: "zero_rated",     label: "Zero-Rated (0%)" },
@@ -330,6 +331,7 @@ export default function IncomeNew() {
       // Always create as draft first so that confirmation can be processed cleanly and auto-post the journal entry
       const body = {
         ...data,
+        paymentAccount: selectedBank || null,
         amount: netValue.toFixed(2),
         gstAmount: gstValue ? gstValue.toFixed(2) : "",
         category: data.category || String(data.accountId),
@@ -403,7 +405,7 @@ export default function IncomeNew() {
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="payerName" className={fieldLabelClass}>Customer / Payer Name</Label>
-                    <VendorPayeeField
+                    <VendorPayeeField allowNone
                       id="payerName"
                       kind="customer"
                       value={payerName}

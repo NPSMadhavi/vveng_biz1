@@ -10,6 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const TREATMENT_LABELS: Record<string, string> = {
+  none: "None",
   standard_rated: "Standard-Rated (9%)",
   zero_rated: "Zero-Rated (0%)",
   exempt: "Exempt",
@@ -87,7 +88,7 @@ export function GstClassifyFields({
               overrideReason: "User selected GST treatment",
               standardRate,
             });
-            onChange(treatment, r);
+            onChange(treatment, treatment === "none" ? { ...r, gstTreatment: "none" } : r);
           }}
         >
           <SelectTrigger><SelectValue /></SelectTrigger>

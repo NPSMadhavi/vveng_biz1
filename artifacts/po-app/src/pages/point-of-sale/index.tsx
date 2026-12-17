@@ -1,3 +1,5 @@
+import { SelectBankAccountField } from "@/components/bank-account-field";
+import { paymentLedgerKind } from "@/lib/payment-ledgers";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { useLocation } from "wouter";
 import { useListStockItems, getListStockItemsQueryKey, useGetSettings, getGetSettingsQueryKey } from "@workspace/api-client-react";
@@ -168,6 +170,7 @@ function lineAmount(line: CartLine): number {
 type PaymentTender = {
   method: PaymentMethod;
   amount: number;
+  ledgerAccount?: string;
 };
 
 type PosSaleRecord = {
@@ -346,6 +349,7 @@ export default function PointOfSalePage() {
   const [baselinePayments, setBaselinePayments] = useState<PaymentTender[]>([]);
   const [payOpen, setPayOpen] = useState(false);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("Cash");
+  const [payLedgerByMethod, setPayLedgerByMethod] = useState<Partial<Record<PaymentMethod, string>>>({});
   const [payAmount, setPayAmount] = useState(0);
   const [showAmountZero, setShowAmountZero] = useState(false);
   const payAmountEdited = useRef(false);
@@ -1278,6 +1282,7 @@ export default function PointOfSalePage() {
       return;
     }
     setPayMethod(method);
+    setPayLedgerByMethod({});
     payAmountEdited.current = false;
     setPayAmount(0);
     setShowAmountZero(false);
@@ -1373,11 +1378,11 @@ export default function PointOfSalePage() {
       if (method === payMethod) continue;
       const amt = pendingPayByMethod[method];
       if (amt && amt > 0) {
-        next.push({ method, amount: Math.round(amt * 100) / 100 });
+        next.push({ method, amount: Math.round(amt * 100) / 100, ledgerAccount: payLedgerByMethod[method] || undefined });
       }
     }
     if (thisPayApplied > 0) {
-      next.push({ method: payMethod, amount: thisPayApplied });
+      next.push({ method: payMethod, amount: thisPayApplied, ledgerAccount: payLedgerByMethod[payMethod] || undefined });
     }
     return next;
   }
@@ -1466,7 +1471,7 @@ export default function PointOfSalePage() {
     const tenderAmt = thisPayApplied;
 
     setTenders((prev) => {
-      const nextTenders = [...prev, { method: payMethod, amount: tenderAmt }];
+      const nextTenders = [...prev, { method: payMethod, amount: tenderAmt, ledgerAccount: payLedgerByMethod[payMethod] || undefined }];
       const sessionPaid = nextTenders.reduce((s, t) => s + t.amount, 0);
       const nextPaidSoFar = baselinePaid + sessionPaid;
       const remaining = Math.max(0, Math.round((total - nextPaidSoFar) * 100) / 100);
@@ -2842,6 +2847,18 @@ export default function PointOfSalePage() {
                 })}
               </div>
             </div>
+
+            {paymentLedgerKind(payMethod) && (
+              <div className="space-y-1.5">
+                <Label>Select {paymentLedgerKind(payMethod) === "cash" ? "Cash" : "Bank"} Account</Label>
+                <SelectBankAccountField
+                  accountKind={paymentLedgerKind(payMethod)!}
+                  value={payLedgerByMethod[payMethod] || ""}
+                  onChange={(account) => setPayLedgerByMethod((current) => ({ ...current, [payMethod]: account }))}
+                  placeholder={`Select ${paymentLedgerKind(payMethod) === "cash" ? "cash" : "bank"} account...`}
+                />
+              </div>
+            )}
 
             {balanceDue > 0.001 || pendingPayByMethodHasValue() ? (
             <div className="flex items-end gap-2">

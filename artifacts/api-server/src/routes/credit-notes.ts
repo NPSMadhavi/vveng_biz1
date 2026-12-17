@@ -157,6 +157,7 @@ router.post("/credit-notes", async (req, res): Promise<void> => {
         creditNoteId: doc.id,
         cnNumber: doc.cnNumber,
         items: (doc.items as any[]) || [],
+        manpowerDetails: doc.manpowerDetails,
         userId,
         username: (req.session as any).username,
       });
@@ -255,6 +256,7 @@ router.put("/credit-notes/:id", async (req, res): Promise<void> => {
         creditNoteId: doc.id,
         cnNumber: doc.cnNumber,
         items: (doc.items as any[]) || [],
+        manpowerDetails: doc.manpowerDetails,
         userId,
         username: (req.session as any).username,
       });
@@ -288,6 +290,7 @@ router.post("/credit-notes/:id/confirm", async (req, res): Promise<void> => {
       creditNoteId: existing.id,
       cnNumber: existing.cnNumber,
       items: (existing.items as any[]) || [],
+      manpowerDetails: existing.manpowerDetails,
       userId: req.session.userId,
       username: (req.session as any).username,
     });

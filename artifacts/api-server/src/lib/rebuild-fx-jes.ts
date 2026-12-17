@@ -127,6 +127,7 @@ export async function rebuildForeignCurrencyJEs(
       await removeJe(companyId, "income_record", inc.id, log);
       await postIncomeJE({
         id: inc.id,
+        paymentAccount: inc.paymentAccount, paymentMethod: inc.paymentMethod,
         companyId,
         incomeDate: inc.incomeDate,
         description: inc.description,
@@ -189,6 +190,7 @@ export async function rebuildForeignCurrencyJEs(
         await postARPaymentJE(
           {
             id: pmt.id,
+        paymentAccount: pmt.paymentAccount, paymentMethod: pmt.paymentMethod,
             invoiceId: inv.id,
             companyId,
             paymentDate: pmt.paymentDate,
@@ -222,6 +224,7 @@ export async function rebuildForeignCurrencyJEs(
         await postPaymentJE(
           {
             id: pmt.id,
+        paymentAccount: pmt.paymentAccount, paymentMethod: pmt.paymentMethod,
             vendorInvoiceId: pi.id,
             companyId,
             paymentDate: pmt.paymentDate,

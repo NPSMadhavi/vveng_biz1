@@ -953,11 +953,11 @@ export default function QuotationEdit() {
           setPreviewOpen(open);
           if (!open) setLocation(`/quotations`);
         }}
- title={doc ? `Quotation ${doc.qtNumber}` : "Quotation Preview"}
+ title={doc ? `Sales Quotation ${doc.qtNumber}` : "Sales Quotation Preview"}
  generatePdf={(opts) => generateQuotation_PDF(doc!, selectedCompany, docSettings as any, opts)}
  pdfFilename={doc ? `${doc.qtNumber}.pdf` : "quotation.pdf"}
  defaultEmailTo={(doc as any)?.customerContactEmail || ""}
- defaultEmailSubject={doc ? `Quotation ${doc.qtNumber}` : "Quotation"}
+ defaultEmailSubject={doc ? `Sales Quotation ${doc.qtNumber}` : "Quotation"}
  docInfo={doc ? {
           docType: "Quotation",
           docNumber: doc.qtNumber,

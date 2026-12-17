@@ -1,3 +1,4 @@
+import { CashBankBalanceAlerts } from "@/components/cash-bank-balance-alerts";
 import { Switch, Route, Router as WouterRouter, Redirect, useLocation } from "wouter";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/operations-8june/lib/queryClient";
@@ -740,6 +741,7 @@ function App() {
       <TooltipProvider>
         <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
           <AuthProvider>
+            <CashBankBalanceAlerts />
             <AiAssistantProvider>
             <DateRangeProvider>
               <MaintenanceGuard>

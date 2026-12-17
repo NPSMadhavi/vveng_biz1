@@ -88,6 +88,8 @@ function ensurePrintStyle() {
         background: #fff !important;
       }
       #ir8a-print-root .ir8a-sheet {
+        width: 100% !important;
+        max-width: 100% !important;
         margin: 0 auto !important;
         box-shadow: none !important;
         border-radius: 0 !important;

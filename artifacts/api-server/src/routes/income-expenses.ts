@@ -66,7 +66,7 @@ router.get("/income-expenses/dashboard", async (req, res): Promise<void> => {
 
   const txns = await buildIncomeExpenseTransactions(companyId, from, to);
   const summary = summarizeTransactions(txns);
-  const cashBank = await buildCashBankFlows(companyId, from, to);
+  const cashBank = await buildCashBankFlows(companyId, from, to, txns);
 
   // Previous period comparison (same length before `from`)
   let previous: { totalIncome: number; totalExpenses: number; netProfit: number } | null = null;
@@ -155,7 +155,7 @@ router.get("/income-expenses/summary", async (req, res): Promise<void> => {
 
   const txns = await buildIncomeExpenseTransactions(companyId, from, to);
   const summary = summarizeTransactions(txns);
-  const cashBank = await buildCashBankFlows(companyId, from, to);
+  const cashBank = await buildCashBankFlows(companyId, from, to, txns);
 
   res.json({
     currency: "SGD",

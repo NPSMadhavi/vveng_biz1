@@ -146,7 +146,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Phone Number</Label>
+              <Label>Contact Number</Label>
               <SingaporePhoneInput
                 value={form.phone}
                 onChange={(digits) => setField("phone", digits)}

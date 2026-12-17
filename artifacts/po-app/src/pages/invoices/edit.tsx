@@ -103,7 +103,7 @@ const schema = z.object({
   currency: z.string().default("SGD"),
   status: z.enum(["draft", "confirmed", "cancelled", "sent", "void", "partial", "paid"]),
   tax: z.coerce.number().min(0).max(100).default(9),
-  gstTreatment: z.enum(["standard_rated", "zero_rated", "exempt", "out_of_scope"]).default("standard_rated"),
+  gstTreatment: z.enum(["none", "standard_rated", "zero_rated", "exempt", "out_of_scope"]).default("standard_rated"),
   gstInclusive: z.boolean().default(false),
   discountAmount: z.coerce.number().min(0).default(0),
   isPrivate: z.boolean().default(false),

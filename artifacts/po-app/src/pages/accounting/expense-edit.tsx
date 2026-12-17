@@ -59,6 +59,7 @@ interface ExpenseForm {
 }
 
 const GST_OPTIONS = [
+  { value: "none", label: "None" },
   { value: "standard_rated", label: "Standard-Rated (9%)" },
   { value: "zero_rated",     label: "Zero-Rated (0%)" },
   { value: "exempt",         label: "Exempt" },
@@ -174,6 +175,7 @@ export default function ExpenseEdit() {
       const byCode = accounts.find(a => a.code === expense.category);
       if (byCode) resolvedAccountId = byCode.id;
     }
+    setSelectedBank((expense as any).paymentAccount || "");
     reset({
       expenseDate: expense.expenseDate,
       vendorName: expense.vendorName,
@@ -328,6 +330,7 @@ export default function ExpenseEdit() {
     try {
       const payload: any = {
         ...data,
+        paymentAccount: selectedBank || null,
         amount: netValue.toFixed(2),
         gstAmount: gstValue ? gstValue.toFixed(2) : "",
         accountId: data.accountId,

@@ -228,7 +228,7 @@ export function AuthFormPanel({
 
             <div className="space-y-2">
               <Label htmlFor="signup-phone" className="text-sm font-semibold text-[#111827]">
-                Phone Number<RequiredMark />
+                Contact Number<RequiredMark />
               </Label>
               <div className="relative">
                 <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
@@ -238,7 +238,7 @@ export function AuthFormPanel({
                   type="tel"
                   autoComplete="tel"
                   data-allow-autofill="true"
-                  placeholder="Enter your phone number"
+                  placeholder="Enter your contact number"
                   className={inputClassName}
                 />
               </div>

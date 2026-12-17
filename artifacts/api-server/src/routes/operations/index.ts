@@ -4393,4 +4393,57 @@ router.get("/timesheets/approved-attendance", async (req, res): Promise<void> =>
   }
 });
 
+router.get("/timesheets/employee-attendance-dates", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  try {
+    const companyId = req.session.companyId!;
+    const employeeId = Number(req.query.employeeId);
+    if (!Number.isFinite(employeeId) || employeeId <= 0) {
+      res.status(400).json({ error: "Valid employeeId is required" });
+      return;
+    }
+    const from = typeof req.query.from === "string" ? req.query.from.slice(0, 10) : "";
+    const to = typeof req.query.to === "string" ? req.query.to.slice(0, 10) : "";
+    const { openCompanyPool } = await import("../../lib/company-database.js");
+    const tenantPool = (await openCompanyPool(companyId)) || pool;
+    await ensureAttendanceApprovalColumns(tenantPool);
+
+    const params: any[] = [companyId, employeeId];
+    let dateFilter = "";
+    if (from) {
+      params.push(from);
+      dateFilter += ` AND ea.attendance_date::date >= $${params.length}::date`;
+    }
+    if (to) {
+      params.push(to);
+      dateFilter += ` AND ea.attendance_date::date <= $${params.length}::date`;
+    }
+
+    const result = await tenantPool.query(
+      `SELECT DISTINCT TO_CHAR(ea.attendance_date, 'YYYY-MM-DD') AS attendance_date, ea.day_type
+       FROM employee_attendance ea
+       WHERE ea.company_id = $1
+         AND ea.employee_id = $2
+         AND LOWER(COALESCE(ea.status, 'present')) = 'present'
+         AND UPPER(COALESCE(ea.approval_status, 'PENDING')) <> 'REJECTED'
+         ${dateFilter}
+       ORDER BY attendance_date ASC`,
+      params,
+    );
+
+    const records = result.rows
+      .map((r: any) => ({
+        attendanceDate: r.attendance_date ? String(r.attendance_date).slice(0, 10) : "",
+        dayType: r.day_type || "Normal",
+      }))
+      .filter((r: any) => Boolean(r.attendanceDate));
+
+    const dates = Array.from(new Set(records.map((r: any) => r.attendanceDate))).sort();
+    res.json({ dates, presentDays: dates.length, records });
+  } catch (err: any) {
+    console.error("[timesheets] employee-attendance-dates failed:", err);
+    res.status(500).json({ error: err?.message ?? "Failed to fetch attendance dates" });
+  }
+});
+
 export default router;

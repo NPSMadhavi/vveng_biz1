@@ -16,7 +16,7 @@ export const INCOME_CATEGORIES = [
 
 export type IncomeCategory = typeof INCOME_CATEGORIES[number];
 
-export const GST_TREATMENTS = ["standard_rated", "zero_rated", "exempt", "out_of_scope"] as const;
+export const GST_TREATMENTS = ["none", "standard_rated", "zero_rated", "exempt", "out_of_scope"] as const;
 export type GstTreatment = typeof GST_TREATMENTS[number];
 
 export const incomeRecordsTable = pgTable("income_records", {
@@ -35,6 +35,7 @@ export const incomeRecordsTable = pgTable("income_records", {
   currency:       text("currency").notNull().default("SGD"),
   // Exchange rate to SGD at income date (1.000000 for SGD records)
   exchangeRate:   decimal("exchange_rate", { precision: 10, scale: 6 }).notNull().default("1.000000"),
+  paymentAccount: text("payment_account"),
   paymentMethod:  text("payment_method").default("bank_transfer"),
   accountId:      integer("account_id"),
   reference:      text("reference"),

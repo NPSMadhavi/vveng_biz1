@@ -1,3 +1,4 @@
+import { paymentLedgerForRequest } from "../lib/payment-ledger.js";
 import { Router, type IRouter } from "express";
 import { db, companyDbContext, pool, incomeRecordsTable, incomeAttachmentsTable, companiesTable, accountsTable } from "@workspace/db";
 import { eq, and, desc, sql } from "drizzle-orm";
@@ -16,6 +17,7 @@ const incomeSchemaHealed = new WeakSet<object>();
 /** Ensure income_records and income_attachments exist and have full column shape on current pool. */
 export async function ensureIncomeSchema(): Promise<void> {
   const currentPool: any = companyDbContext.getStore() ?? pool;
+  await currentPool.query(`ALTER TABLE IF EXISTS income_records ADD COLUMN IF NOT EXISTS payment_account text`);
   if (currentPool && incomeSchemaHealed.has(currentPool)) return;
 
   await currentPool.query(`
@@ -35,6 +37,7 @@ export async function ensureIncomeSchema(): Promise<void> {
       currency        text NOT NULL DEFAULT 'SGD',
       exchange_rate   numeric(10,6) NOT NULL DEFAULT 1.000000,
       payment_method  text DEFAULT 'bank_transfer',
+      payment_account text,
       account_id      integer,
       reference       text,
       notes           text,
@@ -176,7 +179,7 @@ router.post("/income", async (req, res): Promise<void> => {
       incomeDate, payerName, description, category,
       amount, gstAmount, gstTreatment, gstClaimable, isDeductible, deductiblePct,
       currency, exchangeRate,
-      paymentMethod, accountId, reference, notes, status,
+      paymentMethod, paymentAccount, accountId, reference, notes, status,
     } = req.body;
 
     if (!incomeDate) { res.status(400).json({ error: "Income date is required" }); return; }
@@ -185,6 +188,9 @@ router.post("/income", async (req, res): Promise<void> => {
     if (!category) { res.status(400).json({ error: "Category is required" }); return; }
     if (!amount || isNaN(parseFloat(amount))) { res.status(400).json({ error: "Amount is required" }); return; }
 
+    const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+    if (!selectedLedger) return;
+
     const [created] = await db.insert(incomeRecordsTable).values({
       companyId,
       incomeDate,
@@ -192,14 +198,15 @@ router.post("/income", async (req, res): Promise<void> => {
       description:  String(description ?? "").trim(),
       category,
       amount:       parseFloat(amount).toFixed(2),
-      gstAmount:    (parseFloat(gstAmount) || 0).toFixed(2),
+      gstAmount: gstTreatment === "none" ? "0.00" : (parseFloat(gstAmount) || 0).toFixed(2),
       gstTreatment: gstTreatment || "standard_rated",
-      gstClaimable: !!gstClaimable,
+      gstClaimable: gstTreatment === "none" ? false : !!gstClaimable,
       isDeductible: isDeductible !== false,
       deductiblePct: deductiblePct ?? 100,
       currency:     currency || "SGD",
       exchangeRate: parseFloat(exchangeRate ?? "1").toFixed(6) as any,
       paymentMethod: paymentMethod || "bank_transfer",
+      paymentAccount: String(selectedLedger.id),
       accountId:    accountId ? parseInt(accountId) : null,
       reference:    reference?.trim() || null,
       notes:        notes || null,
@@ -241,7 +248,7 @@ router.put("/income/:id", async (req, res): Promise<void> => {
     incomeDate, payerName, description, category,
     amount, gstAmount, gstTreatment, gstClaimable, isDeductible, deductiblePct,
     currency, exchangeRate,
-    paymentMethod, accountId, reference, notes, status,
+    paymentMethod, paymentAccount, accountId, reference, notes, status,
   } = req.body;
 
   if (incomeDate) {
@@ -249,7 +256,10 @@ router.put("/income/:id", async (req, res): Promise<void> => {
     if (!nextPeriod.ok) { res.status(nextPeriod.status).json({ error: nextPeriod.error }); return; }
   }
 
+  const selectedLedger = await paymentLedgerForRequest(res, existing.companyId, paymentMethod ?? existing.paymentMethod, paymentAccount !== undefined ? paymentAccount : existing.paymentAccount);
+  if (!selectedLedger) return;
   const updateData: any = { updatedAt: new Date() };
+  updateData.paymentAccount = String(selectedLedger.id);
   if (incomeDate !== undefined)     updateData.incomeDate    = incomeDate;
   if (payerName !== undefined)      updateData.payerName     = String(payerName ?? "").trim();
   if (description !== undefined)    updateData.description   = String(description ?? "").trim();
@@ -268,9 +278,14 @@ router.put("/income/:id", async (req, res): Promise<void> => {
   if (notes !== undefined)          updateData.notes         = notes || null;
   if (status !== undefined)         updateData.status        = status;
 
+  if ((gstTreatment ?? existing.gstTreatment) === "none") {
+    updateData.gstAmount = "0.00";
+    updateData.gstClaimable = false;
+  }
   const [updated] = await db.update(incomeRecordsTable).set(updateData)
     .where(eq(incomeRecordsTable.id, id)).returning();
 
+  if (updated.status === "confirmed") await postIncomeJE(updated, req.session.userId!, req.log);
   logAudit({ req, action: "update", entityType: "income_record", entityId: id, entityLabel: updated.payerName });
   res.json(updated);
 });
@@ -340,6 +355,7 @@ router.post("/income/:id/confirm", async (req, res): Promise<void> => {
       gstAmount:    updated.gstAmount,
       gstTreatment: updated.gstTreatment,
       accountId:    updated.accountId,
+      paymentAccount: updated.paymentAccount, paymentMethod: updated.paymentMethod,
       currency:     updated.currency,
       exchangeRate: (updated as any).exchangeRate,
     },

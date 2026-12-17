@@ -1175,8 +1175,8 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                   type="button"
                   className={payrollPrimaryButtonClass}
                   onClick={() => {
-                    if (!processedDialogData) return;
-                    const formData = processedDialogData;
+                    if (!pendingFormData) return;
+                    const formData = pendingFormData;
                     closeProcessedDialog();
                     processPayrollMutation.mutate({ ...formData, forceOverwrite: true });
                   }}

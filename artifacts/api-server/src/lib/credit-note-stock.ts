@@ -15,11 +15,13 @@ import {
   type DocumentStockLine,
 } from "./document-stock-sync.js";
 import { resolveWarehouseId } from "./inventory-service.js";
+import { creditNoteLineNeedsStock } from "./credit-note-stock-policy.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 type CnLine = {
   type?: string;
+  itemType?: string;
   partNumber?: string;
   stockItemId?: number | null;
   warehouseId?: number | null;
@@ -49,15 +51,15 @@ async function resolveStockItemId(
   tx: Tx,
   companyId: number,
   item: CnLine,
-): Promise<number | undefined> {
+): Promise<number | null | undefined> {
   const direct = normalizeId(item.stockItemId);
   if (direct) {
     const [row] = await tx
       .select({ id: stockItemsTable.id, type: stockItemsTable.type })
       .from(stockItemsTable)
       .where(and(eq(stockItemsTable.companyId, companyId), eq(stockItemsTable.id, direct)));
-    if (row && row.type !== "service" && row.type !== "service_item") return row.id;
-    return undefined;
+    if (!row) return undefined;
+    return row.type === "service" || row.type === "service_item" ? null : row.id;
   }
 
   const code = cleanPartNumber(item.partNumber);
@@ -70,8 +72,8 @@ async function resolveStockItemId(
       ilike(stockItemsTable.code, code),
     ))
     .limit(1);
-  if (row && row.type !== "service" && row.type !== "service_item") return row.id;
-  return undefined;
+  if (!row) return undefined;
+  return row.type === "service" || row.type === "service_item" ? null : row.id;
 }
 
 async function resolveLineWarehouse(
@@ -135,16 +137,19 @@ async function collectDesiredLines(
   tx: Tx,
   companyId: number,
   items: CnLine[],
-): Promise<DocumentStockLine[]> {
+  manpowerDetails?: unknown,
+): Promise<{ lines: DocumentStockLine[]; hasUnresolvedStock: boolean }> {
   const map = new Map<string, DocumentStockLine>();
+  let hasUnresolvedStock = false;
 
   for (const item of items || []) {
-    if (item?.type === "section") continue;
+    if (!creditNoteLineNeedsStock(item, manpowerDetails)) continue;
     const qty = toQty(item.qty);
     if (qty <= 0) continue;
 
     const stockItemId = await resolveStockItemId(tx, companyId, item);
-    if (!stockItemId) continue;
+    if (stockItemId === null) continue; // Item Master service: no warehouse movement.
+    if (!stockItemId) { hasUnresolvedStock = true; continue; }
 
     const warehouseId = await resolveLineWarehouse(tx, companyId, stockItemId, item);
     if (!warehouseId) {
@@ -159,7 +164,7 @@ async function collectDesiredLines(
     else map.set(key, { warehouseId, stockItemId, qty });
   }
 
-  return Array.from(map.values());
+  return { lines: Array.from(map.values()), hasUnresolvedStock };
 }
 
 export async function syncCreditNoteStock(params: {
@@ -167,23 +172,20 @@ export async function syncCreditNoteStock(params: {
   creditNoteId: number;
   cnNumber: string;
   items: CnLine[];
+  manpowerDetails?: unknown;
   userId?: number;
   username?: string;
 }): Promise<void> {
   await db.transaction(async (tx) => {
-    const desiredLines = await collectDesiredLines(tx, params.companyId, params.items);
+    const { lines: desiredLines, hasUnresolvedStock } = await collectDesiredLines(tx, params.companyId, params.items, params.manpowerDetails);
     const previouslyApplied = await loadCreditNoteNetReturned(
       tx,
       params.companyId,
       params.creditNoteId,
     );
 
-    const hasQtyLines = (params.items || []).some((it) => {
-      if (it?.type === "section") return false;
-      return toQty(it.qty) > 0;
-    });
     if (desiredLines.length === 0 && previouslyApplied.length === 0) {
-      if (hasQtyLines) {
+      if (hasUnresolvedStock) {
         throw new Error(
           "Could not update stock for credit note — select Item Master part numbers on each line.",
         );

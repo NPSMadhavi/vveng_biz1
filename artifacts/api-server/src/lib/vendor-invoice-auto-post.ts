@@ -1,3 +1,5 @@
+import { ensurePaymentLedgerColumns, resolvePaymentLedger } from "./payment-ledger.js";
+import { syncPaymentJournal } from "./payment-journal-sync.js";
 /**
  * vendor-invoice-auto-post.ts
  *
@@ -17,11 +19,12 @@
  * All functions are idempotent (safe to call multiple times).
  */
 
-import { db, accountsTable, journalEntriesTable, journalLinesTable, vendorInvoicesTable } from "@workspace/db";
-import { eq, and, sql } from "drizzle-orm";
+import { vendorPaymentsTable, db, accountsTable, journalEntriesTable, journalLinesTable, vendorInvoicesTable } from "@workspace/db";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import { ensureAccountsSeeded, ensureNamedAccount } from "./accounts-seed.js";
 import { assertPeriodWritable } from "./financial-year.js";
 import { toSgd, toSgdFixed } from "./exchange-rate.js";
+import { buildVendorInvoiceJournalLines, vendorInvoiceJournalLinesMatch } from "./vendor-invoice-journal-lines.js";
 
 const COST_OF_SERVICES = { code: "5010", name: "Cost of Services", type: "expense", subType: "cost_of_sales", isSystem: false };
 
@@ -33,8 +36,8 @@ async function getAccountByCode(companyId: number, code: string) {
   return acct ?? null;
 }
 
-async function getAccountById(id: number) {
-  const [acct] = await db.select().from(accountsTable).where(eq(accountsTable.id, id)).limit(1);
+async function getAccountById(id: number, companyId: number) {
+  const [acct] = await db.select().from(accountsTable).where(and(eq(accountsTable.id, id), eq(accountsTable.companyId, companyId))).limit(1);
   return acct ?? null;
 }
 
@@ -49,10 +52,8 @@ async function resolveVendorDebitAccount(pi: {
   items?: Array<{ stockItemId?: number | null }> | null;
   manpowerDetails?: unknown;
 }) {
-  if (pi.expenseAccountId) {
-    const chosen = await getAccountById(pi.expenseAccountId);
-    if (chosen) return chosen;
-  }
+  const chosen = pi.expenseAccountId ? await getAccountById(pi.expenseAccountId, pi.companyId) : null;
+  if (chosen && chosen.code !== "5000") return chosen;
   let items = pi.items;
   let manpowerDetails = pi.manpowerDetails;
   if (items == null || manpowerDetails === undefined) {
@@ -65,6 +66,15 @@ async function resolveVendorDebitAccount(pi: {
       .limit(1);
     if (items == null) items = (row?.items as Array<{ stockItemId?: number | null }> | null) ?? null;
     if (manpowerDetails === undefined) manpowerDetails = row?.manpowerDetails ?? null;
+  }
+  // Match the existing manpower repair rule, so reconciliation does not move
+  // service costs back to 5000 each time a report is opened.
+  if (chosen) {
+    if (isManpowerDetails(manpowerDetails)) {
+      const services = await ensureNamedAccount(pi.companyId, COST_OF_SERVICES);
+      if (services) return services;
+    }
+    return chosen;
   }
   const hasStock = Array.isArray(items) && items.some((item) => Number(item?.stockItemId) > 0);
   if (hasStock) {
@@ -127,19 +137,6 @@ export async function postVendorInvoiceJE(
   await ensureAccountsSeeded(pi.companyId);
 
   const entryDate = pi.piDate || new Date().toISOString().split("T")[0];
-  const periodCheck = await assertPeriodWritable(pi.companyId, entryDate);
-  if (!periodCheck.ok) throw new Error(periodCheck.error);
-
-  const [existing] = await db.select({ id: journalEntriesTable.id })
-    .from(journalEntriesTable)
-    .where(and(
-      eq(journalEntriesTable.companyId, pi.companyId),
-      eq(journalEntriesTable.refType, "vendor_invoice"),
-      eq(journalEntriesTable.refId, pi.id),
-    ))
-    .limit(1);
-  if (existing) return;
-
   const apAcct = await getAccountByCode(pi.companyId, "2000");
   const expAcct = await resolveVendorDebitAccount(pi);
   if (!apAcct || !expAcct) {
@@ -147,52 +144,60 @@ export async function postVendorInvoiceJE(
     return;
   }
 
-  const cur = pi.currency;
-  const fx = pi.exchangeRate;
-  // Ledger always in SGD for financial statements
-  const total    = toSgd(pi.totalAmount, cur, fx);
-  const gst      = toSgd(pi.gstAmount ?? "0", cur, fx);
-  const net      = parseFloat((total - gst).toFixed(2));
-  const isSR     = !pi.gstTreatment || pi.gstTreatment === "standard_rated";
-  const desc     = `Vendor PI ${pi.piNumber} — ${pi.vendorName}`;
+  const inputTaxAcct = await getAccountByCode(pi.companyId, "1110");
+  const expectedLines = buildVendorInvoiceJournalLines(pi, {
+    expense: expAcct.id, payable: apAcct.id, inputTax: inputTaxAcct?.id,
+  });
+  const desc = `Vendor PI ${pi.piNumber} — ${pi.vendorName}`;
 
   try {
-    const [entry] = await db.insert(journalEntriesTable).values({
-      companyId:   pi.companyId,
-      entryDate,
-      description: desc,
-      refType:     "vendor_invoice",
-      refId:       pi.id,
-      refNumber:   pi.piNumber,
-      status:      "posted",
-      createdBy:   userId,
-    }).returning();
+    await db.transaction(async (tx) => {
+      // Serialize concurrent create/edit/report syncs for the same source invoice.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${pi.companyId}::integer, ${pi.id}::integer)`);
+      const liveEntries = await tx.select().from(journalEntriesTable).where(and(
+        eq(journalEntriesTable.companyId, pi.companyId),
+        eq(journalEntriesTable.refType, "vendor_invoice"),
+        eq(journalEntriesTable.refId, pi.id),
+        sql`COALESCE(${journalEntriesTable.isDeleted}, 0) = 0`,
+        sql`${journalEntriesTable.reversalOfId} IS NULL`,
+        eq(journalEntriesTable.status, "posted"),
+      ));
+      const existing = liveEntries[0];
+      const actualLines = existing ? await tx.select().from(journalLinesTable)
+        .where(eq(journalLinesTable.journalEntryId, existing.id)) : [];
+      if (liveEntries.length === 1 && existing.entryDate === entryDate
+        && existing.refNumber === pi.piNumber && existing.description === desc
+        && vendorInvoiceJournalLinesMatch(actualLines, expectedLines)) return;
 
-    if (isSR && gst > 0) {
-      // Split JE: DR Expense (net excl. GST) + DR Input Tax 1110 (GST) + CR AP (total)
-      const inputTaxAcct = await getAccountByCode(pi.companyId, "1110");
-      if (inputTaxAcct) {
-        await db.insert(journalLinesTable).values([
-          { journalEntryId: entry.id, accountId: expAcct.id,      description: desc, debit: net.toFixed(2),   credit: "0.00" },
-          { journalEntryId: entry.id, accountId: inputTaxAcct.id, description: desc, debit: gst.toFixed(2),   credit: "0.00" },
-          { journalEntryId: entry.id, accountId: apAcct.id,       description: desc, debit: "0.00",           credit: total.toFixed(2) },
-        ]);
-      } else {
-        // Fallback: no 1110 account seeded yet — post full total to expense
-        await db.insert(journalLinesTable).values([
-          { journalEntryId: entry.id, accountId: expAcct.id, description: desc, debit: total.toFixed(2), credit: "0.00" },
-          { journalEntryId: entry.id, accountId: apAcct.id,  description: desc, debit: "0.00",           credit: total.toFixed(2) },
-        ]);
+      // Both the old and new dates must be open before changing a posted entry.
+      for (const date of new Set([entryDate, ...liveEntries.map((entry) => entry.entryDate)])) {
+        const periodCheck = await assertPeriodWritable(pi.companyId, date);
+        if (!periodCheck.ok) throw new Error(periodCheck.error);
       }
-    } else {
-      // No GST split: DR Expense (full amount) + CR AP
-      await db.insert(journalLinesTable).values([
-        { journalEntryId: entry.id, accountId: expAcct.id, description: desc, debit: total.toFixed(2), credit: "0.00" },
-        { journalEntryId: entry.id, accountId: apAcct.id,  description: desc, debit: "0.00",           credit: total.toFixed(2) },
-      ]);
-    }
+      const values = {
+        companyId: pi.companyId, entryDate, description: desc,
+        refType: "vendor_invoice", refId: pi.id, refNumber: pi.piNumber, status: "posted",
+      };
+      let entryId = existing?.id;
+      if (existing) {
+        await tx.update(journalEntriesTable).set(values).where(eq(journalEntriesTable.id, existing.id));
+        await tx.delete(journalLinesTable).where(eq(journalLinesTable.journalEntryId, existing.id));
+      } else {
+        const [created] = await tx.insert(journalEntriesTable).values({ ...values, createdBy: userId }).returning();
+        entryId = created.id;
+      }
+      await tx.insert(journalLinesTable).values(expectedLines.map((line) => ({
+        ...line, journalEntryId: entryId!, description: desc,
+      })));
+      const duplicateIds = liveEntries.slice(1).map((entry) => entry.id);
+      if (duplicateIds.length) {
+        await tx.update(journalEntriesTable).set({ isDeleted: 1, status: "reversed" })
+          .where(inArray(journalEntriesTable.id, duplicateIds));
+      }
+    });
   } catch (err) {
-    if (log) log.error({ err, piNumber: pi.piNumber }, "vendor-invoice-auto-post: JE insert failed (non-fatal)");
+    log?.error?.({ err, piNumber: pi.piNumber }, "vendor-invoice-auto-post: journal sync failed");
+    throw err;
   }
 }
 
@@ -230,6 +235,8 @@ export async function postPaymentJE(
     paymentDate: string;
     amount: number | string;
     reference?: string | null;
+    paymentMethod?: string | null;
+    paymentAccount?: string | null;
     currency?: string | null;
     exchangeRate?: string | number | null;
   },
@@ -238,54 +245,23 @@ export async function postPaymentJE(
   userId: number,
   log?: any,
 ): Promise<void> {
+  await ensurePaymentLedgerColumns();
   await ensureAccountsSeeded(payment.companyId);
-
-  const [existing] = await db.select({ id: journalEntriesTable.id })
-    .from(journalEntriesTable)
-    .where(and(
-      eq(journalEntriesTable.companyId, payment.companyId),
-      eq(journalEntriesTable.refType, "vendor_payment"),
-      eq(journalEntriesTable.refId, payment.id),
-    ))
-    .limit(1);
-  if (existing) return;
-
-  const [apAcct, bankAcct] = await Promise.all([
-    getAccountByCode(payment.companyId, "2000"),
-    getAccountByCode(payment.companyId, "1010"),
-  ]);
-  if (!apAcct || !bankAcct) {
-    if (log) log.warn({ companyId: payment.companyId }, "vendor-invoice-auto-post: AP or bank account not found");
-    return;
-  }
-
-  // Ledger is SGD-only — convert document-currency payment amounts
+  const [saved] = await db.select().from(vendorPaymentsTable).where(and(eq(vendorPaymentsTable.id, payment.id), eq(vendorPaymentsTable.companyId, payment.companyId))).limit(1);
+  const ledger = await resolvePaymentLedger(payment.companyId, payment.paymentMethod ?? saved?.paymentMethod, payment.paymentAccount ?? saved?.paymentAccount);
+  const other = await getAccountByCode(payment.companyId, "2000");
+  if (!other) throw new Error("Settlement account 2000 not found");
   const amount = toSgdFixed(payment.amount, payment.currency, payment.exchangeRate);
-  const ref    = payment.reference ? ` (Ref: ${payment.reference})` : "";
-  const desc   = `Payment — Vendor PI ${piNumber} — ${vendorName}${ref}`;
-
-  try {
-    const [entry] = await db.insert(journalEntriesTable).values({
-      companyId:   payment.companyId,
-      entryDate:   payment.paymentDate,
-      description: desc,
-      refType:     "vendor_payment",
-      refId:       payment.id,
-      refNumber:   piNumber,
-      status:      "posted",
-      createdBy:   userId,
-    }).returning();
-
-    await db.insert(journalLinesTable).values([
-      { journalEntryId: entry.id, accountId: apAcct.id,  description: desc, debit: amount,  credit: "0.00" },
-      { journalEntryId: entry.id, accountId: bankAcct.id, description: desc, debit: "0.00", credit: amount  },
-    ]);
-  } catch (err) {
-    if (log) log.error({ err }, "vendor-invoice-auto-post: payment JE failed (non-fatal)");
-  }
+  const description = `Payment made — Vendor Invoice ${piNumber} — ${vendorName}${payment.reference ? ` (Ref: ${payment.reference})` : ""}`;
+  await syncPaymentJournal({
+    companyId: payment.companyId, refType: "vendor_payment", refId: payment.id, refNumber: piNumber,
+    entryDate: payment.paymentDate, description, userId,
+    lines: [
+      { accountId: other.id, debit: amount, credit: "0.00" },
+      { accountId: ledger.id, debit: "0.00", credit: amount },
+    ],
+  });
 }
-
-// ── Payment Deleted ───────────────────────────────────────────────────────────
 
 export async function reversePaymentJE(
   paymentId: number,
@@ -304,7 +280,7 @@ export async function reversePaymentJE(
   });
 }
 
-/** Post journal entries for vendor invoices that were saved without one. */
+/** Reconcile active vendor invoice journals, including missing entries and stale edited amounts. */
 export async function backfillVendorInvoiceJEs(companyId: number, userId: number, log?: any): Promise<number> {
   const rows = await db.select().from(vendorInvoicesTable)
     .where(and(
@@ -316,16 +292,6 @@ export async function backfillVendorInvoiceJEs(companyId: number, userId: number
   for (const pi of rows) {
     const status = String(pi.status || "").toLowerCase();
     if (status === "void" || status === "cancelled" || status === "draft") continue;
-    const before = await db.select({ id: journalEntriesTable.id })
-      .from(journalEntriesTable)
-      .where(and(
-        eq(journalEntriesTable.companyId, companyId),
-        eq(journalEntriesTable.refType, "vendor_invoice"),
-        eq(journalEntriesTable.refId, pi.id),
-        sql`COALESCE(${journalEntriesTable.isDeleted}, 0) = 0`,
-      ))
-      .limit(1);
-    if (before.length > 0) continue;
     try {
       await postVendorInvoiceJE({
         id: pi.id,

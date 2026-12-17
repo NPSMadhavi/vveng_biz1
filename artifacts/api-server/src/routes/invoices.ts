@@ -1,3 +1,4 @@
+import { ensurePaymentLedgerColumns, paymentLedgerForRequest } from "../lib/payment-ledger.js";
 import { Router, type IRouter } from "express";
 import {
   db,
@@ -44,6 +45,7 @@ declare module "express-session" {
 }
 
 const router: IRouter = Router();
+router.use("/invoices", async (_req, _res, next) => { try { await ensurePaymentLedgerColumns(); next(); } catch (error) { next(error); } });
 
 async function ensureManpowerDetails(): Promise<void> {
   try {
@@ -931,18 +933,20 @@ router.post("/invoices/:id/payments", async (req, res): Promise<void> => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid ID" }); return; }
 
-  const [inv] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
+  const [inv] = await db.select().from(invoicesTable).where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, req.session.companyId!)));
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (inv.status === "void") { res.status(400).json({ error: "Cannot record payment on a voided invoice" }); return; }
   if (inv.status === "draft") { res.status(400).json({ error: "Cannot record payment on a draft invoice. Confirm it first." }); return; }
 
-  const { paymentDate, amount, reference, paymentMethod, notes } = req.body;
+  const { paymentDate, amount, reference, paymentMethod, paymentAccount, notes } = req.body;
   if (!paymentDate) { res.status(400).json({ error: "Payment date is required" }); return; }
   const amtNum = parseFloat(amount);
   if (isNaN(amtNum) || amtNum <= 0) { res.status(400).json({ error: "Valid payment amount is required" }); return; }
 
   const companyId = inv.companyId;
 
+  const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+  if (!selectedLedger) return;
   const [payment] = await db.insert(invoicePaymentsTable).values({
     companyId,
     invoiceId: id,
@@ -950,6 +954,7 @@ router.post("/invoices/:id/payments", async (req, res): Promise<void> => {
     amount: amtNum.toFixed(2),
     reference: reference || null,
     paymentMethod: paymentMethod || "bank_transfer",
+    paymentAccount: String(selectedLedger.id),
     notes: notes || null,
     createdBy: req.session.userId!,
   }).returning();
@@ -975,15 +980,26 @@ router.put("/invoices/:id/payments/:paymentId", async (req, res): Promise<void> 
   const paymentId = parseInt(req.params.paymentId);
   if (isNaN(id) || isNaN(paymentId)) { res.status(400).json({ error: "Invalid ID" }); return; }
 
-  const { paymentDate, amount, reference, paymentMethod, notes } = req.body;
+  const [oldPayment] = await db.select().from(invoicePaymentsTable).where(and(eq(invoicePaymentsTable.id, paymentId), eq(invoicePaymentsTable.invoiceId, id), eq(invoicePaymentsTable.companyId, req.session.companyId!))).limit(1);
+  if (!oldPayment) { res.status(404).json({ error: "Payment not found" }); return; }
+  const { paymentDate, amount, reference, paymentMethod, paymentAccount, notes } = req.body;
+  const selectedLedger = await paymentLedgerForRequest(res, oldPayment.companyId, paymentMethod ?? oldPayment.paymentMethod, paymentAccount !== undefined ? paymentAccount : oldPayment.paymentAccount);
+  if (!selectedLedger) return;
   const updates: any = {};
   if (paymentDate !== undefined) updates.paymentDate = paymentDate;
   if (amount !== undefined) updates.amount = parseFloat(amount).toFixed(2);
   if (reference !== undefined) updates.reference = reference;
   if (paymentMethod !== undefined) updates.paymentMethod = paymentMethod;
+  updates.paymentAccount = String(selectedLedger.id);
   if (notes !== undefined) updates.notes = notes;
 
   await db.update(invoicePaymentsTable).set(updates).where(eq(invoicePaymentsTable.id, paymentId));
+  const [savedPayment] = await db.select().from(invoicePaymentsTable).where(eq(invoicePaymentsTable.id, paymentId));
+  const [sourceInvoice] = await db.select().from(invoicesTable).where(and(eq(invoicesTable.id, id), eq(invoicesTable.companyId, oldPayment.companyId)));
+  if (savedPayment && sourceInvoice) await postARPaymentJE({
+    ...savedPayment, currency: sourceInvoice.currency, exchangeRate: (sourceInvoice as any).exchangeRate,
+  }, sourceInvoice.invNumber, sourceInvoice.customerName, req.session.userId!, req.log);
+
   await recomputeInvoiceStatus(id);
 
   const snapshot = await getInvoicePaymentSnapshot(id);

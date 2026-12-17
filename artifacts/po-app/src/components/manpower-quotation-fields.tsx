@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ChevronDown, Trash2, Upload } from "lucide-react";
+import { ChevronDown, Pencil, Trash2, Upload, UserPlus, Users } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -413,6 +413,7 @@ export function ManpowerRequirementsCard({
   const [workersDialogOpen, setWorkersDialogOpen] = useState(false);
   const [draftIds, setDraftIds] = useState<number[]>([]);
   const [createWorkerDialogOpen, setCreateWorkerDialogOpen] = useState(false);
+  const [editingWorkerIndex, setEditingWorkerIndex] = useState<number | null>(null);
   const [newWorkerName, setNewWorkerName] = useState("");
   const [newWorkerDesignation, setNewWorkerDesignation] = useState("");
   const [createWorkerError, setCreateWorkerError] = useState("");
@@ -433,7 +434,12 @@ export function ManpowerRequirementsCard({
       .split(",")
       .map((v) => v.trim().replace(/^,+|,+$/g, ""))
       .filter(Boolean);
-    const next = existing.includes(name) ? existing : [...existing, name];
+    const isEditingWorker = editingWorkerIndex !== null && editingWorkerIndex >= 0 && editingWorkerIndex < existing.length;
+    const next = isEditingWorker
+      ? existing.map((item, i) => (i === editingWorkerIndex ? name : item))
+      : existing.includes(name)
+        ? existing
+        : [...existing, name];
     const cleanedWorkers = next.filter(Boolean).join(", ");
     setValue("manpowerDetails.workerNames", cleanedWorkers, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
     setValue("manpowerDetails.workers", String(next.length), { shouldDirty: true, shouldTouch: true, shouldValidate: true });
@@ -444,21 +450,26 @@ export function ManpowerRequirementsCard({
       const existingDesigs = currentDesig
         .split(",")
         .map((v) => v.trim().replace(/^,+|,+$/g, ""));
+      // Clamp to exactly existing.length entries (splitting "" gives [""] which is 1 extra)
+      while (existingDesigs.length > existing.length) existingDesigs.pop();
       while (existingDesigs.length < existing.length) existingDesigs.push("");
-      if (existing.includes(name)) {
+      if (isEditingWorker) {
+        existingDesigs[editingWorkerIndex] = designation;
+      } else if (existing.includes(name)) {
         const idx = existing.indexOf(name);
-        if (designation) existingDesigs[idx] = designation;
+        existingDesigs[idx] = designation;
       } else {
         existingDesigs.push(designation);
       }
       const cleanedDesigs = existingDesigs.slice(0, next.length).join(", ");
-      setSelectedDesignation(cleanedDesigs.replace(/^,\s*|,\s*$/g, "").replace(/,\s*,/g, ", "));
+      setSelectedDesignation(designation);
       setValue("manpowerDetails.designation", cleanedDesigs, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
       setCreating(false);
       setDraftName("");
       draftNameRef.current = "";
     }
 
+    setEditingWorkerIndex(null);
     setNewWorkerName("");
     setNewWorkerDesignation("");
     setCreateWorkerError("");
@@ -792,6 +803,17 @@ export function ManpowerRequirementsCard({
                       field.onChange(cleaned);
                       setValue("manpowerDetails.workerNames", cleaned, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
                       setValue("manpowerDetails.workers", String(next.length), { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                      // Sync designation list to stay index-parallel with worker names
+                      if (!existing.includes(value)) {
+                        const currentDesig = String(getValues("manpowerDetails.designation") || "");
+                        const desigParts = currentDesig.split(",").map((v) => v.trim().replace(/^,+|,+$/g, ""));
+                        while (desigParts.length > existing.length) desigParts.pop();
+                        while (desigParts.length < existing.length) desigParts.push("");
+                        desigParts.push(""); // empty slot for the new worker
+                        const newDesigStr = desigParts.slice(0, next.length).join(", ");
+                        setValue("manpowerDetails.designation", newDesigStr, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                        setSelectedDesignation("");
+                      }
                     }}
                   >
                     <FormControl>
@@ -829,7 +851,11 @@ export function ManpowerRequirementsCard({
           )}
 
           <FormField control={control} name="manpowerDetails.designation" render={({ field }) => {
-            const displayValue = field.value !== undefined && field.value !== "" ? String(field.value) : (selectedDesignation || "");
+            // If multiple workers exist, show only the last worker's designation (most recently added).
+            // The full comma-separated string is stored in field.value for data purposes.
+            const rawValue = field.value !== undefined && field.value !== "" ? String(field.value) : (selectedDesignation || "");
+            const parts = rawValue.split(",").map((v) => v.trim()).filter(Boolean);
+            const displayValue = parts.length > 1 ? (parts[parts.length - 1] || "") : (parts[0] || "");
             return (
               <FormItem className="min-w-0">
                 <FormLabel>Designation</FormLabel>
@@ -839,9 +865,22 @@ export function ManpowerRequirementsCard({
                     value={displayValue}
                     placeholder="Create designation"
                     onChange={(e) => {
-                      setSelectedDesignation(e.target.value);
-                      field.onChange(e.target.value);
-                      setValue("manpowerDetails.designation", e.target.value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                      const newVal = e.target.value;
+                      setSelectedDesignation(newVal);
+                      // Update the last worker's designation slot in the parallel list
+                      const currentDesig = String(getValues("manpowerDetails.designation") || "");
+                      const desigParts = currentDesig.split(",").map((v) => v.trim());
+                      const workerCount = workerList.length;
+                      if (workerCount > 1) {
+                        while (desigParts.length < workerCount) desigParts.push("");
+                        desigParts[workerCount - 1] = newVal;
+                        const joined = desigParts.slice(0, workerCount).join(", ");
+                        field.onChange(joined);
+                        setValue("manpowerDetails.designation", joined, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                      } else {
+                        field.onChange(newVal);
+                        setValue("manpowerDetails.designation", newVal, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                      }
                     }}
                   />
                 </FormControl>
@@ -966,63 +1005,142 @@ export function ManpowerRequirementsCard({
         </div>
 
         <Dialog open={workersDialogOpen} onOpenChange={setWorkersDialogOpen}>
-          <DialogContent className="z-[80] max-w-md">
-            <DialogHeader>
-              <DialogTitle>Workers ({workerList.length})</DialogTitle>
-            </DialogHeader>
-            {workerList.length === 0 ? (
-              <p className="py-4 text-sm text-muted-foreground text-center">No workers added yet.</p>
-            ) : (
-              <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
-                {workerList.map((w, idx) => {
-                  const desig = (designationList[idx] || designationList.find(Boolean) || "").trim();
-                  return (
-                    <div key={`${w}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                      <div className="min-w-0">
-                        <div className="font-medium text-foreground">
-                          <span className="text-xs text-muted-foreground mr-2">{idx + 1}.</span>
-                          {w}
-                        </div>
-                        {desig ? (
-                          <div className="mt-0.5 pl-5 text-xs text-muted-foreground">{desig}</div>
-                        ) : null}
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
-                        aria-label={`Remove ${w}`}
-                        onClick={() => {
-                          const next = workerList.filter((_, i) => i !== idx);
-                          const nextDesigs = designationList.filter((_, i) => i !== idx);
-                          setValue("manpowerDetails.workerNames", next.join(", "), { shouldDirty: true });
-                          setValue("manpowerDetails.workers", next.length ? String(next.length) : "", { shouldDirty: true });
-                          setValue("manpowerDetails.designation", nextDesigs.join(", "), { shouldDirty: true });
-                          setSelectedDesignation(nextDesigs.filter(Boolean).join(", "));
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <DialogFooter>
-              <Button type="button" onClick={() => setWorkersDialogOpen(false)}>Close</Button>
+          <DialogContent className="z-[80] sm:max-w-[540px] gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl shadow-[0_24px_64px_rgba(15,23,42,0.22)] [&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]">
+            <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+              <div
+                className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                aria-hidden
+              />
+              <DialogHeader className="relative space-y-0 text-left">
+                <div className="flex items-start gap-3 pr-10">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                    <Users className="h-5 w-5" strokeWidth={2.1} />
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      Workers ({workerList.length})
+                    </DialogTitle>
+                    <p className="mt-1 text-[13px] text-[#64748B]">
+                      View, edit, or remove added workers
+                    </p>
+                  </div>
+                </div>
+              </DialogHeader>
+            </div>
+            <div className="px-6 py-5">
+              {workerList.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#64748B]">No workers added yet.</p>
+              ) : (
+                <div className="max-h-72 overflow-y-auto rounded-xl border border-[#E5E7EB]">
+                  <table className="w-full border-collapse text-left font-['Inter',sans-serif]">
+                    <thead>
+                      <tr className="border-b border-[#E5E7EB] bg-[#F8FAFC] text-[13px] font-semibold text-[#334155]">
+                        <th className="px-4 py-3">Worker Name</th>
+                        <th className="px-4 py-3">Designation</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF2F7] text-[15px] text-[#334155]">
+                      {workerList.map((w, idx) => {
+                        const desig = (designationList[idx] || "").trim();
+                        return (
+                          <tr key={`${w}-${idx}`} className="transition-colors hover:bg-[#F8FBFF]">
+                            <td className="px-4 py-3 font-medium text-[#0F172A]">{w}</td>
+                            <td className="px-4 py-3 text-[#64748B]">{desig || "—"}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-lg text-[#64748B] hover:bg-[#EFF6FF] hover:text-[#2563EB]"
+                                  aria-label={`Edit ${w}`}
+                                  title="Edit"
+                                  onClick={() => {
+                                    setEditingWorkerIndex(idx);
+                                    setNewWorkerName(w);
+                                    setNewWorkerDesignation(desig);
+                                    setCreateWorkerError("");
+                                    setCreateWorkerDialogOpen(true);
+                                  }}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-lg text-[#64748B] hover:bg-red-50 hover:text-destructive"
+                                  aria-label={`Remove ${w}`}
+                                  title="Delete"
+                                  onClick={() => {
+                                    const next = workerList.filter((_, i) => i !== idx);
+                                    const nextDesigs = designationList.filter((_, i) => i !== idx);
+                                    setValue("manpowerDetails.workerNames", next.join(", "), { shouldDirty: true });
+                                    setValue("manpowerDetails.workers", next.length ? String(next.length) : "", { shouldDirty: true });
+                                    setValue("manpowerDetails.designation", nextDesigs.join(", "), { shouldDirty: true });
+                                    setSelectedDesignation(nextDesigs.filter(Boolean).join(", "));
+                                  }}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <DialogFooter className="border-t border-[#EEF2F7] bg-[#FAFBFD] px-6 py-4">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                onClick={() => setWorkersDialogOpen(false)}
+              >
+                Close
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        <Dialog open={createWorkerDialogOpen} onOpenChange={setCreateWorkerDialogOpen}>
-          <DialogContent className="z-[80] max-w-md">
-            <DialogHeader>
-              <DialogTitle>Create Worker</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 py-2">
+        <Dialog
+          open={createWorkerDialogOpen}
+          onOpenChange={(open) => {
+            setCreateWorkerDialogOpen(open);
+            if (!open) setEditingWorkerIndex(null);
+          }}
+        >
+          <DialogContent className="z-[80] sm:max-w-[460px] gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl shadow-[0_24px_64px_rgba(15,23,42,0.22)] [&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]">
+            <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+              <div
+                className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                aria-hidden
+              />
+              <DialogHeader className="relative space-y-0 text-left">
+                <div className="flex items-start gap-3 pr-10">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                    <UserPlus className="h-5 w-5" strokeWidth={2.1} />
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      {editingWorkerIndex !== null ? "Edit Worker" : "Create Worker"}
+                    </DialogTitle>
+                    <p className="mt-1 text-[13px] text-[#64748B]">
+                      {editingWorkerIndex !== null ? "Update worker name and designation" : "Add a new worker and designation"}
+                    </p>
+                  </div>
+                </div>
+              </DialogHeader>
+            </div>
+            <div className="space-y-4 px-6 py-5">
               <div className="space-y-1.5">
-                <Label htmlFor="create-worker-name" className="text-sm font-medium">Worker Name <span className="text-destructive">*</span></Label>
+                <Label htmlFor="create-worker-name" className="font-sans text-[16px] font-semibold text-[#334155]">
+                  Worker Name <span className="text-[#EF4444]">*</span>
+                </Label>
                 <Input
                   id="create-worker-name"
                   placeholder="Enter worker name"
@@ -1038,11 +1156,14 @@ export function ManpowerRequirementsCard({
                       handleSaveNewWorker();
                     }
                   }}
+                  className="h-11 rounded-xl border-[#E2E8F0] bg-white text-[14px] text-[#0F172A]"
                   autoFocus
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="create-worker-designation" className="text-sm font-medium">Designation</Label>
+                <Label htmlFor="create-worker-designation" className="font-sans text-[16px] font-semibold text-[#334155]">
+                  Designation
+                </Label>
                 <Input
                   id="create-worker-designation"
                   placeholder="Enter designation (e.g. Electrician, Welder)"
@@ -1055,17 +1176,32 @@ export function ManpowerRequirementsCard({
                       handleSaveNewWorker();
                     }
                   }}
+                  className="h-11 rounded-xl border-[#E2E8F0] bg-white text-[14px] text-[#0F172A]"
                 />
               </div>
               {createWorkerError ? (
                 <p className="text-xs font-medium text-destructive">{createWorkerError}</p>
               ) : null}
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreateWorkerDialogOpen(false)}>
+            <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFD] px-6 py-4">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                onClick={() => setCreateWorkerDialogOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="button" onClick={handleSaveNewWorker}>
+              <Button
+                type="button"
+                onClick={handleSaveNewWorker}
+                style={{
+                  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                  backgroundColor: "#2B7BE8",
+                  borderColor: "transparent",
+                }}
+                className="h-10 rounded-xl border-0 px-5 font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95"
+              >
                 Save
               </Button>
             </DialogFooter>

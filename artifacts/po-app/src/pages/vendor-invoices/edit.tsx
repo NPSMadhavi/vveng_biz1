@@ -23,7 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
-import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
+import { filterInvoiceVendors, mapPurchaseOrderToViLines } from "@/lib/vendor-invoice-sources";
 import { filterDocsByManpowerScope } from "@/lib/doc-manpower";
 import { withReturnTo } from "@/lib/return-to";
 import { CURRENCIES, formatExchangeRate } from "@/lib/currencies";
@@ -241,13 +241,10 @@ export default function VendorInvoiceEdit() {
     if (calculated && !pi?.dueDate) setDueDate(calculated);
   }, [piDate, paymentTerms, pi?.dueDate]);
 
-  const filteredVendors = useMemo(() => {
-    const partyOk = location.startsWith("/manpower/") ? isManpowerParty : isGeneralParty;
-    const matching = vendors.filter((v: any) => partyOk(v));
-    if (!vendorSearch.trim()) return matching.slice(0, 50);
-    const q = vendorSearch.toLowerCase();
-    return matching.filter((v: any) => v.name.toLowerCase().includes(q)).slice(0, 50);
-  }, [vendors, vendorSearch, location]);
+  const filteredVendors = useMemo(
+    () => filterInvoiceVendors(vendors, vendorSearch),
+    [vendors, vendorSearch],
+  );
 
   const vendorName = selectedVendor ? selectedVendor.name : vendorSearch.trim();
 
@@ -476,16 +473,9 @@ export default function VendorInvoiceEdit() {
   };
 
   const loadPoItems = (selectedPos: any[]) => {
-    const lines: VendorInvoiceLineItem[] = [];
-    for (const po of selectedPos) {
-      for (const it of po.items || []) {
-        lines.push(mapDocItemsToViLines([it])[0]);
-      }
-    }
-    if (lines.length > 0) {
-      setLineItems(lines);
-      setItemsAutoFilled(true);
-    }
+    const lines = selectedPos.flatMap(mapPurchaseOrderToViLines);
+    setLineItems(lines.length > 0 ? lines : [emptyViLineItem()]);
+    setItemsAutoFilled(lines.length > 0);
   };
 
   const togglePo = (po: any) => {
@@ -548,7 +538,7 @@ export default function VendorInvoiceEdit() {
   };
 
   const handleSave = async (openPreview = true) => {
-    if (!piNumber.trim()) { toast({ title: "Error", description: "Vendor PI number is required", variant: "destructive" }); return; }
+    if (!piNumber.trim()) { toast({ title: "Error", description: "VI number is required", variant: "destructive" }); return; }
     if (!vendorName) {
       toast({
         title: "Error",
@@ -619,6 +609,8 @@ export default function VendorInvoiceEdit() {
       );
       qc.setQueryData(["vendor-invoice", String(id)], updated);
       await qc.invalidateQueries({ queryKey: ["vendor-invoices"] });
+      await qc.invalidateQueries({ queryKey: ["/api/vendor-invoices"] });
+      await qc.invalidateQueries({ queryKey: ["profit-loss"] });
       await qc.invalidateQueries({ queryKey: ["vendor-invoice", id] });
       await invalidateInventoryQueries(qc);
       if (openPreview) {
@@ -672,7 +664,7 @@ export default function VendorInvoiceEdit() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-start">
             <div className="space-y-1.5">
-              <Label>Vendor Invoice Number <span className="text-destructive">*</span></Label>
+              <Label>VI Number <span className="text-destructive">*</span></Label>
               <Input
                 value={piNumber}
                 onChange={e => setPiNumber(e.target.value)}
@@ -815,11 +807,6 @@ export default function VendorInvoiceEdit() {
                             {v.currency && <span className="text-xs text-muted-foreground">{v.currency}</span>}
                           </button>
                         ))}
-                        {vendors.length > 50 && filteredVendors.length === 50 && (
-                          <div className="px-3 py-1.5 text-xs text-muted-foreground border-t">
-                            Showing first 50 results — type to narrow down
-                          </div>
-                        )}
                       </>
                     )}
                   </div>
@@ -961,6 +948,7 @@ export default function VendorInvoiceEdit() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
                   <SelectItem value="standard_rated">Standard Rate (SR 9%)</SelectItem>
                   <SelectItem value="zero_rated">Zero-Rated (ZR 0%)</SelectItem>
                   <SelectItem value="exempt">Exempt (ES)</SelectItem>

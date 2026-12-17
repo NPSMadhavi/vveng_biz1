@@ -478,6 +478,7 @@ export default function DebitNoteEdit() {
                       >
                         <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
+                          <SelectItem value="none">None</SelectItem>
                           <SelectItem value="standard_rated">Standard Rate (SR 9%)</SelectItem>
                           <SelectItem value="zero_rated">Zero-Rated (ZR 0%)</SelectItem>
                           <SelectItem value="exempt">Exempt (ES)</SelectItem>

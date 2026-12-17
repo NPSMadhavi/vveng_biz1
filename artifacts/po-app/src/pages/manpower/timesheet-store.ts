@@ -17,6 +17,7 @@ export type TimesheetEntry = {
   overtimeHours: string;
   dayType: string;
   days?: number;
+  attendanceDates?: string[];
   remarks?: string;
 };
 

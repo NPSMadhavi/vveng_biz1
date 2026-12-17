@@ -93,6 +93,7 @@ export default function PurchaseQuotationEdit() {
   const [stockPickerIndex, setStockPickerIndex] = useState<number | null>(null);
   const [isOverseas, setIsOverseas] = useState(false);
   const initialized = useRef(false);
+  const [hydratedId, setHydratedId] = useState<number | null>(null);
   const [directoryCurrency, setDirectoryCurrency] = useState<string>("");
   const [directoryCurrencyName, setDirectoryCurrencyName] = useState<string>("");
   const [pendingConfirmValues, setPendingConfirmValues] = useState<z.infer<typeof schema> | null>(null);
@@ -128,6 +129,7 @@ export default function PurchaseQuotationEdit() {
       currency: "SGD", status: "draft", tax: 9,
       discountAmount: 0,
       isPrivate: false,
+      manpowerDetails: { ...emptyManpowerDetails, source: "supplier" },
       items: [{ type: "item" as const, sectionLabel: "", sectionAlign: "left" as const, partNumber: "", description: "", qty: 1, uom: "", unitPrice: 0, discount: 0, isFoc: false, itemImage: "" }],
     },
   });
@@ -136,6 +138,7 @@ export default function PurchaseQuotationEdit() {
   // Re-hydrate when opening a different quotation (or when cached doc id mismatches route).
   useEffect(() => {
     initialized.current = false;
+    setHydratedId(null);
   }, [id]);
 
   useEffect(() => {
@@ -222,6 +225,7 @@ export default function PurchaseQuotationEdit() {
       setDiscountPct(0);
     }
     initialized.current = true;
+    setHydratedId(Number(d.id));
   }, [doc, form, id]);
 
   const { fields, append, remove, insert, update } = useFieldArray({ control: form.control, name: "items" });
@@ -381,7 +385,7 @@ export default function PurchaseQuotationEdit() {
     onDownload: () => { void form.handleSubmit((v) => onSubmit(v, true), onFormInvalid)(); },
   });
 
-  if (!doc) return <div className="flex items-center justify-center h-64"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
+  if (!doc || hydratedId !== Number((doc as any).id)) return <div className="flex items-center justify-center h-64"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">

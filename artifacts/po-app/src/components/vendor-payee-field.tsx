@@ -17,11 +17,13 @@ export function VendorPayeeField({
   value,
   onChange,
   kind = "vendor",
+  allowNone = false,
 }: {
   id?: string;
   value: string;
   onChange: (value: string) => void;
   kind?: "vendor" | "customer";
+  allowNone?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -67,7 +69,7 @@ export function VendorPayeeField({
         <Input
           id={id}
           value={value}
-          placeholder={isCustomer ? "Select customer or type payer name" : "Select vendor or type payee name"}
+          placeholder={allowNone && !value ? "None" : isCustomer ? "Select customer or type payer name" : "Select vendor or type payee name"}
           autoComplete="off"
           className={cn("pr-8", exact && "border-primary/40 bg-primary/5")}
           onFocus={() => setOpen(true)}
@@ -91,6 +93,12 @@ export function VendorPayeeField({
       </div>
       {open && (
         <div className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-md border bg-popover shadow-lg">
+          {allowNone && (
+            <button type="button" className="flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm hover:bg-accent"
+              onMouseDown={(event) => { event.preventDefault(); onChange(""); setOpen(false); }}>
+              <Check className={cn("h-3.5 w-3.5", !value ? "opacity-100" : "opacity-0")} />None
+            </button>
+          )}
           {matches.length === 0 ? (
             <div className="px-3 py-2 text-sm text-muted-foreground">
               {query ? `No ${noun}s matching "${value.trim()}"` : `No ${noun}s in directory`}

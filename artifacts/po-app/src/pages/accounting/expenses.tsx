@@ -56,6 +56,7 @@ interface Account {
 }
 
 const GST_LABELS: Record<string, string> = {
+  none: "None",
   standard_rated: "Standard-Rated (9%)",
   zero_rated:     "Zero-Rated (0%)",
   exempt:         "Exempt",

@@ -1,3 +1,5 @@
+import { resolvePaymentLedger } from "./payment-ledger.js";
+import { syncPaymentJournal } from "./payment-journal-sync.js";
 /**
  * income-auto-post.ts
  *
@@ -49,6 +51,8 @@ export async function postIncomeJE(
     gstAmount: number | string;
     gstTreatment: string;
     accountId?: number | null;
+    paymentAccount?: string | null;
+    paymentMethod?: string | null;
     currency?: string | null;
     exchangeRate?: string | number | null;
   },
@@ -60,18 +64,7 @@ export async function postIncomeJE(
   const periodCheck = await assertPeriodWritable(income.companyId, income.incomeDate);
   if (!periodCheck.ok) throw new Error(periodCheck.error);
 
-  // Idempotency check
-  const [existing] = await db.select({ id: journalEntriesTable.id })
-    .from(journalEntriesTable)
-    .where(and(
-      eq(journalEntriesTable.companyId, income.companyId),
-      eq(journalEntriesTable.refType, "income_record"),
-      eq(journalEntriesTable.refId, income.id),
-    ))
-    .limit(1);
-  if (existing) return;
-
-  const bankAcct = await getAccountByCode(income.companyId, "1010");
+  const bankAcct = await resolvePaymentLedger(income.companyId, income.paymentMethod, income.paymentAccount);
   // Fall back to account 4200 (Other Operating Revenue) if no accountId given
   const revenueAcct = income.accountId
     ? await getAccountById(income.accountId)
@@ -91,36 +84,32 @@ export async function postIncomeJE(
   const desc       = income.description;
 
   try {
-    const [entry] = await db.insert(journalEntriesTable).values({
-      companyId:   income.companyId,
-      entryDate:   income.incomeDate,
-      description: desc,
-      refType:     "income_record",
-      refId:       income.id,
-      refNumber:   `INC-${income.id}`,
-      status:      "posted",
-      createdBy:   userId,
-    }).returning();
-
+    const entry = { id: 0 };
+    const plannedLines: Array<{ journalEntryId: number; accountId: number; description: string; debit: string; credit: string }> = [];
     if (isStdRated) {
       const gstAcct = await getAccountByCode(income.companyId, "2010");
       if (!gstAcct) {
         if (log) log.warn({ companyId: income.companyId }, "income-auto-post: GST output account 2010 not found");
         return;
       }
-      await db.insert(journalLinesTable).values([
+      plannedLines.push(...[
         { journalEntryId: entry.id, accountId: bankAcct.id,    description: desc, debit: gross, credit: "0.00" },
         { journalEntryId: entry.id, accountId: revenueAcct.id, description: desc, debit: "0.00", credit: net   },
         { journalEntryId: entry.id, accountId: gstAcct.id,     description: desc, debit: "0.00", credit: gst   },
       ]);
     } else {
-      await db.insert(journalLinesTable).values([
+      plannedLines.push(...[
         { journalEntryId: entry.id, accountId: bankAcct.id,    description: desc, debit: net,   credit: "0.00" },
         { journalEntryId: entry.id, accountId: revenueAcct.id, description: desc, debit: "0.00", credit: net   },
       ]);
     }
+    const journalId = await syncPaymentJournal({
+      companyId: income.companyId, refType: "income_record", refId: income.id, refNumber: `INC-${income.id}`,
+      entryDate: income.incomeDate, description: desc, userId, lines: plannedLines,
+    });
   } catch (err) {
     if (log) log.error({ err, incomeId: income.id }, "income-auto-post: JE insert failed (non-fatal)");
+    throw err;
   }
 }
 

@@ -1,3 +1,4 @@
+import { installLiveDataUpdates } from "./lib/live-data-updates";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
@@ -71,6 +72,7 @@ if (import.meta.env.DEV) {
 
 function start() {
   bootstrapBrowserSession();
+  installLiveDataUpdates();
   createRoot(document.getElementById("root")!).render(<App />);
   installBrowserSuggestionBlocker();
 }

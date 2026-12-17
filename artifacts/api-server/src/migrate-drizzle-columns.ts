@@ -536,6 +536,11 @@ export const DRIZZLE_TABLE_CREATES: string[] = [
  * All statements are non-destructive and idempotent.
  */
 export const DRIZZLE_COLUMN_MIGRATIONS: string[] = [
+  `ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_account text`,
+  `ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS payment_account text`,
+  `ALTER TABLE income_records ADD COLUMN IF NOT EXISTS payment_account text`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS payment_account text`,
+
   // ── sales_orders ──────────────────────────────────────────────────────────
   `ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS inv_id integer`,
   `ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS inv_number text`,

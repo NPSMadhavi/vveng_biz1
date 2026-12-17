@@ -1,3 +1,5 @@
+import { ensurePaymentLedgerColumns, resolvePaymentLedger } from "./payment-ledger.js";
+import { syncPaymentJournal } from "./payment-journal-sync.js";
 /**
  * invoice-payment-je.ts
  *
@@ -12,7 +14,7 @@
  * Only posts for Singapore companies (same rule as invoice-auto-post).
  */
 
-import { db, accountsTable, journalEntriesTable, journalLinesTable, companiesTable } from "@workspace/db";
+import { invoicePaymentsTable, db, accountsTable, journalEntriesTable, journalLinesTable, companiesTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
 import { ensureAccountsSeeded } from "./accounts-seed.js";
 import { isSingaporeCountry } from "./singapore.js";
@@ -43,6 +45,8 @@ export async function postARPaymentJE(
     paymentDate: string;
     amount: number | string;
     reference?: string | null;
+    paymentMethod?: string | null;
+    paymentAccount?: string | null;
     currency?: string | null;
     exchangeRate?: string | number | null;
   },
@@ -51,56 +55,23 @@ export async function postARPaymentJE(
   userId: number,
   log?: any,
 ): Promise<void> {
+  await ensurePaymentLedgerColumns();
   if (!(await isSingapore(payment.companyId))) return;
-
   await ensureAccountsSeeded(payment.companyId);
-
-  const periodCheck = await assertPeriodWritable(payment.companyId, payment.paymentDate);
-  if (!periodCheck.ok) throw new Error(periodCheck.error);
-
-  const [existing] = await db.select({ id: journalEntriesTable.id })
-    .from(journalEntriesTable)
-    .where(and(
-      eq(journalEntriesTable.companyId, payment.companyId),
-      eq(journalEntriesTable.refType, "invoice_payment"),
-      eq(journalEntriesTable.refId, payment.id),
-    ))
-    .limit(1);
-  if (existing) return;
-
-  const [bankAcct, arAcct] = await Promise.all([
-    getAccountByCode(payment.companyId, "1010"),
-    getAccountByCode(payment.companyId, "1100"),
-  ]);
-  if (!bankAcct || !arAcct) {
-    if (log) log.warn({ companyId: payment.companyId }, "invoice-payment-je: bank (1010) or AR (1100) account not found");
-    return;
-  }
-
-  // Ledger is SGD-only — convert document-currency payment amounts
+  const [saved] = await db.select().from(invoicePaymentsTable).where(and(eq(invoicePaymentsTable.id, payment.id), eq(invoicePaymentsTable.companyId, payment.companyId))).limit(1);
+  const ledger = await resolvePaymentLedger(payment.companyId, payment.paymentMethod ?? saved?.paymentMethod, payment.paymentAccount ?? saved?.paymentAccount);
+  const other = await getAccountByCode(payment.companyId, "1100");
+  if (!other) throw new Error("Settlement account 1100 not found");
   const amount = toSgdFixed(payment.amount, payment.currency, payment.exchangeRate);
-  const ref    = payment.reference ? ` (Ref: ${payment.reference})` : "";
-  const desc   = `Payment received — Invoice ${invNumber} — ${customerName}${ref}`;
-
-  try {
-    const [entry] = await db.insert(journalEntriesTable).values({
-      companyId:   payment.companyId,
-      entryDate:   payment.paymentDate,
-      description: desc,
-      refType:     "invoice_payment",
-      refId:       payment.id,
-      refNumber:   invNumber,
-      status:      "posted",
-      createdBy:   userId,
-    }).returning();
-
-    await db.insert(journalLinesTable).values([
-      { journalEntryId: entry.id, accountId: bankAcct.id, description: desc, debit: amount,  credit: "0.00" },
-      { journalEntryId: entry.id, accountId: arAcct.id,   description: desc, debit: "0.00", credit: amount  },
-    ]);
-  } catch (err) {
-    if (log) log.error({ err, invNumber }, "invoice-payment-je: JE insert failed (non-fatal)");
-  }
+  const description = `Payment received — Invoice ${invNumber} — ${customerName}${payment.reference ? ` (Ref: ${payment.reference})` : ""}`;
+  await syncPaymentJournal({
+    companyId: payment.companyId, refType: "invoice_payment", refId: payment.id, refNumber: invNumber,
+    entryDate: payment.paymentDate, description, userId,
+    lines: [
+      { accountId: ledger.id, debit: amount, credit: "0.00" },
+      { accountId: other.id, debit: "0.00", credit: amount },
+    ],
+  });
 }
 
 export async function reverseARPaymentJE(

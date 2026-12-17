@@ -301,7 +301,7 @@ export default function VendorInvoiceList() {
       <BulkEmailBar
         searchTerm={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search by PI number, vendor or PO..."
+        searchPlaceholder="Search by VI number, vendor or PO..."
         partyLabel="Vendor"
         partyFilter={bulk.partyFilter}
         partyNames={bulk.partyNames}
@@ -331,7 +331,7 @@ export default function VendorInvoiceList() {
               <thead>
                 <tr className="border-0 hover:bg-transparent">
                   <BulkSelectHeader allSelected={allSelected} someSelected={someSelected} disabled={sendable.length === 0} onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)} label="Select all vendor invoices" />
-                  <th className={thClass()}>Vendor PI #</th>
+                  <th className={thClass()}>VI Number</th>
                   <th className={thClass()}>Vendor</th>
                   <th className={thClass()}>Linked PO(s)</th>
                   <th className={thClass()}>PI Date</th>

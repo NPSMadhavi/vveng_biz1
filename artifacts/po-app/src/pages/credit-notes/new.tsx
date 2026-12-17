@@ -23,6 +23,7 @@ import { FormAmountInput, FormQtyInput } from "@/components/form-qty-input";
 import { ImportItemsDialog } from "@/components/import-items-dialog";
 import { ImportFromPODialog, type InvoiceImportItem } from "@/components/import-from-po-dialog";
 import { StockItemPickerDialog, type StockItemSelection } from "@/components/stock-item-picker-dialog";
+import { invoiceCreditBillingDetails, creditBillingItems, fetchCreditNoteInvoice } from "@/lib/credit-note-billing";
 import { InvoiceRefPicker, type InvoiceRefOption } from "@/components/invoice-ref-picker";
 import { ItemImageField } from "@/components/item-image-field";
 import { useVoucherAttachment } from "@/components/voucher-document-upload";
@@ -89,6 +90,7 @@ const schema = z.object({
   paymentTerms: z.string().default(""),
   notes: z.string().default(""),
   isPrivate: z.boolean().default(false),
+  manpowerDetails: z.record(z.any()).optional(),
   items: z.array(itemSchema).min(1, "At least one item is required"),
 });
 
@@ -178,6 +180,7 @@ export default function CreditNoteNew() {
       currency: "SGD", taxRate: 9, discountAmount: 0,
       paymentTerms: "", notes: "",
       isPrivate: false,
+      manpowerDetails: { customerBillingRates: [] },
       items: [{ ...blankCnItem }],
     },
   });
@@ -198,7 +201,9 @@ export default function CreditNoteNew() {
   const watchTax = form.watch("taxRate");
   const watchDiscount = form.watch("discountAmount");
 
-  const subtotal = watchItems.filter(i => i.type !== "section" && !(i as any).isFoc).reduce((s, i) => {
+  const billingDetails = form.watch("manpowerDetails");
+  const calculationItems = isManpower ? creditBillingItems(billingDetails?.customerBillingRates || []) : watchItems;
+  const subtotal = calculationItems.filter(i => i.type !== "section" && !(i as any).isFoc).reduce((s, i) => {
     return s + calcAmount(i.qty ?? 0, i.unitPrice ?? 0, i.discount ?? 0);
   }, 0);
   const docDiscount = Number(watchDiscount) || 0;
@@ -259,42 +264,35 @@ export default function CreditNoteNew() {
     const disc = Number(inv.discountAmount) || 0;
     const taxAmt = Number(inv.tax) || 0;
     const taxable = sub - disc;
-    if (taxable > 0 && taxAmt > 0) {
-      form.setValue("taxRate", Math.round((taxAmt / taxable) * 1000) / 10);
-    }
-    if (disc > 0) form.setValue("discountAmount", disc);
+    form.setValue("taxRate", taxable > 0 && taxAmt > 0 ? Math.round((taxAmt / taxable) * 1000) / 10 : 0);
+    setIsOverseas(taxAmt <= 0);
+    form.setValue("discountAmount", disc);
 
+    if (isManpower) {
+      const details = invoiceCreditBillingDetails(inv);
+      form.setValue("manpowerDetails", details, { shouldDirty: true });
+      form.setValue("manpowerDetails.customerBillingRates", details.customerBillingRates, { shouldDirty: true });
+    }
     replace(mapInvoiceItemsToCn(inv.items || []));
     lastLoadedRef.current = inv.invNumber || "";
     toast({
       title: "Invoice loaded",
-      description: `${inv.invNumber}: customer and stock line items filled automatically.`,
+      description: `${inv.invNumber}: customer and billing details filled automatically.`,
     });
   }
 
-  const loadFromInvoice = useCallback(async (rawNumber: string) => {
+  const loadFromInvoice = useCallback(async (rawNumber: string, invoiceId?: number) => {
     const invNumber = rawNumber.trim();
     if (!invNumber) return;
     if (lastLoadedRef.current.toLowerCase() === invNumber.toLowerCase()) return;
 
     setLoadingInvoice(true);
     try {
-      const res = await fetch(`/api/invoices/by-number/${encodeURIComponent(invNumber)}`, {
-        credentials: "include",
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        toast({
-          title: "Invoice not found",
-          description: err.error || `No invoice matching "${invNumber}"`,
-          variant: "destructive",
-        });
-        return;
-      }
-      const inv = await res.json();
+      const inv = await fetchCreditNoteInvoice(invNumber, invoiceId);
+      if (String(form.getValues("refInvNumber") || "").trim().toLowerCase() !== invNumber.toLowerCase()) return;
       applyInvoiceToForm(inv);
-    } catch {
-      toast({ title: "Failed to load invoice", variant: "destructive" });
+    } catch (error: any) {
+      toast({ title: "Failed to load invoice", description: error.message, variant: "destructive" });
     } finally {
       setLoadingInvoice(false);
     }
@@ -308,9 +306,9 @@ export default function CreditNoteNew() {
     try {
       const payload = applyManpowerScopeToPayload({
         ...values,
-        items: values.items.map((item) => ({
+        items: (isManpower ? creditBillingItems(values.manpowerDetails?.customerBillingRates || []) : values.items).map((item) => ({
           ...item,
-          amount: item.type === "section" ? 0 : calcAmount(item.qty ?? 0, item.unitPrice ?? 0, item.discount ?? 0),
+          amount: item.type === "section" || item.isFoc ? 0 : calcAmount(item.qty ?? 0, item.unitPrice ?? 0, item.discount ?? 0),
         })),
         subtotal, tax, totalAmount: total, status,
         ...attachment.payload,
@@ -465,11 +463,7 @@ export default function CreditNoteNew() {
                           }}
                           onSelectInvoice={(inv) => {
                             lastLoadedRef.current = "";
-                            if (Array.isArray(inv.items) && inv.items.length > 0) {
-                              applyInvoiceToForm(inv);
-                            } else {
-                              void loadFromInvoice(inv.invNumber);
-                            }
+                            void loadFromInvoice(inv.invNumber, inv.id);
                           }}
                           onCommitTyped={(v) => {
                             lastLoadedRef.current = "";

@@ -1,3 +1,5 @@
+import { WalletCards } from "lucide-react";
+import { PaymentDialogContent, paymentPrimaryButtonClass, paymentPrimaryButtonStyle } from "@/components/payment-dialog";
 import { useDocNav } from "@/lib/doc-nav";
 import { useGetInvoice, getGetInvoiceQueryKey, getListInvoicesQueryKey, useVoidInvoice, useKnockOffInvoice, useGetSettings, getGetSettingsQueryKey } from "@workspace/api-client-react";
 import { useParams } from "wouter";
@@ -351,7 +353,7 @@ export default function InvoiceView() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ paymentDate: payDate, amount: amtNum, reference: payRef || null, paymentMethod: payMethod, notes: payNotes || null }),
+        body: JSON.stringify({ paymentDate: payDate, amount: amtNum, reference: payRef || null, paymentMethod: payMethod, paymentAccount: payBank || null, notes: payNotes || null }),
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.error || "Failed"); }
       const data = await res.json().catch(() => ({}));
@@ -373,6 +375,7 @@ export default function InvoiceView() {
     setEpDate(p.paymentDate ? p.paymentDate.split("T")[0] : new Date().toISOString().split("T")[0]);
     setEpAmount(String(p.amount));
     setEpMethod(p.paymentMethod || "bank_transfer");
+    setEpBank(p.paymentAccount || "");
     setEpRef(p.reference || "");
     setEpNotes(p.notes || "");
     setEditPaymentOpen(true);
@@ -385,7 +388,7 @@ export default function InvoiceView() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ paymentDate: epDate, amount: parseFloat(epAmount), reference: epRef || null, paymentMethod: epMethod, notes: epNotes || null }),
+        body: JSON.stringify({ paymentDate: epDate, amount: parseFloat(epAmount), reference: epRef || null, paymentMethod: epMethod, paymentAccount: epBank || null, notes: epNotes || null }),
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.error || "Failed"); }
       const data = await res.json().catch(() => ({}));
@@ -532,8 +535,8 @@ export default function InvoiceView() {
             <Copy className="h-4 w-4" />Copy to New Invoice
           </Button>
           {canRecordPayment && (
-            <Button className="gap-2 bg-emerald-600 hover:bg-emerald-700" onClick={openPaymentDialog}>
-              <Plus className="h-4 w-4" />Record Payment
+            <Button className={cn("gap-2", paymentPrimaryButtonClass)} style={paymentPrimaryButtonStyle} onClick={openPaymentDialog}>
+              <WalletCards className="h-4 w-4" />Payment Record
             </Button>
           )}
           {canVoid && (
@@ -773,8 +776,8 @@ export default function InvoiceView() {
               <span className="text-sm font-normal text-muted-foreground">{payments.length} payment{payments.length !== 1 ? "s" : ""}</span>
             </div>
             {canRecordPayment && (
-              <Button size="sm" className="gap-1.5 bg-emerald-600 hover:bg-emerald-700" onClick={openPaymentDialog}>
-                <Plus className="h-3.5 w-3.5" />Record Payment
+              <Button size="sm" className={cn("gap-1.5", paymentPrimaryButtonClass)} style={paymentPrimaryButtonStyle} onClick={openPaymentDialog}>
+                <WalletCards className="h-3.5 w-3.5" />Payment Record
               </Button>
             )}
           </CardHeader>
@@ -930,7 +933,7 @@ export default function InvoiceView() {
 
       {/* Record Payment Dialog */}
       <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
-        <DialogContent className="max-w-md">
+        <PaymentDialogContent>
           <DialogHeader>
             <DialogTitle>Record Payment — {doc.invNumber}</DialogTitle>
           </DialogHeader>
@@ -972,15 +975,15 @@ export default function InvoiceView() {
               disabled={paySubmitting || !payDate || !payAmount}
               onClick={handleAddPayment}
             >
-              {paySubmitting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</> : "Record Payment"}
+              {paySubmitting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</> : "Payment Record"}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PaymentDialogContent>
       </Dialog>
 
       {/* Edit Payment Dialog */}
       <Dialog open={editPaymentOpen} onOpenChange={setEditPaymentOpen}>
-        <DialogContent className="max-w-md">
+        <PaymentDialogContent>
           <DialogHeader>
             <DialogTitle>Edit Payment</DialogTitle>
           </DialogHeader>
@@ -1017,7 +1020,7 @@ export default function InvoiceView() {
               {epSubmitting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</> : "Save Changes"}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PaymentDialogContent>
       </Dialog>
 
       {/* Void Invoice Dialog */}

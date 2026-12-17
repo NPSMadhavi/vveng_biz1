@@ -277,16 +277,11 @@ export function payPeriodOverlapsMonth(
 }
 
 export function isPayslipMonthSelectable(
-  year: number,
-  month: number,
-  now = new Date()
+  _year: number,
+  _month: number,
+  _now = new Date()
 ): boolean {
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth() + 1;
-
-  if (year > currentYear) return false;
-  // Payslips are only available after the calendar month ends.
-  if (year === currentYear && month >= currentMonth) return false;
+  // Any month that has finalized payroll records can be downloaded immediately.
   return true;
 }
 

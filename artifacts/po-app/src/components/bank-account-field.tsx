@@ -1,4 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/auth-context";
+import { filterPaymentLedgers, paymentLedgerKind, type PaymentLedger, type PaymentLedgerKind } from "@/lib/payment-ledgers";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -129,6 +132,7 @@ export function saveNewBankAccount(item: Omit<BankAccountItem, "id" | "label">):
 }
 
 export interface SelectBankAccountFieldProps {
+  accountKind?: PaymentLedgerKind;
   value?: string | null;
   onChange: (val: string) => void;
   placeholder?: string;
@@ -137,6 +141,7 @@ export interface SelectBankAccountFieldProps {
 }
 
 export function SelectBankAccountField({
+  accountKind = "bank",
   value,
   onChange,
   placeholder = "Select Bank Account",
@@ -144,6 +149,30 @@ export function SelectBankAccountField({
   className = "",
 }: SelectBankAccountFieldProps) {
   const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+  const { selectedCompany } = useAuth();
+  const queryClient = useQueryClient();
+  const { data: ledgerAccounts = [], isLoading, isError, refetch } = useQuery<PaymentLedger[]>({
+    queryKey: ["payment-ledgers", selectedCompany?.id],
+    enabled: !!selectedCompany?.id,
+    queryFn: async () => {
+      const response = await fetch("/api/accounts", { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load payment ledgers");
+      return response.json();
+    },
+  });
+  const ledgerOptions = useMemo(() => {
+    const knownBankIds = ledgerAccounts.filter((account) => bankAccounts.some((bank) => bankMatchesAccount(bank, account))).map((account) => account.id);
+    return filterPaymentLedgers(ledgerAccounts, accountKind, knownBankIds);
+  }, [ledgerAccounts, accountKind, bankAccounts]);
+  const options = ledgerOptions.map((account) => ({ id: `ledger-${account.id}`, value: String(account.id), label: `${account.code} - ${account.name}` }));
+  if (accountKind === "bank") {
+    for (const bank of bankAccounts) {
+      if (!ledgerAccounts.some((account) => bankMatchesAccount(bank, account))) {
+        options.push({ id: bank.id, value: bank.label, label: bank.label });
+      }
+    }
+  }
+  const accountLabel = accountKind === "cash" ? "Cash" : "Bank";
   const [createBankOpen, setCreateBankOpen] = useState(false);
   const [newBankName, setNewBankName] = useState("");
   const [newBankCode, setNewBankCode] = useState("");
@@ -177,7 +206,7 @@ export function SelectBankAccountField({
     setNewSwiftBic("");
   };
 
-  const handleCreateBank = () => {
+  const handleCreateBank = async () => {
     if (!newBankName.trim() || !newAccountNum.trim()) return;
     const created = saveNewBankAccount({
       bankName: newBankName.trim(),
@@ -190,7 +219,8 @@ export function SelectBankAccountField({
     onChange(created.label);
     resetCreateForm();
     setCreateBankOpen(false);
-    void syncStoredBanksToChartOfAccounts();
+    await syncStoredBanksToChartOfAccounts();
+    await queryClient.invalidateQueries({ queryKey: ["payment-ledgers"] });
   };
 
   const safeVal = value || "";
@@ -200,6 +230,7 @@ export function SelectBankAccountField({
       <Select
         disabled={disabled}
         value={safeVal}
+        onOpenChange={(open) => { if (open) void refetch(); }}
         onValueChange={(val) => {
           if (val === "CREATE_NEW_BANK_ACCOUNT") {
             setCreateBankOpen(true);
@@ -217,32 +248,32 @@ export function SelectBankAccountField({
           position="popper"
           className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-trigger-width)]"
         >
-          <SelectItem
+          {accountKind === "bank" && <SelectItem
             value="CREATE_NEW_BANK_ACCOUNT"
             className="text-xs font-medium text-[#2563EB] cursor-pointer border-b pb-1.5 mb-1 truncate"
           >
             + Create Bank Account
-          </SelectItem>
+          </SelectItem>}
           {safeVal && (
             <SelectItem
               value="__CLEAR_BANK_ACCOUNT__"
               className="text-xs text-muted-foreground cursor-pointer border-b pb-1 mb-1 truncate italic"
             >
-              Clear Bank Account
+              Clear {accountLabel} Account
             </SelectItem>
           )}
-          {bankAccounts.length === 0 && !safeVal && (
+          {options.length === 0 && !safeVal && (
             <div className="px-3 py-2 text-xs text-muted-foreground italic leading-tight">
-              No bank accounts created yet.
+              {isLoading ? "Loading ledgers..." : isError ? "Could not load ledgers. Close and reopen to retry." : `No ${accountKind} ledgers available.`}
             </div>
           )}
-          {safeVal && !bankAccounts.some((acc) => acc.label === safeVal) && (
+          {safeVal && !options.some((acc) => acc.value === safeVal) && (
             <SelectItem value={safeVal} className="truncate">
               {safeVal}
             </SelectItem>
           )}
-          {bankAccounts.map((acc) => (
-            <SelectItem key={acc.id} value={acc.label} className="truncate">
+          {options.map((acc) => (
+            <SelectItem key={acc.id} value={acc.value} className="truncate">
               {acc.label}
             </SelectItem>
           ))}
@@ -343,16 +374,18 @@ export function BankAccountField({
   paymentMethods,
   className,
 }: BankAccountFieldProps & { className?: string }) {
-  const isBankTransfer =
-    paymentMethod === "bank_transfer" ||
-    paymentMethod === "Bank Transfer" ||
-    paymentMethod?.toLowerCase().includes("bank");
+  const accountKind = paymentLedgerKind(paymentMethod);
+  const enabled = accountKind !== null;
+  const accountLabel = accountKind === "cash" ? "Cash" : "Bank";
 
   return (
     <div className={className ?? "grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0"}>
       <div className="space-y-1.5">
         <Label className="text-[16px] font-semibold text-[#334155]">Payment Method</Label>
-        <Select value={paymentMethod} onValueChange={onPaymentMethodChange}>
+        <Select value={paymentMethod} onValueChange={(method) => {
+          if (paymentLedgerKind(method) !== accountKind) onBankAccountChange("");
+          onPaymentMethodChange(method);
+        }}>
           <SelectTrigger>
             <SelectValue placeholder="Select Payment Method" />
           </SelectTrigger>
@@ -367,13 +400,14 @@ export function BankAccountField({
       </div>
 
       <div className="space-y-1.5 min-w-0">
-        <Label className="text-[16px] font-semibold text-[#334155]">Select Bank Account</Label>
+        <Label className="text-[16px] font-semibold text-[#334155]">Select {accountLabel} Account</Label>
         <SelectBankAccountField
-          disabled={!isBankTransfer}
-          value={isBankTransfer ? selectedBankAccount : ""}
+          accountKind={accountKind || "bank"}
+          disabled={!enabled}
+          value={enabled ? selectedBankAccount : ""}
           onChange={onBankAccountChange}
-          placeholder={isBankTransfer ? "Select bank account..." : "Select Bank Account"}
-          className={`w-full ${isBankTransfer
+          placeholder={`Select ${accountLabel.toLowerCase()} account...`}
+          className={`w-full ${enabled
               ? "border-[#2563EB]/40 bg-blue-50/20 focus:ring-2 focus:ring-[#2563EB]"
               : "bg-muted/50 text-muted-foreground opacity-70"
             }`}

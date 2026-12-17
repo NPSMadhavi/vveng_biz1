@@ -7,6 +7,7 @@ export type VendorInvoiceLineItem = {
   description: string;
   qty: number;
   hours?: string;
+  hoursPerWorker?: boolean;
   unitPrice: number;
   discount: number;
   uom?: string;
@@ -34,6 +35,7 @@ export function calcViLineAmount(
   isFoc?: boolean,
   hours?: number | string,
   uom?: string,
+  hoursPerWorker = false,
 ): number {
   if (isFoc) return 0;
   const hrs = Number(hours) || 0;
@@ -41,14 +43,16 @@ export function calcViLineAmount(
   const hourly = u.startsWith("hour") || u === "hr" || u === "hrs";
   // Prefer hours when billing is Hourly, or hours entered but billing left blank
   const useHours = hourly || (hrs > 0 && !u);
-  const base = useHours ? (hrs > 0 ? hrs : qty) : qty;
+  const base = hoursPerWorker
+    ? qty * (hours == null || String(hours).trim() === "" ? 1 : hrs)
+    : useHours ? (hrs > 0 ? hrs : qty) : qty;
   return +(base * unitPrice - (base * unitPrice * discount) / 100).toFixed(2);
 }
 
 export function calcViSubtotal(items: VendorInvoiceLineItem[]): number {
   return +items
     .filter((i) => i.type !== "section")
-    .reduce((s, i) => s + calcViLineAmount(i.qty, i.unitPrice, i.discount, i.isFoc, i.hours, i.uom), 0)
+    .reduce((s, i) => s + calcViLineAmount(i.qty, i.unitPrice, i.discount, i.isFoc, i.hours, i.uom, i.hoursPerWorker), 0)
     .toFixed(2);
 }
 
@@ -126,11 +130,12 @@ export function mapDocItemToViLine(it: any): VendorInvoiceLineItem {
     description: it.description || stripHtml(it.name || ""),
     qty,
     hours,
+    hoursPerWorker: it.hoursPerWorker === true,
     unitPrice,
     discount,
     uom: it.uom || "",
     isFoc,
-    amount: calcViLineAmount(qty, unitPrice, discount, isFoc, hours, it.uom || ""),
+    amount: calcViLineAmount(qty, unitPrice, discount, isFoc, hours, it.uom || "", it.hoursPerWorker === true),
     isStockItem: hasStock || !!it.isStockItem,
     stockItemId: hasStock ? stockItemId : undefined,
     warehouseId: Number.isFinite(warehouseId) && warehouseId > 0 ? warehouseId : undefined,
@@ -159,11 +164,12 @@ export function normalizeViItemsForApi(items: VendorInvoiceLineItem[]) {
       description: String(it.description || "").trim(),
       qty: Number(it.qty) || 0,
       hours: it.hours != null ? String(it.hours) : "",
+      hoursPerWorker: it.hoursPerWorker === true,
       unitPrice: Number(it.unitPrice) || 0,
       discount: Number(it.discount) || 0,
       uom: it.uom || "",
       isFoc: !!it.isFoc,
-      amount: it.type === "section" ? 0 : calcViLineAmount(it.qty, it.unitPrice, it.discount, it.isFoc, it.hours, it.uom),
+      amount: it.type === "section" ? 0 : calcViLineAmount(it.qty, it.unitPrice, it.discount, it.isFoc, it.hours, it.uom, it.hoursPerWorker),
       isStockItem: hasStock || !!it.isStockItem,
       stockItemId: hasStock ? stockItemId : undefined,
       warehouseId: Number.isFinite(warehouseId) && warehouseId > 0 ? warehouseId : undefined,

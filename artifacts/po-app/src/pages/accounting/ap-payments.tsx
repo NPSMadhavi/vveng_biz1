@@ -1,3 +1,5 @@
+import { WalletCards } from "lucide-react";
+import { paymentPrimaryButtonClass, paymentPrimaryButtonStyle } from "@/components/payment-dialog";
 import { OptionalMark } from "@/components/optional-mark";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -199,7 +201,7 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
     try {
       const r = await fetch("/api/ap/bulk-payment", {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({ vendorName, paymentDate: payDate, paymentMethod: payMethod, bankRef: bankRef.trim() || null, totalAmount: totalAmountNum, allocations, notes: payNotes.trim() || null }),
+        body: JSON.stringify({ vendorName, paymentDate: payDate, paymentMethod: payMethod, paymentAccount: payBank || null, bankRef: bankRef.trim() || null, totalAmount: totalAmountNum, allocations, notes: payNotes.trim() || null }),
       });
       if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "Failed"); }
       const result = await r.json();
@@ -364,13 +366,13 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
             Cancel
           </Button>
           <Button
-            className="h-10 gap-2 rounded-xl px-6 text-[15px] font-semibold text-white hover:opacity-95"
-            style={{ background: "linear-gradient(135deg, #0D2E6E 0%, #1B64E0 100%)", boxShadow: "0 4px 14px rgba(13, 46, 110, 0.28)" }}
+            className={paymentPrimaryButtonClass}
+            style={paymentPrimaryButtonStyle}
             onClick={handleSubmit}
             disabled={submitting || piLoading}
           >
-            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-            Record Payment
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <WalletCards className="h-4 w-4" />}
+            Payment Record
           </Button>
         </DialogFooter>
       </DialogContent>

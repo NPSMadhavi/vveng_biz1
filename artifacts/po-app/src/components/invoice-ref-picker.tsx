@@ -22,6 +22,7 @@ export type InvoiceRefOption = {
   status?: string;
   issueDate?: string | null;
   items?: any[];
+  manpowerDetails?: Record<string, any> | null;
 };
 
 export type InvoiceRefSource = "sales" | "vendor";

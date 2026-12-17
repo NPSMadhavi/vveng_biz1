@@ -71,6 +71,7 @@ interface SavedAttachment {
 }
 
 const GST_OPTIONS = [
+  { value: "none", label: "None" },
   { value: "select",         label: "Select" },
   { value: "standard_rated", label: "Standard-Rated (9%)" },
   { value: "zero_rated",     label: "Zero-Rated (0%)" },
@@ -195,7 +196,8 @@ export default function IncomeEdit() {
   // Populate form when data loads
   useEffect(() => {
     if (existing && !loaded) {
-      reset({
+      setSelectedBank((existing as any).paymentAccount || "");
+    reset({
         incomeDate:    existing.incomeDate ?? "",
         payerName:     existing.payerName ?? "",
         description:   existing.description ?? "",
@@ -397,6 +399,7 @@ export default function IncomeEdit() {
         credentials: "include",
         body: JSON.stringify({
           ...data,
+          paymentAccount: selectedBank || null,
           amount: netValue.toFixed(2),
           gstAmount: gstValue ? gstValue.toFixed(2) : "",
           category: data.category || String(data.accountId),
@@ -478,7 +481,7 @@ export default function IncomeEdit() {
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="payerName">Customer / Payer Name</Label>
-                    <VendorPayeeField
+                    <VendorPayeeField allowNone
                       id="payerName"
                       kind="customer"
                       value={payerName || ""}

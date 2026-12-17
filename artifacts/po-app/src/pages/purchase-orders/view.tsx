@@ -269,17 +269,6 @@ export default function PurchaseOrderView() {
 
     return (
     <>
-      {po && (linkedGrn || ["confirmed", "sent"].includes(po.status)) && (
-        <Button
-          variant="outline"
-          className={`${btnClass} border-emerald-300 text-emerald-700 hover:bg-emerald-50`}
-          onClick={() => createGrnMutation.mutate()}
-          disabled={!!linkedGrn || createGrnMutation.isPending}
-        >
-          <ClipboardList className={iconClass} />
-          {createGrnMutation.isPending ? "Creating..." : "Convert to GRN"}
-        </Button>
-      )}
       <Button variant="outline" className={btnClass} onClick={() => setLocation(`/purchase-orders/${id}/edit`)}>
         <Pencil className={iconClass} />
         Edit

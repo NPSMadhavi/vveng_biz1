@@ -54,6 +54,7 @@ import { GST_TREATMENTS, type GstTreatment } from "@/lib/gst-classification";
 
 const VOUCHER_GST_LABELS: Record<string, string> = {
   select: "SELECT",
+  none: "None",
   standard_rated: "Standard-Rated (9%)",
   zero_rated: "Zero-Rated (0%)",
   exempt: "Exempt",

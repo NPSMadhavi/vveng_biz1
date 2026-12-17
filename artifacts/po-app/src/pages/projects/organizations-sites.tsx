@@ -853,11 +853,11 @@ function OrgModal({
           </div>
 
           <div className="space-y-1.5">
-            <Label className={orgFieldLabelClass}>Contact Phone</Label>
+            <Label className={orgFieldLabelClass}>Contact Number</Label>
             <Input
               value={contactPhone}
               onChange={(e) => setContactPhone(e.target.value)}
-              placeholder="Enter contact phone"
+              placeholder="Enter contact number"
               className={orgInputClass}
             />
           </div>
@@ -1136,11 +1136,11 @@ function SiteModal({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className={orgFieldLabelClass}>Contact Phone</Label>
+              <Label className={orgFieldLabelClass}>Contact Number</Label>
               <Input
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="Enter contact phone"
+                placeholder="Enter contact number"
                 className={orgInputClass}
               />
             </div>

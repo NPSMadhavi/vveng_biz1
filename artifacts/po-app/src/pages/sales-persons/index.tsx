@@ -293,7 +293,7 @@ export default function SalesPersonsPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Phone Number</Label>
+                <Label>Contact Number</Label>
                 <SingaporePhoneInput
                   value={form.phone}
                   onChange={(digits) => setForm({ ...form, phone: digits })}

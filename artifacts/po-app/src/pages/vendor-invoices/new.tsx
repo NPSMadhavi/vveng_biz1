@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
-import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
+import { filterInvoiceVendors, mapPurchaseOrderToViLines } from "@/lib/vendor-invoice-sources";
 import { filterDocsByManpowerScope } from "@/lib/doc-manpower";
 import { CURRENCIES, formatExchangeRate } from "@/lib/currencies";
 import { CurrencySelect } from "@/components/currency-select";
@@ -35,7 +35,6 @@ import {
   calcViSubtotal,
   computeViGstTotals,
   emptyViLineItem,
-  mapDocItemsToViLines,
   newViLineId,
   normalizeViItemsForApi,
   type VendorInvoiceLineItem,
@@ -128,7 +127,7 @@ export default function VendorInvoiceNew() {
       if (!res.ok) return [];
       return res.json();
     },
-    enabled: isManpower || !prefillVendorName,
+    enabled: !!selectedCompany?.id,
   });
 
   const { data: pos = [] } = useQuery<any[]>({
@@ -171,13 +170,10 @@ export default function VendorInvoiceNew() {
     }
   }, [expenseAccounts, isManpower]);
 
-  const filteredVendors = useMemo(() => {
-    const partyOk = location.startsWith("/manpower/") ? isManpowerParty : isGeneralParty;
-    const matching = vendors.filter((v: any) => partyOk(v));
-    if (!vendorSearch.trim()) return matching.slice(0, 50);
-    const q = vendorSearch.toLowerCase();
-    return matching.filter((v: any) => v.name.toLowerCase().includes(q)).slice(0, 50);
-  }, [vendors, vendorSearch, location]);
+  const filteredVendors = useMemo(
+    () => filterInvoiceVendors(vendors, vendorSearch),
+    [vendors, vendorSearch],
+  );
 
   const vendorName = selectedVendor ? selectedVendor.name : vendorSearch.trim();
 
@@ -369,8 +365,8 @@ export default function VendorInvoiceNew() {
     fetch(`/api/purchase-orders/${prefillPoId}`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((po) => {
-        if (po?.items?.length) {
-          setLineItems(mapDocItemsToViLines(po.items));
+        if (po) {
+          setLineItems(mapPurchaseOrderToViLines(po));
           setItemsAutoFilled(true);
         }
         if (po?.manpowerDetails?.workLocation) setWorkLocation(po.manpowerDetails.workLocation);
@@ -423,16 +419,9 @@ export default function VendorInvoiceNew() {
   };
 
   const loadPoItems = (selectedPos: any[]) => {
-    const lines: VendorInvoiceLineItem[] = [];
-    for (const po of selectedPos) {
-      for (const it of po.items || []) {
-        lines.push(mapDocItemsToViLines([it])[0]);
-      }
-    }
-    if (lines.length > 0) {
-      setLineItems(lines);
-      setItemsAutoFilled(true);
-    }
+    const lines = selectedPos.flatMap(mapPurchaseOrderToViLines);
+    setLineItems(lines.length > 0 ? lines : [emptyViLineItem()]);
+    setItemsAutoFilled(lines.length > 0);
   };
 
   const togglePo = (po: any) => {
@@ -573,6 +562,8 @@ export default function VendorInvoiceNew() {
       );
       qc.setQueryData(["vendor-invoice", String(created.id)], created);
       await qc.invalidateQueries({ queryKey: ["vendor-invoices"] });
+      await qc.invalidateQueries({ queryKey: ["/api/vendor-invoices"] });
+      await qc.invalidateQueries({ queryKey: ["profit-loss"] });
       await invalidateInventoryQueries(qc);
       if (openPreview) {
         setSavedDoc(created);
@@ -611,7 +602,7 @@ export default function VendorInvoiceNew() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-start">
             <div className="space-y-1.5">
-              <Label>Vendor Invoice Number</Label>
+              <Label>VI Number</Label>
               <Input
                 value={piNumber}
                 onChange={e => setPiNumber(e.target.value)}
@@ -764,11 +755,6 @@ export default function VendorInvoiceNew() {
                             {v.currency && <span className="text-xs text-muted-foreground">{v.currency}</span>}
                           </button>
                         ))}
-                        {vendors.length > 50 && filteredVendors.length === 50 && (
-                          <div className="px-3 py-1.5 text-xs text-muted-foreground border-t">
-                            Showing first 50 results — type to narrow down
-                          </div>
-                        )}
                       </>
                     )}
                   </div>
@@ -923,6 +909,7 @@ export default function VendorInvoiceNew() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
                   <SelectItem value="standard_rated">Standard Rate (SR 9%)</SelectItem>
                   <SelectItem value="zero_rated">Zero-Rated (ZR 0%)</SelectItem>
                   <SelectItem value="exempt">Exempt (ES)</SelectItem>

@@ -1,3 +1,5 @@
+import { cashBankMethods } from "../lib/income-expense-cash-lines.js";
+import { ensurePaymentLedgerColumns, resolvePaymentLedger, paymentLedgerForRequest } from "../lib/payment-ledger.js";
 import { Router, type IRouter } from "express";
 import { db, pool, accountsTable, journalEntriesTable, journalLinesTable, companiesTable, invoicesTable, vendorInvoicesTable, vendorsTable, settingsTable, invoicePaymentsTable, vendorPaymentsTable, customerDepositsTable, expensesTable, incomeRecordsTable } from "@workspace/db";
 import { eq, and, desc, sql, asc, inArray } from "drizzle-orm";
@@ -66,6 +68,42 @@ async function requireSingapore(req: any, res: any): Promise<boolean> {
 }
 
 // ─── Chart of Accounts ──────────────────────────────────────────────────────
+
+// Advisory only: negative balances never block posting a payment.
+router.get("/payment-ledgers/balances", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res) || !requireCompany(req, res)) return;
+  if (!(await requireSingapore(req, res))) return;
+  const companyId = req.session.companyId!;
+  try {
+    const accounts = await db.select().from(accountsTable)
+      .where(eq(accountsTable.companyId, companyId));
+    const kinds = cashBankMethods(accounts);
+    if (!kinds.size) { res.json([]); return; }
+    const totals = await db.select({
+      accountId: journalLinesTable.accountId,
+      balance: sql<string>`COALESCE(SUM(COALESCE(${journalLinesTable.debit}::numeric, 0) - COALESCE(${journalLinesTable.credit}::numeric, 0)), 0)`,
+    }).from(journalLinesTable)
+      .innerJoin(journalEntriesTable, eq(journalLinesTable.journalEntryId, journalEntriesTable.id))
+      .where(and(
+        eq(journalEntriesTable.companyId, companyId),
+        eq(journalEntriesTable.status, "posted"),
+        sql`COALESCE(${journalEntriesTable.isDeleted}, 0) = 0`,
+        sql`${journalEntriesTable.reversalOfId} IS NULL`,
+        sql`${journalEntriesTable.entryDate} <= CURRENT_DATE`,
+        inArray(journalLinesTable.accountId, [...kinds.keys()]),
+        // Carried-forward snapshots duplicate the historical movements already summed here.
+        sql`COALESCE(${journalEntriesTable.refType}, '') <> 'fy_opening'`,
+      )).groupBy(journalLinesTable.accountId);
+    const balances = new Map(totals.map((row) => [row.accountId, Number(row.balance)]));
+    res.json(accounts.filter((a) => kinds.has(a.id)).map((a) => ({
+      id: a.id, code: a.code, name: a.name, kind: kinds.get(a.id),
+      balance: Math.round((balances.get(a.id) ?? 0) * 100) / 100,
+    })));
+  } catch (err) {
+    logger.error({ err }, "Unable to load cash/bank advisory balances");
+    res.status(500).json({ error: "Unable to load cash/bank balances" });
+  }
+});
 
 router.get("/accounts", async (req, res): Promise<void> => {
   if (!requireAuth(req, res)) return;
@@ -550,6 +588,7 @@ router.get("/profit-loss", async (req, res): Promise<void> => {
   const toDate = (req.query.to as string) || null;
 
   await hideJournalsForDeletedSources(companyId).catch(() => undefined);
+  await backfillVendorInvoiceJEs(companyId, req.session.userId!, req.log);
   await repointManpowerVendorCostOfServices(companyId);
   await ensureAccountsSeeded(companyId);
   try {
@@ -2778,7 +2817,7 @@ router.post("/ar/bulk-payment", async (req, res): Promise<void> => {
 
   const companyId = req.session.companyId!;
   const userId = req.session.userId!;
-  const { customerName, paymentDate, paymentMethod, bankRef, totalAmount, allocations, notes } = req.body;
+  const { customerName, paymentDate, paymentMethod, paymentAccount, bankRef, totalAmount, allocations, notes } = req.body;
 
   if (!customerName || !paymentDate || !allocations || !Array.isArray(allocations)) {
     res.status(400).json({ error: "customerName, paymentDate, and allocations are required" }); return;
@@ -2792,6 +2831,9 @@ router.post("/ar/bulk-payment", async (req, res): Promise<void> => {
   const isCash = (paymentMethod || "bank_transfer") === "cash";
 
   await ensureAccountsSeeded(companyId);
+  await ensurePaymentLedgerColumns();
+  const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+  if (!selectedLedger) return;
 
   const [dep2035] = await db.select({ id: accountsTable.id }).from(accountsTable)
     .where(and(eq(accountsTable.companyId, companyId), eq(accountsTable.code, "2035"))).limit(1);
@@ -2809,7 +2851,7 @@ router.post("/ar/bulk-payment", async (req, res): Promise<void> => {
   };
 
   const [cashAcct, arAcct, depositAcct] = await Promise.all([
-    getAcct(isCash ? "1000" : "1010"),
+    Promise.resolve(selectedLedger),
     getAcct("1100"),
     getAcct("2035"),
   ]);
@@ -2833,6 +2875,7 @@ router.post("/ar/bulk-payment", async (req, res): Promise<void> => {
       amount: allocAmt.toFixed(2),
       reference: bankRef || null,
       paymentMethod: paymentMethod || "bank_transfer",
+      paymentAccount: String(selectedLedger.id),
       notes: notes || null,
       createdBy: userId,
     }).returning();
@@ -3041,7 +3084,7 @@ router.post("/ap/bulk-payment", async (req, res): Promise<void> => {
 
   const companyId = req.session.companyId!;
   const userId = req.session.userId!;
-  const { vendorName, paymentDate, paymentMethod, bankRef, totalAmount, allocations, notes } = req.body;
+  const { vendorName, paymentDate, paymentMethod, paymentAccount, bankRef, totalAmount, allocations, notes } = req.body;
 
   if (!vendorName || !paymentDate || !allocations || !Array.isArray(allocations)) {
     res.status(400).json({ error: "vendorName, paymentDate, and allocations are required" }); return;
@@ -3053,6 +3096,9 @@ router.post("/ap/bulk-payment", async (req, res): Promise<void> => {
   const isCash = (paymentMethod || "bank_transfer") === "cash";
 
   await ensureAccountsSeeded(companyId);
+  await ensurePaymentLedgerColumns();
+  const selectedLedger = await paymentLedgerForRequest(res, companyId, paymentMethod, paymentAccount);
+  if (!selectedLedger) return;
 
   const getAcct = async (code: string) => {
     const [a] = await db.select().from(accountsTable)
@@ -3061,7 +3107,7 @@ router.post("/ap/bulk-payment", async (req, res): Promise<void> => {
   };
 
   const [cashAcct, apAcct] = await Promise.all([
-    getAcct(isCash ? "1000" : "1010"),
+    Promise.resolve(selectedLedger),
     getAcct("2000"),
   ]);
 
@@ -3086,6 +3132,7 @@ router.post("/ap/bulk-payment", async (req, res): Promise<void> => {
       amount: allocAmt.toFixed(2),
       reference: bankRef || null,
       paymentMethod: paymentMethod || "bank_transfer",
+      paymentAccount: String(selectedLedger.id),
       notes: notes || null,
       createdBy: userId,
     }).returning();

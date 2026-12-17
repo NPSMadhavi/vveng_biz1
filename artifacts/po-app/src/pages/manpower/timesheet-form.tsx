@@ -150,13 +150,15 @@ function getRangeDayBreakdown(from?: string, to?: string) {
   return { dates, totalDays: dates.length || 1, weekdays, weekendDays };
 }
 
-function scaleEntryHours(row: Pick<TimesheetEntry, "workFrom" | "workTo" | "workDate" | "dayType" | "normalHours" | "overtimeHours" | "days">) {
+function scaleEntryHours(row: Pick<TimesheetEntry, "workFrom" | "workTo" | "workDate" | "dayType" | "normalHours" | "overtimeHours" | "days" | "attendanceDates">) {
   const breakdown = getRangeDayBreakdown(row.workFrom || row.workDate, row.workTo || row.workDate);
   const isNormalWork = String(row.dayType || "").toLowerCase().includes("normal");
   const isRest = String(row.dayType || "").toLowerCase().includes("rest");
 
   let days: number;
-  if (row.days != null && Number.isFinite(row.days) && row.days > 0) {
+  if (Array.isArray(row.attendanceDates)) {
+    days = row.attendanceDates.length;
+  } else if (row.days != null && Number.isFinite(row.days) && row.days >= 0) {
     days = row.days;
   } else if (isNormalWork && breakdown.dates.length > 1) {
     days = breakdown.weekdays; // 5 days per week (exclude Sat/Sun)
@@ -212,7 +214,16 @@ function sumClassification(entries: TimesheetEntry[]) {
   // Attribute per-day hours to each calendar date; overlapping ranges do not double-count.
   const bestByDay = new Map<string, { normal: number; ot15: number; ot20: number; restDay: number; publicHoliday: number; line: number; span: number; isWorkingDay: boolean }>();
   for (const row of entries) {
-    const dates = expandEntryDates(row.workFrom || row.workDate, row.workTo || row.workDate);
+    const hasAttendanceList = Array.isArray(row.attendanceDates);
+    if (hasAttendanceList && row.attendanceDates!.length === 0) {
+      continue;
+    }
+    if (!hasAttendanceList && row.days != null && Number.isFinite(row.days) && row.days <= 0) {
+      continue;
+    }
+    const dates = hasAttendanceList
+      ? row.attendanceDates!
+      : expandEntryDates(row.workFrom || row.workDate, row.workTo || row.workDate);
     const span = Math.max(1, dates.length || countInclusiveDays(row.workFrom || row.workDate, row.workTo || row.workDate));
     const rawN = Number(row.normalHours) || 0;
     const rawO = Number(row.overtimeHours) || 0;
@@ -223,25 +234,21 @@ function sumClassification(entries: TimesheetEntry[]) {
     const isRest = String(row.dayType || "").toLowerCase().includes("rest");
     const isHoliday = String(row.dayType || "").toLowerCase().includes("public") || String(row.dayType || "").toLowerCase().includes("holiday");
 
-    const dayList = dates.length > 0 ? dates : ["_"];
+    let dayList = dates.length > 0 ? dates : ["_"];
+    if (!hasAttendanceList) {
+      dayList = dayList.filter((date) => {
+        const dObj = date !== "_" ? new Date(`${date}T00:00:00`) : null;
+        const isWeekend = dObj ? (dObj.getDay() === 0 || dObj.getDay() === 6) : false;
+        if (isNormal && isWeekend && dayList.length > 1) return false;
+        if ((isRest || isHoliday) && dates.length > 1 && !isWeekend) return false;
+        return true;
+      });
+      if (row.days != null && Number.isFinite(row.days) && row.days > 0 && dayList.length > row.days) {
+        dayList = dayList.slice(0, row.days);
+      }
+    }
+
     for (const date of dayList) {
-      let dObj: Date | null = null;
-      if (date !== "_") {
-        dObj = new Date(`${date}T00:00:00`);
-      }
-      const isWeekend = dObj ? (dObj.getDay() === 0 || dObj.getDay() === 6) : false;
-
-      // Multi-day Normal ranges: skip Sat/Sun (off days).
-      // Single-day Normal on a weekend still counts — user explicitly logged that day.
-      if (isNormal && isWeekend && dayList.length > 1) {
-        continue;
-      }
-
-      // Multi-day Rest / Public Holiday: only weekends apply
-      if ((isRest || isHoliday) && dates.length > 1 && !isWeekend) {
-        continue;
-      }
-
       const base = classifyEntryHours(row.dayType, normN, normO);
       const line = base.normal + base.ot15 + base.ot20 + base.restDay + base.publicHoliday;
       // Count every Normal day that was not skipped (incl. explicit weekend single days)
@@ -955,6 +962,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
         overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
         dayType: "Normal",
+        days: sortedDates.length,
+        attendanceDates: sortedDates,
         remarks: first.notes || (first.supervisorName ? `Approved by ${first.supervisorName}` : "Supervisor Approved"),
       }];
 
@@ -1031,6 +1040,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             normalHours: String(Math.round((totalNorm / dayCount) * 100) / 100),
             overtimeHours: String(Math.round((totalOt / dayCount) * 100) / 100),
             dayType: "Normal",
+            days: sortedDates.length,
+            attendanceDates: sortedDates,
             remarks: first.notes || (sup?.supervisorName ? `Approved by ${sup.supervisorName}` : "Supervisor Approved"),
           });
         } else {
@@ -1048,6 +1059,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             normalHours: normalHours || "8",
             overtimeHours: overtimeHours || "0",
             dayType: dayType || "Normal",
+            days: 0,
+            attendanceDates: [],
             remarks: sup?.supervisorName ? `Supervisor: ${sup.supervisorName}` : "",
           });
         }
@@ -1079,7 +1092,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
     return parties.find((party) => String(party.id) === id)?.contactEmail || "";
   }
 
-  function addEntry() {
+  async function addEntry() {
     if (readOnly) return;
     if (!employeeKey) {
       toast({ title: `Select ${personNoun.toLowerCase()}`, variant: "destructive" });
@@ -1098,15 +1111,36 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
       return;
     }
     const emp = employeeOptions.find((row) => row.id === employeeKey);
-    const breakdown = getRangeDayBreakdown(workFrom, workTo);
+
+    let presentDates: string[] = [];
+    try {
+      const res = await fetch(
+        `/api/timesheets/employee-attendance-dates?employeeId=${encodeURIComponent(employeeKey)}&from=${encodeURIComponent(workFrom)}&to=${encodeURIComponent(workTo)}`,
+        { credentials: "include" },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        presentDates = Array.isArray(data?.dates) ? data.dates.map(String).filter(Boolean) : [];
+      }
+    } catch {
+      presentDates = [];
+    }
+
     const isRest = String(dayType || "").toLowerCase().includes("rest");
     const isHoliday = String(dayType || "").toLowerCase().includes("public") || String(dayType || "").toLowerCase().includes("holiday");
-    const isMultiDay = breakdown.dates.length > 1;
+    const presentWeekdays = presentDates.filter((dStr) => {
+      const day = new Date(`${dStr}T00:00:00`).getDay();
+      return day !== 0 && day !== 6;
+    });
+    const presentWeekends = presentDates.filter((dStr) => {
+      const day = new Date(`${dStr}T00:00:00`).getDay();
+      return day === 0 || day === 6;
+    });
 
     const newEntries: TimesheetEntry[] = [];
 
-    if ((isRest || isHoliday) && isMultiDay && breakdown.weekdays > 0 && breakdown.weekendDays > 0) {
-      // User selected Rest Day (or Public Holiday) for a date range spanning weekdays & weekends:
+    if ((isRest || isHoliday) && presentDates.length > 1 && presentWeekdays.length > 0 && presentWeekends.length > 0) {
+      // User selected Rest Day (or Public Holiday) for a date range spanning present weekdays & weekends:
       // Show BOTH Normal Working Days and Rest Days (or Public Holiday) in the table!
       const normalEntry: TimesheetEntry = {
         id: `${Date.now()}-${employeeKey}-normal`,
@@ -1122,7 +1156,8 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         normalHours,
         overtimeHours,
         dayType: "Normal Working Day",
-        days: breakdown.weekdays,
+        days: presentWeekdays.length,
+        attendanceDates: presentWeekdays,
       };
 
       const specialEntry: TimesheetEntry = {
@@ -1139,23 +1174,16 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         normalHours,
         overtimeHours,
         dayType: isRest ? "Rest Day" : "Public Holiday",
-        days: breakdown.weekendDays,
+        days: presentWeekends.length,
+        attendanceDates: presentWeekends,
       };
 
       newEntries.push(specialEntry, normalEntry);
-      toast({ title: `Added ${breakdown.weekendDays} ${isRest ? "Rest" : "Holiday"} days and ${breakdown.weekdays} Normal days.` });
+      toast({ title: `Added ${presentWeekends.length} ${isRest ? "Rest" : "Holiday"} days and ${presentWeekdays.length} Normal days.` });
     } else {
-      // Normal Working Day selected, or single day:
-      // If Normal Working Day: weekends are excluded (only 5 days/week counted). Rest Day is NOT added.
       const isNormal = String(dayType || "").toLowerCase().includes("normal");
-      let entryDays: number;
-      if (isNormal) {
-        entryDays = isMultiDay ? breakdown.weekdays : (breakdown.weekdays > 0 ? 1 : 0);
-      } else if (isRest) {
-        entryDays = isMultiDay && breakdown.weekendDays > 0 ? breakdown.weekendDays : breakdown.totalDays;
-      } else {
-        entryDays = breakdown.totalDays;
-      }
+      const matchedDates = isRest && presentWeekends.length > 0 ? presentWeekends : presentDates;
+      const entryDays = matchedDates.length;
 
       const singleEntry: TimesheetEntry = {
         id: `${Date.now()}-${employeeKey}`,
@@ -1172,9 +1200,14 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
         overtimeHours,
         dayType,
         days: entryDays,
+        attendanceDates: matchedDates,
       };
       newEntries.push(singleEntry);
-      toast({ title: `${personNoun} hours saved (${entryDays} ${isNormal ? "normal working" : isRest ? "rest" : ""} days).` });
+      toast({
+        title: entryDays > 0
+          ? `${personNoun} hours saved (${entryDays} ${isNormal ? "present working" : isRest ? "rest" : ""} days).`
+          : `No present attendance found between ${workFrom} and ${workTo} (0 working days).`,
+      });
     }
 
     setEntries((prev) => {
@@ -1605,7 +1638,7 @@ export default function TimesheetForm({ side }: { side: DeploymentSide }) {
             <div className="space-y-1">
               <h3 className="text-base font-semibold text-[#111827]">Working Hours Classification</h3>
               <p className="text-xs text-[#6B7280]">
-                Totals = daily hours × days in Work From–To (e.g. 8 normal × 25 days = 200).
+                Totals = daily hours × present attendance days in Work From–To.
               </p>
             </div>
             <div className="overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">

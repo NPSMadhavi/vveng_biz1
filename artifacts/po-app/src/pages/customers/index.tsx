@@ -583,7 +583,7 @@ export default function CustomersPage() {
                 />
               </div>
               <div className={fieldItemClass}>
-                <Label className={formLabelClass}>Phone Number</Label>
+                <Label className={formLabelClass}>Contact Number</Label>
                 <SingaporePhoneInput
                   value={form.phone || ""}
                   onChange={(digits) => setField("phone", digits)}
@@ -702,44 +702,6 @@ export default function CustomersPage() {
                     </div>
                   </div>
                 )}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className={formLabelClass}>Transactions</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                {[
-                  { value: "general" as const, label: "General" },
-                  { value: "manpower" as const, label: "Manpower supply" },
-                ].map((option) => {
-                  const selected = (form.usageType === "manpower" ? "manpower" : "general") === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      disabled={isView}
-                      onClick={() => {
-                        setField("usageType", option.value);
-                        setMode(option.value);
-                      }}
-                      className={cn(
-                        "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
-                        selected
-                          ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
-                          : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
-                        isView && "cursor-default opacity-70",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "h-2 w-2 rounded-full",
-                          selected ? "bg-[#2563EB]" : "bg-[#CBD5E1]",
-                        )}
-                      />
-                      {option.label}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 

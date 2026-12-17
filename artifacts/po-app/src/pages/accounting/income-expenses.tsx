@@ -142,22 +142,18 @@ function StatCard({
   );
 }
 
-function FlowCard({
-  label, value, iconWrap, icon,
-}: {
-  label: string; value: string; iconWrap: string; icon: ReactNode;
-}) {
+function FlowCard({ items }: { items: { label: string; value: string; iconWrap: string; icon: ReactNode }[] }) {
   return (
-    <div className="rounded-2xl border border-[#E8EEF5] bg-white px-5 py-4 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
-      <div className="flex items-center gap-3.5">
-        <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full", iconWrap)}>
-          {icon}
-        </span>
-        <div className="min-w-0">
-          <p className="text-[14px] font-semibold text-[#64748B]">{label}</p>
-          <p className="mt-0.5 text-[22px] font-bold leading-none tracking-tight tabular-nums text-[#0F172A]">{value}</p>
+    <div className="grid grid-cols-2 divide-x divide-[#E8EEF5] rounded-2xl border border-[#E8EEF5] bg-white px-2 py-4 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+      {items.map((item) => (
+        <div key={item.label} className="flex min-w-0 items-center gap-3 px-3 sm:px-4">
+          <span className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-full", item.iconWrap)}>{item.icon}</span>
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold text-[#64748B] sm:text-[14px]">{item.label}</p>
+            <p className="mt-1 break-words text-[18px] font-bold leading-tight tracking-tight tabular-nums text-[#0F172A] sm:text-[22px]">{item.value}</p>
+          </div>
         </div>
-      </div>
+      ))}
     </div>
   );
 }
@@ -229,13 +225,13 @@ export default function IncomeExpensesPage() {
   const qPeriod = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
 
   const { data: dash, isLoading: dashLoading, isError: dashError, error: dashErr } = useQuery<DashboardData>({
-    queryKey: ["income-expenses-dashboard", from, to],
+    queryKey: ["income-expenses-dashboard", selectedCompany?.id, from, to],
     queryFn: async () => {
       const r = await fetch(`/api/income-expenses/dashboard?${qPeriod}`, { credentials: "include" });
       if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "Failed to load dashboard"); }
       return r.json();
     },
-    staleTime: 30_000,
+    staleTime: 0,
   });
 
   const txnParams = new URLSearchParams({
@@ -252,19 +248,19 @@ export default function IncomeExpensesPage() {
     totals: { totalIncome: number; totalExpenses: number; netProfit: number };
     filters: { sources: string[]; categories: string[] };
   }>({
-    queryKey: ["income-expenses-txns", from, to, typeFilter, categoryFilter, methodFilter, sourceFilter, search],
+    queryKey: ["income-expenses-txns", selectedCompany?.id, from, to, typeFilter, categoryFilter, methodFilter, sourceFilter, search],
     queryFn: async () => {
       const r = await fetch(`/api/income-expenses/transactions?${txnParams}`, { credentials: "include" });
       if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "Failed to load transactions"); }
       return r.json();
     },
-    staleTime: 30_000,
+    staleTime: 0,
   });
 
-  // Cash & Bank only — drop accrual / AR / AP / depreciation if API ever returns them
+  // Include only actual cash/bank movements; AR/AP settlements are included through those ledger lines.
   const cashBankTxns = useMemo(
     () => (txnData?.transactions || []).filter((t) =>
-      t.paymentMethod === "cash" || t.paymentMethod === "bank" || t.paymentMethod === "mixed"
+      t.paymentMethod === "cash" || t.paymentMethod === "bank"
     ),
     [txnData?.transactions],
   );
@@ -362,7 +358,7 @@ export default function IncomeExpensesPage() {
             ["Metric", "Amount (SGD)"],
             ["Total Income", String(dash.totalIncome)],
             ["Total Expenses", String(dash.totalExpenses)],
-            ["Net Profit/Loss", String(dash.netProfit)],
+            ["Net Cash Flow", String(dash.netProfit)],
             [],
             ["CHART OF ACCOUNTS"],
             ["Code", "Account", "Category", "Type", "Amount"],
@@ -487,7 +483,7 @@ export default function IncomeExpensesPage() {
             summaryLines: [
               { label: "Total Income", value: fmtNum(dash.totalIncome) },
               { label: "Total Expenses", value: fmtNum(dash.totalExpenses) },
-              { label: "Net Profit/Loss", value: fmtNum(dash.netProfit) },
+              { label: "Net Cash Flow", value: fmtNum(dash.netProfit) },
               { label: "Transactions", value: String(txns.length) },
             ],
             columns: ["Code/Date", "Account/Reference", "Category/Description", "Type/Source", "Party", "Income", "Expense", "Net"],
@@ -664,7 +660,7 @@ export default function IncomeExpensesPage() {
               icon={<TrendingDown className="h-5 w-5 text-[#DC2626]" strokeWidth={2} />}
             />
             <StatCard
-              label="Net Profit / Loss"
+              label="Net Cash Flow"
               value={fmt(dash.netProfit)}
               iconWrap="bg-[#E8F1FF]"
               icon={<Coins className="h-5 w-5 text-[#2563EB]" strokeWidth={2} />}
@@ -688,31 +684,15 @@ export default function IncomeExpensesPage() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
-            <FlowCard
-              label="Cash Received"
-              value={fmt(dash.cashReceived)}
-              iconWrap="bg-[#E7F8EF]"
-              icon={<ArrowUpRight className="h-5 w-5 text-[#16A34A]" strokeWidth={2} />}
-            />
-            <FlowCard
-              label="Bank Received"
-              value={fmt(dash.bankReceived)}
-              iconWrap="bg-[#E7F8EF]"
-              icon={<ArrowUpRight className="h-5 w-5 text-[#16A34A]" strokeWidth={2} />}
-            />
-            <FlowCard
-              label="Cash Payments"
-              value={fmt(dash.cashPayments)}
-              iconWrap="bg-[#FEE2E2]"
-              icon={<ArrowDownLeft className="h-5 w-5 text-[#DC2626]" strokeWidth={2} />}
-            />
-            <FlowCard
-              label="Bank Payments"
-              value={fmt(dash.bankPayments)}
-              iconWrap="bg-[#FFF4E5]"
-              icon={<ArrowUpRight className="h-5 w-5 text-[#EA580C]" strokeWidth={2} />}
-            />
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <FlowCard items={[
+              { label: "Cash Received", value: fmt(dash.cashReceived), iconWrap: "bg-[#E7F8EF]", icon: <ArrowUpRight className="h-5 w-5 text-[#16A34A]" /> },
+              { label: "Bank Received", value: fmt(dash.bankReceived), iconWrap: "bg-[#E7F8EF]", icon: <ArrowUpRight className="h-5 w-5 text-[#16A34A]" /> },
+            ]} />
+            <FlowCard items={[
+              { label: "Cash Payments", value: fmt(dash.cashPayments), iconWrap: "bg-[#FEE2E2]", icon: <ArrowDownLeft className="h-5 w-5 text-[#DC2626]" /> },
+              { label: "Bank Payments", value: fmt(dash.bankPayments), iconWrap: "bg-[#FFF4E5]", icon: <ArrowUpRight className="h-5 w-5 text-[#EA580C]" /> },
+            ]} />
           </div>
 
           <div className="space-y-4">
@@ -748,7 +728,7 @@ export default function IncomeExpensesPage() {
           </div>
 
           <p className="text-[13px] text-[#94A3B8]">
-            {dash.transactionCount} cash & bank ledger line{dash.transactionCount === 1 ? "" : "s"} • Accrual / receivables / payables excluded • GST excluded • Cash↔Bank transfers excluded
+            {dash.transactionCount} cash & bank ledger line{dash.transactionCount === 1 ? "" : "s"} • Posted receipts, payments and transfers only
           </p>
         </div>
       )}
@@ -790,7 +770,6 @@ export default function IncomeExpensesPage() {
                         <SelectItem value="all">All Cash & Bank</SelectItem>
                         <SelectItem value="cash">Cash</SelectItem>
                         <SelectItem value="bank">Bank</SelectItem>
-                        <SelectItem value="mixed">Mixed</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1015,7 +994,7 @@ export default function IncomeExpensesPage() {
               <table className="w-full border-collapse">
                 <thead>
                   <tr className="border-0">
-                    {["Section", "Cash", "Bank", "Mixed / Other"].map((label, index, arr) => (
+                    {["Section", "Cash", "Bank"].map((label, index, arr) => (
                       <th
                         key={label}
                         className={cn(
@@ -1034,17 +1013,15 @@ export default function IncomeExpensesPage() {
                     <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Income</td>
                     <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.cashIncome || 0)}</td>
                     <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.bankIncome || 0)}</td>
-                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.accrualIncome || 0)}</td>
                   </tr>
                   <tr className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
                     <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Expenses</td>
                     <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.cashExpense || 0)}</td>
                     <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.bankExpense || 0)}</td>
-                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.accrualExpense || 0)}</td>
                   </tr>
                   <tr className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
                     <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Cash & Bank movements</td>
-                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]" colSpan={3}>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]" colSpan={2}>
                       Received {fmt(dash.cashReceived + dash.bankReceived)} · Paid {fmt(dash.cashPayments + dash.bankPayments)}
                     </td>
                   </tr>

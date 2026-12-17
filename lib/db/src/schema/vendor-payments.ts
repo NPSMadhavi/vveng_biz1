@@ -9,6 +9,7 @@ export const vendorPaymentsTable = pgTable("vendor_payments", {
   paymentDate: text("payment_date").notNull(),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   reference: text("reference"),
+  paymentAccount: text("payment_account"),
   paymentMethod: text("payment_method").default("bank_transfer"),
   notes: text("notes"),
   createdBy: integer("created_by").notNull(),

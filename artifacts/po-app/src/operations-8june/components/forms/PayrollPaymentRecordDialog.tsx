@@ -1,3 +1,4 @@
+import { paymentPrimaryButtonClass, paymentPrimaryButtonStyle } from "@/components/payment-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -651,6 +652,7 @@ export function PayrollPaymentRecordDialog({
             deductiblePct: 100,
             currency: "SGD",
             paymentMethod,
+            paymentAccount: bankAccount || null,
             notes: noteLines.join("\n"),
             status: "draft",
           }),
@@ -1081,11 +1083,8 @@ export function PayrollPaymentRecordDialog({
           </Button>
           <Button
             type="button"
-            className="h-10 min-w-0 whitespace-normal rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95 disabled:opacity-50"
-            style={{
-              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
-              backgroundColor: "#2B7BE8",
-            }}
+            className={paymentPrimaryButtonClass}
+            style={paymentPrimaryButtonStyle}
             onClick={() => void handleSave()}
             disabled={saving}
           >

@@ -1088,11 +1088,11 @@ export default function QuotationNew() {
             setPreviewOpen(open);
             if (!open) setLocation(`/quotations`);
           }}
- title={`Quotation ${savedDoc.qtNumber}`}
+ title={`Sales Quotation ${savedDoc.qtNumber}`}
  generatePdf={(opts) => generateQuotation_PDF(savedDoc, selectedCompany, settings as any, opts)}
  pdfFilename={`${savedDoc.qtNumber}.pdf`}
  defaultEmailTo={savedDoc.customerContactEmail || ""}
- defaultEmailSubject={`Quotation ${savedDoc.qtNumber}`}
+ defaultEmailSubject={`Sales Quotation ${savedDoc.qtNumber}`}
  defaultEmailBody={`Dear ${savedDoc.customerContact || "Sir/Madam"},\n\nPlease find attached our Quotation ${savedDoc.qtNumber} for your consideration.\n\nDo not hesitate to contact us if you have any questions.\n\nThank you.`}
  docInfo={{
             docType: "Quotation",
