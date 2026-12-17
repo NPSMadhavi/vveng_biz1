@@ -2942,8 +2942,10 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               if (typeof content === "string") { try { content = JSON.parse(content); } catch { /* keep text */ } }
               // Done only if the tool worked AND (for UI actions) the screen shows it.
               const ok = toolSucceeded(toolResult) && toolSucceeded(content);
-              if (ok && !READ_ONLY_TOOL_NAMES.has(call.name) && !isMemoryTool(call.name)) changedData = true;
-              if (ok && !isReadOnlyTool(call.name) && !isMemoryTool(call.name)) changedStoredData = true;
+              if (ok && changesStoredData(call.name) && !isMemoryTool(call.name)) {
+                changedData = true;
+                changedStoredData = true;
+              }
               const errOf = (v: any) => (v && typeof v === "object" ? String(v.error || v.message || "") : "");
               batchCalls.push({ name: call.name, args, result: content, ok });
               stepResults.push({

@@ -76,6 +76,7 @@ export const VEDA_TURN_RULES = [
   "- A button that every table row has (Payslip, Edit, View): pass row with the name or number shown in that row, so the click acts on that record and not on the first row.",
   "- When save access is on (the user said not to ask), do not ask \"shall I save it?\": save with submitCurrentForm or the create tool.",
   "- A form already open on screen is saved with submitCurrentForm; do not open it again with openForm.",
+  "- After submitCurrentForm, do NOT claim it was saved unless the result/screen confirms success (success toast/message, form closed, or record visible). If the form shows validation errors or is still open with errors, report the exact errors and fix them.",
   "- Change only the field the user named (\"update cost to 2800\" changes the cost field); never change or ask about other fields.",
   "- A field the form shows as read-only or computed is not typed into; a dropdown with no options to pick (\"No bank accounts created yet\") is not retried: tell the user what is missing.",
   "- If the same action fails twice (same click/fill/save error or no effect), stop repeating it, explain the blocker clearly, and take the next best action or ask the user for the missing info.",

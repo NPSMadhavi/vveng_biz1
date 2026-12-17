@@ -98,9 +98,9 @@ export function screenHasStagedImport(screen: { dialog?: string | null; actions?
  */
 export function pageActionForLabel(label: string): { action: "export" | "print"; format?: "excel" | "csv" | "pdf" } | null {
   const l = String(label || "").replace(/\s+/g, " ").trim();
-  if (!l || l.length > 40 || /\b(?:template|sample|delete|remove|void|e-?mail|send)\b/i.test(l)) return null;
+  if (!l || l.length > 60 || /\b(?:template|sample|delete|remove|void|e-?mail|send)\b/i.test(l)) return null;
   const format = /\b(?:excel|xlsx|xls|spreadsheet)\b/i.test(l) ? "excel" : /\bcsv\b/i.test(l) ? "csv" : /\bpdf\b/i.test(l) ? "pdf" : undefined;
   if (/^export\b/i.test(l) || (/^download\b/i.test(l) && format)) return { action: "export", ...(format ? { format } : {}) };
-  if (/^print$/i.test(l)) return { action: "print" };
+  if (/\bprint\b/i.test(l)) return { action: "print", ...(format ? { format } : {}) };
   return null;
 }

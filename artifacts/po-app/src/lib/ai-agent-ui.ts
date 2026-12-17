@@ -337,15 +337,22 @@ export function clickControl(
   } else if (typeof nameOrControl === "string") {
     const m = matchControl(nameOrControl);
     if (m.status === "ambiguous") {
-      return {
-        ok: false,
-        message: `Which one: ${m.candidates.map((c) => c.name).join(" or ")}?`,
-      };
-    }
-    if (m.status === "none") {
+      const names = m.candidates.map((c) => normalizeControlText(c.name));
+      const allSame = names.length > 0 && names.every((n) => n === names[0]);
+      if (allSame) {
+        // Same label repeated (e.g. duplicate row/option). Pick the first visible match.
+        control = m.candidates[0];
+      } else {
+        return {
+          ok: false,
+          message: `Which one: ${m.candidates.map((c) => c.name).join(" or ")}?`,
+        };
+      }
+    } else if (m.status === "none") {
       return { ok: false, message: `I could not find "${nameOrControl}" on this screen.` };
+    } else {
+      control = m.control;
     }
-    control = m.control;
     // The same button in several rows (Payslip, Edit): clicking the first would act on the wrong
     // record (payroll of 2026-12-16 opened Amirti Tanuja's payslip for Maya QA Employee).
     const sameName = normalizeControlText(control.name);
@@ -384,6 +391,22 @@ export function clickControl(
   }, 150);
 
   const lower = control.name.toLowerCase();
+  const role = (control.element.getAttribute("role") || "").toLowerCase();
+  const ariaHaspopup = control.element.getAttribute("aria-haspopup");
+  const isCombo = role === "combobox" || ariaHaspopup === "listbox" || ariaHaspopup === "true";
+  if (isCombo) {
+    // Options may render in a portal after the click; report them so the agent can pick one.
+    const optionsNow = Array.from(document.querySelectorAll<HTMLElement>('[role="option"], [role="listbox"] [data-value], [cmdk-item]'))
+      .filter((el) => isVisible(el))
+      .map((el) => (el.innerText || el.textContent || "").trim())
+      .filter(Boolean)
+      .slice(0, 20);
+    const reply = optionsNow.length
+      ? `Opened ${control.name}. Options: ${optionsNow.join(", ")}. Click the option you need.`
+      : `Clicked ${control.name}. If options appeared, click the option you need.`;
+    return { ok: true, matched: control, message: reply };
+  }
+
   const reply = lower.includes("customer")
     ? "Opening customer list."
     : lower.includes("vendor")
