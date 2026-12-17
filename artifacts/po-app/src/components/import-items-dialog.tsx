@@ -227,6 +227,15 @@ export function ImportItemsDialog({ open, onClose, onImport }: Props) {
                 <strong>Excel (.xlsx / .xls)</strong>. The system will extract Part Number, Description, Qty, and Unit Price.
               </p>
               <div
+                role="button"
+                tabIndex={0}
+                aria-label="Choose file"
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    fileRef.current?.click();
+                  }
+                }}
                 className={`border-2 border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors
                   ${dragging ? "border-primary bg-primary/5" : "border-muted-foreground/30 hover:border-primary/60 hover:bg-muted/40"}`}
                 onClick={() => fileRef.current?.click()}

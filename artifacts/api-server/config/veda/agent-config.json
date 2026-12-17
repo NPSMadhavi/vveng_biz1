@@ -89,9 +89,9 @@
     "changeClaimPattern": "\\b(?:i(?:'ve|\\s+have)?|it(?:'s|\\s+(?:has\\s+been|is|was))|has\\s+been|have\\s+been)\\s+(?:now\\s+|successfully\\s+)?(?:updated|saved|renamed|changed|created|deleted|removed|submitted|confirmed|voided|recorded|sent|emailed|paid|navigated|opened|filled|filtered|taken\\s+you|moved\\s+you)\\b"
   },
   "voiceControls": {
-    "shutdown": ["shutdown", "shut down", "shut yourself down", "shutdown yourself", "shut down yourself", "turn yourself off", "go silent", "shutdown and go silent", "shut down and go silent", "stop listening"],
+    "shutdown": ["shutdown", "shut down", "stop", "stop veda", "stop it", "shut yourself down", "shutdown yourself", "shut down yourself", "turn yourself off", "go silent", "shutdown and go silent", "shut down and go silent", "stop listening"],
     "stop": ["bye", "bye bye", "goodbye", "good bye", "exit", "that's all", "thats all", "end conversation", "end the conversation", "end chat", "end the chat"],
-    "pause": ["stop", "stop veda", "stop it", "stop talking", "stop speaking", "wait", "hold on", "pause", "quiet", "be quiet", "shut up"],
+    "pause": ["stop talking", "stop speaking", "wait", "hold on", "pause", "quiet", "be quiet", "shut up"],
     "closePanel": ["close veda", "close the panel", "close panel", "close the chat", "close chat", "close the assistant", "close assistant", "hide veda", "hide the panel", "hide panel", "hide the chat", "hide chat", "hide the assistant", "hide assistant", "minimize veda", "minimize the panel", "minimize panel", "minimize the chat", "minimize chat"],
     "interrupt": ["wait", "hold on", "hang on", "one sec", "one second", "one moment", "excuse me", "sorry", "hey veda", "veda"]
   }

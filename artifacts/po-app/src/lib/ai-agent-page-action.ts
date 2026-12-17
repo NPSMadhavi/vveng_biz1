@@ -62,6 +62,13 @@ const FORMAT_WORDS: Record<PageActionFormat, RegExp> = {
 };
 
 /** Never pressed by this tool, whatever its label also says. */
+function incompatible(action: PageActionKind, label: string): boolean {
+  if (/\b(?:send|e-?mail|delete|remove|void|discard|clear all)\b/i.test(label)) return true;
+  if (action === "export") return /\b(?:import|upload|print|template|sample)\b/i.test(label);
+  if (action === "import") return /\b(?:export|download|print)\b/i.test(label);
+  return false;
+}
+
 const NEVER = /\b(?:delete|remove|void|discard|clear all)\b/i;
 
 /**
@@ -73,7 +80,7 @@ export function choosePageControl(action: PageActionKind, format: PageActionForm
   let bestScore = 0;
   labels.forEach((raw, i) => {
     const label = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!label || label.length > 60 || NEVER.test(label)) return;
+    if (!label || label.length > 60 || incompatible(action, label)) return;
     const forAction = ACTION_WORDS[action].test(label);
     const forFormat = format ? FORMAT_WORDS[format].test(label) : false;
     // A template download is not the data ("Download Template", "Sample file").
@@ -81,7 +88,7 @@ export function choosePageControl(action: PageActionKind, format: PageActionForm
     let score = 0;
     if (forAction) score += 10;
     if (forFormat) score += 5;
-    if (format && !forFormat && Object.entries(FORMAT_WORDS).some(([f, re]) => f !== format && re.test(label))) score -= 8;
+    if (format && !forFormat && Object.entries(FORMAT_WORDS).some(([f, re]) => f !== format && re.test(label))) return;
     if (/^(?:export|import|print)\b/i.test(label)) score += 1; // the plain button over a look-alike
     if (score > bestScore) { bestScore = score; best = i; }
   });
@@ -112,10 +119,12 @@ const hintWords = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9
 export function pickAmongActions(action: PageActionKind, labels: string[], hint?: string): { index: number; choices: string[] } {
   const matching = labels
     .map((l, i) => ({ l: String(l || "").replace(/\s+/g, " ").trim(), i }))
-    .filter(({ l }) => l && l.length <= 60 && !NEVER.test(l) && ACTION_WORDS[action].test(l)
+    .filter(({ l }) => l && l.length <= 60 && !incompatible(action, l) && ACTION_WORDS[action].test(l)
       && !(action === "export" && /\b(?:template|sample)\b/i.test(l))
       && !(action === "import" && CONFIRM_IMPORT.test(l)));
   const distinct = [...new Map(matching.map((m) => [m.l.toLowerCase(), m])).values()];
+  const exact = distinct.find(m => m.l.toLowerCase() === hint?.trim().toLowerCase());
+  if (exact) return { index: exact.i, choices: [] };
   if (distinct.length <= 1) return { index: distinct[0]?.i ?? -1, choices: [] };
   const words = hintWords(hint || "");
   if (words.length) {
@@ -137,7 +146,7 @@ export function pickAmongActions(action: PageActionKind, labels: string[], hint?
 }
 
 /** The Import / Export / Print / Email buttons among a page's labels (what the page offers). */
-const OFFER_WORDS = /\b(?:import|export|download|upload|print|e-?mail|send)\b/i;
+const OFFER_WORDS = /\b(?:import|export|download|upload|excel|xlsx|csv|pdf|print|e-?mail|send)\b/i;
 export function pageActionLabels(labels: string[]): string[] {
   const out: string[] = [];
   for (const raw of labels) {
@@ -192,17 +201,21 @@ function visible(el: HTMLElement): boolean {
 }
 
 function nameOf(el: HTMLElement): string {
-  return (el.getAttribute("aria-label") || el.innerText || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+  const labelled = el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+  return (el.getAttribute("aria-label") || labelled || el.innerText || (el as HTMLInputElement).value || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
 }
 
 /** Pressable things on the page and in open dialogs or menus, not in the assistant or the app's menus. */
 function pageControls(): Array<{ el: HTMLElement; label: string }> {
   const nodes = Array.from(document.querySelectorAll<HTMLElement>(
-    'button, a[href], [role="button"], [role="menuitem"], [role="option"]',
+    'button, input[type="button"], input[type="submit"], a[href], [role="button"], [role="menuitem"], [role="option"]',
   ));
+  const dialogs = openDialogs().filter(d => !d.closest("[data-veda-panel], [data-veda-ignore=true]"));
+  const activeDialog = dialogs[dialogs.length - 1];
   const out: Array<{ el: HTMLElement; label: string }> = [];
   for (const el of nodes) {
-    if (!visible(el) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
+    if (activeDialog && !activeDialog.contains(el) && !el.closest("[role=menu], [role=listbox]")) continue;
+    if (!visible(el) || el.closest("[inert], :disabled") || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
     if (el.closest("[data-veda-panel], [data-veda-ignore='true'], nav, aside")) continue;
     const header = el.closest("header");
     if (header && !header.closest("main, [role='dialog']")) continue; // the app bar, not the page
@@ -314,7 +327,8 @@ function typeInto(el: HTMLInputElement, value: string): void {
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-export async function runPageAction(action: PageActionKind, format?: PageActionFormat, source?: PageActionSource, label?: string, search?: string): Promise<PageActionResult> {
+export async function runPageAction(action: PageActionKind, format?: PageActionFormat, source?: PageActionSource, label?: string, search?: string, signal?: AbortSignal): Promise<PageActionResult> {
+  signal?.throwIfAborted();
   // Rows already staged in an open import window: "import" / "click import" means add them.
   if (action === "confirm_import" || (action === "import" && source !== "sample" && stagedImportButton())) {
     // Nothing staged and no window open: "click import" means the page's own Import button.
@@ -323,11 +337,11 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
   }
   if (action === "import" && source === "sample") {
     if (!_sampleImport) {
-      return { ok: false, action, clicked: [], note: "This page has no built-in sample file. Open the Employees page (its Import offers a sample), or import a file the person picks." };
+      return { ok: false, action, clicked: [], note: "This page has no built-in sample file. Import a file the person picks." };
     }
     try {
       const r = await _sampleImport();
-      return { ok: r.ok, action, clicked: r.ok ? ["Use Sample Employee CSV"] : [], note: sampleImportNote(r) };
+      return { ok: r.ok, action, clicked: r.ok ? [r.label] : [], note: sampleImportNote(r) };
     } catch {
       return { ok: false, action, clicked: [], note: "The sample file could not be loaded into the import preview." };
     }
@@ -340,6 +354,7 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
     }
     typeInto(box, search);
     await wait(600);
+    signal?.throwIfAborted();
   }
   // Just after the page opened, its list is still loading and Export is disabled until it has rows:
   // wait a moment for the button before saying the page has none.
@@ -350,10 +365,32 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
   };
   for (let waited = 0; waited < 3000 && !found(controls.map((c) => c.label)); waited += 300) {
     await wait(300);
+    signal?.throwIfAborted();
     controls = pageControls();
   }
   // Several Imports on one form ("Import Customer PO", "Import from PDF/Excel"): the named one, or ask.
-  const among = format ? { index: -1, choices: [] as string[] } : pickAmongActions(action, controls.map((c) => c.label), label);
+  const labels = controls.map(c => c.label);
+  const among = !format || action === "print" ? pickAmongActions(action, labels, label) : { index: -1, choices: [] as string[] };
+  const printMode = action === "print" && label?.match(/\b(bulk|individual)\b/i)?.[1]?.toLowerCase();
+  if (printMode && !labels.some(l => ACTION_WORDS.print.test(l) && hintWords(l).includes(printMode) && !incompatible(action,l))) {
+    const triggers = controls.filter(c => /^print$/i.test(c.label) && c.el.getAttribute("aria-haspopup") === "menu");
+    if (triggers.length === 1) {
+      press(triggers[0].el);
+      for (let n = 0; n < 12; n++) {
+        await wait(100);
+        signal?.throwIfAborted();
+        const matches = pageControls().filter(c => c.el.closest('[role="menu"]') &&
+          ACTION_WORDS.print.test(c.label) && hintWords(c.label).includes(printMode) && !incompatible(action,c.label));
+        if (matches.length === 1) {
+          const before = new Set(screenMessages());
+          press(matches[0].el);
+          return checkPrintResult([triggers[0].label, matches[0].label], before, signal);
+        }
+      }
+      closeMenu();
+    }
+    return { ok:false,action,clicked:[],note:"The requested print option is unavailable. Check selection and available actions." };
+  }
   if (among.choices.length) {
     return { ok: false, action, clicked: [], choices: among.choices, note: `This page has several ${action} buttons: ${among.choices.join(", ")}. Ask the user which one (or call pageAction again with label set to it); nothing was pressed.` };
   }
@@ -361,22 +398,43 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
   if (i < 0) {
     if (action === "print") {
       // No print button: the browser prints the page as it is.
-      window.setTimeout(() => window.print(), 50);
+      window.setTimeout(() => { if (!signal?.aborted) window.print(); }, 50);
       return { ok: true, action, clicked: [], note: "This page has no Print button, so the browser's print window was opened for the page." };
     }
     const available = [...new Set(controls.map((c) => c.label))].slice(0, 25);
     return { ok: false, action, format, clicked: [], available, note: `This page has no ${action} button.` };
   }
+  signal?.throwIfAborted();
   const first = controls[i];
+  if (controls.filter(c => c.label.toLowerCase() === first.label.toLowerCase()).length > 1) {
+    return { ok: false, action, clicked: [], note: "Several controls have this label. Ask which record and use a row-specific click." };
+  }
   const messagesBefore = new Set(screenMessages());
   const shownBefore = new Set(controls.map((c) => c.el));
   press(first.el);
   const clicked = [first.label];
+  if (action === "print") return checkPrintResult(clicked, messagesBefore, signal);
+  if (action === "import" && !format && first.el.getAttribute("aria-haspopup") === "menu") {
+    await wait(300);
+    signal?.throwIfAborted();
+    const items = pageControls().filter(c => c.el.closest('[role="menu"]') && !shownBefore.has(c.el) &&
+      !incompatible(action,c.label) && !/\b(?:sample|template)\b/i.test(c.label));
+    if (items.length !== 1) {
+      const choices = items.map(c=>c.label);
+      return { ok:false, action, clicked, choices, note:"Check the import menu and ask which file type to use." };
+    }
+    press(items[0].el);
+    clicked.push(items[0].label);
+  }
   // "Export" may open a menu of formats: pick the one asked for, or ask which.
   if (format ? !FORMAT_WORDS[format].test(first.label) : action === "export" && !Object.values(FORMAT_WORDS).some((re) => re.test(first.label))) {
-    await wait(350);
-    // Only what appeared after the press (the menu), not buttons the page already showed.
-    const menu = pageControls().filter((c) => c.el !== first.el && !shownBefore.has(c.el));
+    let menu: typeof controls = [];
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await wait(100);
+      signal?.throwIfAborted();
+      menu = pageControls().filter(c => !shownBefore.has(c.el) && !incompatible(action, c.label) && !/\b(?:sample|template)\b/i.test(c.label));
+      if (attempt >= 2 && formatItems(menu.map(c => c.label)).length) break;
+    }
     const labels = menu.map((c) => c.label);
     const pick = format ? { index: chooseFormatItem(format, labels), choices: [] as string[] } : formatMenuChoice(labels);
     if (pick.index >= 0) {
@@ -393,6 +451,17 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
             : `${first.label} offers ${offered.join(", ")}. Nothing was downloaded yet: ask the user which one in one short question, then call pageAction again with format.`,
         };
       }
+    }
+  }
+  if (action === "import") {
+    await wait(200);
+    signal?.throwIfAborted();
+    const dialogs = openDialogs();
+    const dialog = dialogs[dialogs.length - 1];
+    if (dialog?.querySelector('input[type="file"]')) {
+      const choices = pageControls().filter(c => dialog.contains(c.el)).map(c => c.label);
+      return { ok: true, action, format, clicked, choices,
+        note: "Import dialog opened. Ask the user to choose or drop the file here. Wait for the preview before confirming import." };
     }
   }
   // The file window is the computer's own: "open" / "select it" next is about it (veda-voice-text).
@@ -421,7 +490,18 @@ export async function runPageAction(action: PageActionKind, format?: PageActionF
   return { ok: true, action, format, clicked, note };
 }
 
-/** Close a menu that was opened but not used (Escape, as a person would). */
+async function checkPrintResult(clicked: string[], before: Set<string>, signal?: AbortSignal): Promise<PageActionResult> {
+  await wait(350);
+  signal?.throwIfAborted();
+  const messages = screenMessages().filter(m => !before.has(m));
+  const failure = messages.find(m => /nothing to print|no .* to print|print failed|select .* first|cannot print|could not print/i.test(m));
+  const choices = openDialogs().length ? [...new Set(pageControls().map(c => c.label))].slice(0, 24) : [];
+  return { action: "print", clicked, ok: !failure, choices,
+    note: failure || (choices.length ? "Print options opened. Choose the requested option before reporting completion."
+      : "Print control pressed. Printing has not been confirmed.") };
+}
+
+/** Close an unused menu with Escape. */
 function closeMenu(): void {
   const ev = () => new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
   (document.activeElement || document.body).dispatchEvent(ev());

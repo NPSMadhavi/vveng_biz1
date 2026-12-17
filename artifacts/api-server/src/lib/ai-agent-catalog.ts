@@ -525,7 +525,7 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "clickControl",
-      description: "Click a visible UI control by accessible name (e.g. 'Pick from Customers', 'Save', 'Add Item').",
+      description: "Click a visible control by exact accessible name. For bulk actions use name Select or Deselect and row with a unique record number for each requested row. Check selected records before acting. Use buttonsAfterClick to discover menu and dialog actions. A click alone does not prove success.",
       parameters: {
         type: "object",
         properties: {

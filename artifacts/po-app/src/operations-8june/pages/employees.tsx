@@ -1,3 +1,4 @@
+import { registerSampleImport } from "@/lib/ai-agent-page-action";
 import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import { useAiAgentActions } from "@/hooks/useAiAgentActions";
@@ -309,6 +310,12 @@ export default function EmployeesPage() {
 
   /** The built-in 3-row sample CSV, without the computer's file window. */
   const loadSampleImport = () => loadImportFile(sampleEmployeeCsvFile());
+
+  useEffect(() => registerSampleImport(async () => {
+    const sample = sampleEmployeeCsvFile();
+    const rows = await loadImportFile(sample);
+    return { ok: rows > 0, rows, label: sample.name };
+  }), []);
 
   const confirmImport = async () => {
     if (importPreviewRows.length === 0) return;

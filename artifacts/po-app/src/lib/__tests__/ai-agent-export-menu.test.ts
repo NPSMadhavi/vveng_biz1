@@ -33,7 +33,7 @@ assert.match(src, /closeMenu\(\);\s*return \{\s*ok: false, action, format, click
 assert.match(src, /if \(action === "export" && search\) \{[\s\S]*?typeInto\(box, search\);/);
 
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
-assert.match(panel, /ev\.search \? String\(ev\.search\) : undefined\)/);
+assert.match(panel, /ev\.search \? String\(ev\.search\) : undefined, signal\)/);
 
 console.log("veda-export-menu: ok");
 

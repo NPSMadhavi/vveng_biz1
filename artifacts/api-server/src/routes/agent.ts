@@ -1009,8 +1009,8 @@ async function executeTool(
       // its menu and reports what the page said. A plain click only opened the menu, and "clicked
       // Export" was told as a download that never came.
       const pageKind = pageActionForLabel(label);
-      if (pageKind) {
-        return executeTool("pageAction", { action: pageKind.action, ...(pageKind.format ? { format: pageKind.format } : {}), summary: args.summary }, companyId, userId, auth, currentPath, turn);
+      if (pageKind && !String(args.row || "").trim()) {
+        return executeTool("pageAction", { action: pageKind.action, label, ...(pageKind.format ? { format: pageKind.format } : {}), summary: args.summary }, companyId, userId, auth, currentPath, turn);
       }
       if (opensFileWindow(label)) noteFileWindow(brainOwner(companyId, userId));
       // "Payslip" / "Edit" in a table: the row it belongs to (an employee name, a document number).
@@ -2252,14 +2252,15 @@ async function emitExecutedTool(
     const ack = ackScope
       ? await awaitUiAck(ackScope, "ui_click", { match: (a) => a.label === toolResult.label || !toolResult.label })
       : null;
-    if (ack && !ack.ok) {
+    if (!ack || !ack.ok) {
       opts?.failedClicks?.add(clickKey(String(toolResult.label || ""), String(toolResult.row || "")));
       toolResult = {
         ok: false,
         clicked: false,
         label: toolResult.label,
         ...(toolResult.row ? { row: toolResult.row } : {}),
-        error: String((ack.detail as any)?.note || `Control "${toolResult.label}" not found or could not be clicked. Do not repeat the same click.`),
+        error: !ack ? "No browser confirmation. The action may have run. Inspect the screen before doing anything else. Do not repeat the click."
+          : String((ack.detail as any)?.note || `Control "${toolResult.label}" could not be clicked. Do not repeat the same click.`),
       };
     } else {
       toolResult = {
@@ -2267,8 +2268,9 @@ async function emitExecutedTool(
         clicked: toolResult.label,
         ...(toolResult.row ? { row: toolResult.row } : {}),
         summary: toolResult.summary,
-        acked: ack ? ack.ok : false,
-        message: ack?.ok ? `Clicked ${toolResult.label}` : `Click directive sent for ${toolResult.label}; waiting for client ACK`,
+        acked: true,
+        buttonsAfterClick: sanitizeScreenControls(ack.detail).buttons,
+        message: `Clicked ${toolResult.label}. Verify the result before claiming completion.`,
       };
     }
   }
@@ -2338,24 +2340,32 @@ async function emitExecutedTool(
   }
 
   if (toolResult && toolResult._triggerEmail) {
+    const requestId = crypto.randomUUID();
     res.write(`data: ${JSON.stringify({
       type: "trigger_email",
+      requestId,
       docType: toolResult.docType,
       id: toolResult.id,
       docNumber: toolResult.docNumber,
       recipients: toolResult.recipients,
     })}\n\n`);
-    res.write(`data: ${JSON.stringify({
+    const receipt = ackScope ? await awaitUiAck(ackScope, "trigger_email", {
+      timeoutMs: 20000, match: a => a.label === requestId,
+    }) : null;
+    if (receipt?.ok) res.write(`data: ${JSON.stringify({
       type: "navigate",
       path: toolResult.navigatePath,
       prefill: null,
       reason: toolResult.docNumber || `Document ${toolResult.id}`,
     })}\n\n`);
-    toolResult = {
+    toolResult = receipt?.ok ? {
       triggered: true,
       autoSend: true,
       recipients: toolResult.recipients,
-      message: toolResult.message,
+      message: "Email accepted by the send service.",
+    } : {
+      ok: false,
+      error: "Email submission could not be confirmed. Do not retry automatically. Check sent status first.",
     };
   }
 
@@ -3342,7 +3352,7 @@ function sanitizePageActionDetail(raw: unknown): Record<string, unknown> | undef
   return {
     clicked: list(r.clicked, 4) || [],
     ...(list(r.available, 25) ? { available: list(r.available, 25) } : {}),
-    ...(list(r.choices, 8) ? { choices: list(r.choices, 8) } : {}),
+    ...(list(r.choices, 24) ? { choices: list(r.choices, 24) } : {}),
     ...(r.result ? { result: String(r.result).slice(0, 400) } : {}),
     note: String(r.note || "").slice(0, 400),
   };
@@ -3378,7 +3388,8 @@ router.post("/agent/ui-ack", async (req: any, res: any): Promise<void> => {
     detail: body.action === "page_action" ? sanitizePageActionDetail(body.detail)
       : body.action === "scroll_page" ? sanitizeScrollDetail(body.detail)
       // Why a click failed ("Payslip is in 3 rows; rows shown: …"), so the model can name the row.
-      : body.action === "ui_click" && body.detail?.note ? { note: String(body.detail.note).slice(0, 600) } : undefined,
+      : body.action === "ui_click" ? (body.ok ? sanitizeScreenControls(body.detail)
+        : { note: String(body.detail?.note || "").slice(0, 600) }) : undefined,
     // Server time: the browser's clock may differ from this server's.
     at: Date.now(),
     sessionId: String(body.sessionId || body.agentSessionId || ""),

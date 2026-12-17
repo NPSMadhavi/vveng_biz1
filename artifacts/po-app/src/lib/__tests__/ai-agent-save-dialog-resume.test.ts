@@ -122,6 +122,20 @@ assert.equal(await abortedWait, false, "an aborted wait ends without restarting"
 focused = true;
 assert.match(panel, /if \(!pageActive\(document\)\) \{\s*\/\/ A Save As window has the focus: wait for the page, then keep listening \(not a block\)\.\s*void waitForPageReturn\(signal\)/);
 
+// A browser recognition cycle ending during a request must not prevent Stop.
+const heard: string[] = [];
+rt.configureVoiceRuntime({ onUtterance: (text: string) => heard.push(text), isTurnBusy: () => true } as any);
+rt.enterListening(true);
+rt.enterThinking();
+const busyRecognition = current();
+busyRecognition.onend?.();
+await tick();
+assert.notEqual(current(), busyRecognition);
+const finalResult = (transcript: string) => Object.assign([{ transcript }], { isFinal: true });
+current().onresult?.({ resultIndex: 0, results: [finalResult("open orders"), finalResult("stop")] });
+assert.deepEqual(heard, ["stop"]);
+await tick(350);
+assert.deepEqual(heard, ["stop"]);
 detach();
 rt.stopVoiceRuntime();
 console.log("veda-save-dialog-resume: ok");

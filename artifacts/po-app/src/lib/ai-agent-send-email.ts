@@ -12,8 +12,8 @@ function base64ToBlob(base64: string, mime: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { credentials: "include" });
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { credentials: "include", signal });
   if (!res.ok) {
     const err = await res.json().catch(() => ({} as { error?: string }));
     throw new Error(err.error || `Failed to load document (${res.status})`);
@@ -102,6 +102,7 @@ export async function vedaAutoSendDocumentEmail(options: {
   recipients: string[];
   company?: any;
   companyName?: string;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; recipients: string[]; docNumber: string } | { ok: false; error: string }> {
   const { docType, id, company } = options;
   const recipients = (options.recipients || [])
@@ -121,10 +122,12 @@ export async function vedaAutoSendDocumentEmail(options: {
       dn: "debit-notes",
     };
     const apiPath = pathMap[docType];
-    const doc = await fetchJson<any>(`/api/${apiPath}/${id}`);
+    options.signal?.throwIfAborted();
+    const doc = await fetchJson<any>(`/api/${apiPath}/${id}`, options.signal);
     const companyName = options.companyName || company?.name || "BizOne";
     const copy = buildEmailCopy(docType, doc, companyName);
     const pdfBase64 = await generatePdfBase64(docType, doc, company);
+    options.signal?.throwIfAborted();
     const deliveryOrders = docType === "inv"
       ? await deliveryOrderPdfAttachments({ id: doc.id, invNumber: doc.invNumber, soId: doc.soId }, company)
       : [];
@@ -147,6 +150,8 @@ export async function vedaAutoSendDocumentEmail(options: {
       form.append("attachments", base64ToBlob(file.content, "application/pdf"), file.filename);
     }
 
+    // Once submitted, finish recording the result even if the conversation stops.
+    options.signal?.throwIfAborted();
     const sendRes = await fetch("/api/send-email", {
       method: "POST",
       credentials: "include",

@@ -56,12 +56,15 @@ assert.deepEqual(
 );
 assert.deepEqual(pageActionLabels(["Delete all exports"]), [], "never a delete");
 
+assert.equal(pickAmongActions("print", ["Print", "Bulk Print"], "Bulk Print").index, 1);
+assert.equal(pickAmongActions("export", ["Import Excel", "Export PDF"]).index, 1);
+
 // The sample note points at confirm_import, not a guessed click.
 assert.match(sampleImportNote({ ok: true, rows: 3, label: "sample employee CSV" }), /confirm_import/);
 
 // The panel passes the label through; the screen report and each request carry the page's buttons.
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
-assert.match(panel, /ev\.label \? String\(ev\.label\) : undefined, ev\.search \? String\(ev\.search\) : undefined\)/);
+assert.match(panel, /ev\.label \? String\(ev\.label\) : undefined, ev\.search \? String\(ev\.search\) : undefined, signal\)/);
 assert.match(panel, /pageActions: typeof document !== "undefined" \? visiblePageActions\(\) : \[\]/);
 const report = readFileSync(new URL("../ai-agent-screen-report.ts", import.meta.url), "utf8");
 assert.match(report, /actions: a/);

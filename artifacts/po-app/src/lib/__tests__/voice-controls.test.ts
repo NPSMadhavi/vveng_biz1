@@ -9,9 +9,10 @@ const is = (text: string, want: string | null) =>
 is("bye", "stop");
 is("Veda, that's all.", "stop");
 is("end the conversation", "stop");
-is("stop", "pause");
-is("okay Veda, stop now", "pause");
+is("stop", "shutdown");
+is("okay Veda, stop now", "shutdown");
 is("be quiet", "pause");
+is("stop talking", "pause");
 is("shut down", "shutdown");
 is("the agent should shut down", "shutdown");
 is("stop listening please", "shutdown");
@@ -30,7 +31,7 @@ is("bye the way, open payroll", null);
 
 // The company's own assistant name works like "Veda".
 setAssistantIdentity({ agentName: "Shekar" });
-is("Shekar stop", "pause");
+is("Shekar stop", "shutdown");
 is("close Shekar", "closePanel");
 is("open customer Shekar Traders", null);
 setAssistantIdentity({ agentName: "Veda" });
@@ -39,7 +40,7 @@ setAssistantIdentity({ agentName: "Veda" });
 setVoiceControls({ stop: ["we are done"] });
 is("we are done", "stop");
 is("bye", null);
-is("stop", "pause");
+is("stop", "shutdown");
 setVoiceControls(null);
 is("bye", "stop");
 

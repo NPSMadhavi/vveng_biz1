@@ -28,4 +28,7 @@ assert.equal(choosePageControl("export", undefined, ["Download Template"]), -1);
 assert.equal(chooseFormatItem("excel", ["As PDF", "As Excel (.xlsx)", "As CSV"]), 1);
 assert.equal(chooseFormatItem("csv", ["As PDF", "As Excel"]), -1);
 
+assert.equal(choosePageControl("export", "pdf", ["Import from PDF/Excel", "Send PDF", "Print PDF"]), -1);
+assert.equal(choosePageControl("export", "excel", ["Import Excel", "Export"]), 1);
+assert.equal(choosePageControl("export", "excel", ["Export PDF"]), -1);
 console.log("veda-page-action tests passed");

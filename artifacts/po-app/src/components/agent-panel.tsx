@@ -137,6 +137,7 @@ import { executeVedaRecordAction, queueVedaRecordAction, type VedaRecordMode } f
 import { queueVedaFormAction, dispatchVedaFormAction } from "@/hooks/useAiAgentFormActions";
 import {
   clickControl,
+  scanControls,
   findOpenDialogRoot as findTopMostOpenDialog,
   setPendingDestructiveControl,
 } from "@/lib/ai-agent-ui";
@@ -1572,17 +1573,8 @@ const SCREEN_CHANGING_EVENTS = new Set([
 /** Labels of the enabled buttons in the open dialog, else the page (not the Veda panel). */
 function visibleButtonLabels(): string[] {
   if (typeof document === "undefined") return [];
-  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'));
-  const root = dialogs[dialogs.length - 1] || document.querySelector("main") || document.body;
-  const seen = new Set<string>();
-  for (const b of Array.from(root.querySelectorAll<HTMLElement>('button, [role="button"], a[role="tab"], [role="tab"]'))) {
-    if ((b as HTMLButtonElement).disabled || b.closest("[data-veda-panel]")) continue;
-    if (!b.offsetParent && b.getClientRects().length === 0) continue;
-    const label = (b.getAttribute("aria-label") || b.innerText || "").replace(/\s+/g, " ").trim();
-    if (label && label.length <= 40) seen.add(label);
-    if (seen.size >= 30) break;
-  }
-  return [...seen];
+  const names = scanControls().map(c => c.name).filter(name => name.length <= 40);
+  return [...new Set(names)].slice(0, 80);
 }
 
 /**
@@ -1734,7 +1726,7 @@ async function streamChat(
   onFill?: (fields: Record<string, any>) => void,
   onFormAction?: (action: "save" | "preview" | "download") => void,
   onDocumentUpdated?: (payload: { docType: string; id: number; fields?: Record<string, any>; document?: any }) => void,
-  onEmail?: (docType: string, id: number, recipients: string[], docNumber?: string) => void,
+  onEmail?: (docType: string, id: number, recipients: string[], docNumber: string | undefined, signal: AbortSignal) => Promise<boolean>,
   currentPath?: string,
   selectedCompanyId?: number | null,
   onUiEvent?: (ev: { type: string; direction?: string; target?: string; path?: string; entity?: string; label?: string }) => void,
@@ -1869,13 +1861,21 @@ async function streamChat(
         }
         if (ev.type === "page_action" && ev.action) {
           // The page's own Export / Import / Print button; the server waits for what really happened.
-          void runPageAction(ev.action as PageActionKind, (ev.format || undefined) as PageActionFormat | undefined, ev.source === "sample" ? "sample" : undefined, ev.label ? String(ev.label) : undefined, ev.search ? String(ev.search) : undefined)
+          void runPageAction(ev.action as PageActionKind, (ev.format || undefined) as PageActionFormat | undefined, ev.source === "sample" ? "sample" : undefined, ev.label ? String(ev.label) : undefined, ev.search ? String(ev.search) : undefined, signal)
             .then((r) => postVedaUiAck({ action: "page_action", ok: r.ok, detail: r, at: Date.now() }))
             .catch(() => postVedaUiAck({ action: "page_action", ok: false, detail: { clicked: [], note: "The page action failed in the browser." }, at: Date.now() }));
         }
         if (ev.type === "ui_click" && ev.label) {
           const clicked = clickControl(String(ev.label), ev.row ? { row: String(ev.row) } : undefined);
-          postVedaUiAck({ action: "ui_click", label: ev.label, ok: Boolean(clicked?.ok), ...(clicked?.ok ? {} : { detail: { note: clicked?.message } }), at: Date.now() });
+          // A lazy route can show an empty loading state. Stay within the server's click timeout.
+          let buttons: string[] = [];
+          for (let attempt = 0; clicked.ok && !buttons.length && attempt < 15; attempt++) {
+            await new Promise(resolve => window.setTimeout(resolve, 100));
+            if (signal.aborted) return;
+            buttons = visibleButtonLabels();
+          }
+          postVedaUiAck({ action: "ui_click", label: ev.label, ok: clicked.ok,
+            detail: clicked.ok ? { buttons } : { note: clicked.message }, at: Date.now() });
         }
         if (ev.type === "assert_visible" && ev.selector) {
           const el = document.querySelector(String(ev.selector));
@@ -1898,8 +1898,9 @@ async function streamChat(
           }));
         }
         if (ev.type === "trigger_email") {
-          (window as any).__vedaOpenEmail = { recipients: ev.recipients, docType: ev.docType, id: ev.id };
-          onEmail?.(ev.docType, ev.id, ev.recipients, ev.docNumber);
+          const sent = await onEmail?.(ev.docType, ev.id, ev.recipients, ev.docNumber, signal);
+          postVedaUiAck({ action: "trigger_email", label: ev.requestId, ok: sent === true });
+          if (signal.aborted) return;
         }
         if (ev.type === "open_form") {
           onUiEvent?.({ type: "open_form", path: ev.path, entity: ev.entity, label: ev.label });
@@ -2972,12 +2973,13 @@ export function AgentPanel() {
     docType: string,
     id: number,
     recipients: string[],
-    docNumber?: string,
+    docNumber: string | undefined,
+    signal: AbortSignal,
   ) => {
     if (!(VEDA_EMAIL_DOC_TYPES as readonly string[]).includes(docType)) {
       // Never send a different kind of document than the one asked for.
       toast({ title: "Email not sent", description: `${assistantName} can't email this kind of document (${docType}).`, variant: "destructive" });
-      return;
+      return false;
     }
     const typed = docType as VedaEmailDocType;
     toast({
@@ -2985,6 +2987,7 @@ export function AgentPanel() {
       description: `Preparing ${docNumber || "document"} PDF for ${recipients.join(", ")}`,
     });
     const result = await vedaAutoSendDocumentEmail({
+      signal,
       docType: typed,
       id,
       recipients,
@@ -2992,14 +2995,15 @@ export function AgentPanel() {
       companyName: (selectedCompany as any)?.name,
     });
     if (!result.ok) {
+      if (signal.aborted) return false;
       toast({
-        title: "Email not sent",
+        title: "Email not confirmed",
         description: result.error + (result.error.includes("SMTP")
           ? ""
           : " Check Settings → Email / SMTP configuration."),
         variant: "destructive",
       });
-      return;
+      return false;
     }
     applyVedaDocumentCache(queryClient, {
       docType: typed,
@@ -3013,6 +3017,7 @@ export function AgentPanel() {
       title: "Email sent",
       description: `${result.docNumber} sent to ${result.recipients.join(", ")}.`,
     });
+    return true;
   }, [assistantName, queryClient, selectedCompany, toast]);
 
   const canOpenPath = useCallback((_path: string) => true, []);
@@ -3154,7 +3159,7 @@ export function AgentPanel() {
       }
 
       // Every reply in voice mode can be interrupted, like a person: what the user says over Veda
-      // becomes the next command; "stop / wait" just stops her talking; "goodbye" ends the conversation.
+      // becomes the next command; "wait" just stops her talking; "goodbye" ends the conversation.
       let endAfterSpeech = false;
       const speakInterruptible = async (msg: string): Promise<void> => {
         const r = await speakAndMaybeCapture(msg, { signal: ctrl.signal, captureAnswer: true });
@@ -3208,6 +3213,7 @@ export function AgentPanel() {
               await speakInterruptible(ask);
               continue;
             }
+            if (getAssistantIdentity().continuousListening) continue;
             // A question she asked, or a form still open: keep listening quietly; the check-in is
             // only for a finished task (it came right after "Which employee should we use?").
             const repliedSince = messagesRef.current.slice(repliesAtStart).some((m) => m.role === "assistant" && m.content);
@@ -3538,6 +3544,7 @@ export function AgentPanel() {
         }
       },
       onWake: (followOn) => {
+        if (followOn && isShutdownCommand(followOn)) return shutdownAssistant();
         const identity = getAssistantIdentity();
         if (!identity.continuousListening && !convActiveRef.current) {
           resumeAfterRejectedVoice();
@@ -3585,6 +3592,7 @@ export function AgentPanel() {
         run();
       },
       onUtterance: (text) => {
+        if (isShutdownCommand(text)) return shutdownAssistant();
         const run = () => {
           if (convActiveRef.current) enqueueRuntimeUtterance(text);
           else activateVedaImmediately(text);
@@ -3606,7 +3614,7 @@ export function AgentPanel() {
       setTtsDegradedHandler(null);
       detachVis();
     };
-  }, [activateVedaImmediately, enqueueRuntimeUtterance]);
+  }, [activateVedaImmediately, enqueueRuntimeUtterance, shutdownAssistant]);
 
   useEffect(() => {
     const listeningOn = handsFree && wakeSupported && getAssistantIdentity().continuousListening;
@@ -4098,7 +4106,7 @@ export function AgentPanel() {
         dispatchFill,
         (action) => queueVedaFormAction(action),
         handleDocumentUpdated,
-        (dt, id, recipients, docNumber) => { void handleVedaEmail(dt, id, recipients, docNumber); },
+        handleVedaEmail,
         agentPath,
         selectedCompany?.id,
         // Interrupted or replaced: a late page change, record view or status line of this run is
@@ -4818,7 +4826,7 @@ export function AgentPanel() {
                   : `Ask ${assistantName} anything…`
             }
             rows={1}
-            disabled={thinking || panelListening || transcribing}
+            disabled={panelListening || transcribing}
             className="w-full resize-none bg-transparent text-sm focus:outline-none disabled:opacity-50 min-h-[32px] max-h-[120px] overflow-y-auto px-1 py-0.5 placeholder:text-muted-foreground/60 leading-relaxed"
             onInput={e => {
               const el = e.currentTarget;

@@ -3,6 +3,7 @@
  * Timeline events go through voiceTimelineMark (flagged).
  */
 import { getAssistantName, matchAssistantWake } from "@/lib/assistant-identity";
+import { matchVoiceControl } from "./voice-controls";
 import { getSpeechVoicePrefs, speakingGender } from "@/lib/ai-agent-voice";
 import { humanizeForSpeech } from "@/lib/ai-agent-speak-style";
 import { voiceTimelineMark } from "@/lib/ai-agent-voice-timeline";
@@ -996,7 +997,7 @@ function ensureRecognition() {
   if (_micHeld || _bargeListenerActive) return;
   // Away on a Save As window: starting now only fails again; the return restarts it.
   if (_waitingForReturn && !docActive()) return;
-  if (!_recDesired || micBlocked() || _phase === "SPEAKING" || _phase === "THINKING") {
+  if (!_recDesired || micBlocked() || _phase === "SPEAKING") {
     if (_recDesired && micBlocked()) scheduleRestart(80);
     return;
   }
@@ -1072,6 +1073,14 @@ function ensureRecognition() {
       for (let i = evt.resultIndex; i < evt.results.length; i++) {
         const res = evt.results[i];
         let text = String(res?.[0]?.transcript || "").trim();
+        // A final standalone stop must interrupt a slow turn, even with buffered speech.
+        if (_sessionActive && !hardSpeaking && res.isFinal && matchVoiceControl(text, ["shutdown"])) {
+          if (_silenceTimer) clearTimeout(_silenceTimer);
+          _silenceTimer = null;
+          buf = "";
+          _callbacks.onUtterance?.(text);
+          return;
+        }
         if (!_sessionActive) {
           if (pendingWake && i > pendingWakeIndex && res.isFinal && text && !matchWake(text).hit && !classifyTranscriptEcho(text)) {
             activateWake(pendingWake, text, i);
@@ -1200,7 +1209,7 @@ function ensureRecognition() {
       if (_watchdogTimer) clearTimeout(_watchdogTimer);
       _watchdogTimer = null;
       if (_recDesired && pendingWake) activateWake(pendingWake, undefined, pendingWakeIndex);
-      if (_recDesired && _phase !== "SPEAKING" && _phase !== "THINKING") {
+      if (_recDesired && _phase !== "SPEAKING") {
         scheduleRestart(20);
       }
     };
@@ -1342,8 +1351,7 @@ export function stopIdleVoiceListening() {
 
 export function enterThinking() {
   setPhase("THINKING");
-  // Keep SR alive but ignore results while thinking? Safer to pause to avoid self-noise
-  pauseRecognition("thinking");
+  if (_sessionActive && _recDesired) ensureRecognition();
 }
 
 export function enterListening(session = true) {

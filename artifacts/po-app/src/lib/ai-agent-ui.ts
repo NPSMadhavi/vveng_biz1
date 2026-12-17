@@ -76,12 +76,12 @@ export function normalizeControlText(text: string): string {
     out = out.replace(pattern, replacement);
   }
   out = out.replace(ACTION_VERBS_RE, " ").replace(/\s+/g, " ").trim();
-  return out;
+  return out || String(text || "").trim().toLowerCase();
 }
 
 function isVisible(el: HTMLElement): boolean {
   if (!el || !el.isConnected) return false;
-  if (el.closest('[aria-hidden="true"], [data-state="closed"]')) return false;
+  if (el.closest('[aria-hidden="true"], [inert], [role="dialog"][data-state="closed"], [role="menu"][data-state="closed"]')) return false;
   const style = window.getComputedStyle(el);
   if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
   const rect = el.getBoundingClientRect();
@@ -89,7 +89,7 @@ function isVisible(el: HTMLElement): boolean {
 }
 
 function isDisabled(el: HTMLElement): boolean {
-  if (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") return true;
+  if (el.matches(":disabled") || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") return true;
   if ((el as HTMLButtonElement).disabled) return true;
   return el.classList.contains("pointer-events-none");
 }
@@ -108,7 +108,10 @@ function getAssociatedLabel(el: HTMLElement): string {
 function getAccessibleName(el: HTMLElement): string {
   const aria = (el.getAttribute("aria-label") || "").trim();
   if (aria) return aria;
-  const text = (el.innerText || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
+  const labelled = el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+  if (labelled) return labelled;
+  const buttonValue = el.matches('input[type="submit"], input[type="button"]') ? (el as HTMLInputElement).value : "";
+  const text = (el.innerText || buttonValue).replace(/\s+/g, " ").trim();
   if (text) return text;
   const title = (el.getAttribute("title") || "").trim();
   if (title) return title;
@@ -148,6 +151,8 @@ const CONTROL_SELECTOR = [
   '[role="menuitem"]',
   '[role="option"]',
   "summary",
+  'input[type="button"], input[type="submit"]',
+  '[role="switch"], [role="checkbox"], [role="radio"], [role="menuitemcheckbox"], [role="menuitemradio"]',
   'input[type="checkbox"]',
   'input[type="radio"]',
   '[role="combobox"]',
@@ -162,14 +167,16 @@ export function scanControls(container?: HTMLElement | null): ScannedControl[] {
     document.querySelector<HTMLElement>("main") ??
     document.body;
   const nodes = Array.from(formRoot.querySelectorAll<HTMLElement>(CONTROL_SELECTOR));
-  // Also include explicit page-level Save / Cancel / Back controls in <main> outside <form>
-  if (!container && formRoot !== document.body && formRoot !== findOpenDialogRoot()) {
-    const pageActions = Array.from(document.querySelectorAll<HTMLElement>('main button, main a[href]')).filter((el) => {
-      if (formRoot.contains(el)) return false;
-      const txt = (el.innerText || el.getAttribute("aria-label") || "").trim();
-      return /^(save|cancel|back)$/i.test(txt);
-    });
-    nodes.push(...pageActions);
+  // Forms may occupy only the filter area. Include the rest of the active page
+  // and menus rendered into portals, keeping modal actions scoped to the dialog.
+  if (!container) {
+    const main = document.querySelector("main");
+    if (main && main.contains(formRoot) && main !== formRoot && !findOpenDialogRoot()) {
+      nodes.push(...Array.from(main.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)));
+    }
+    for (const popup of Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]'))) {
+      nodes.push(...Array.from(popup.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)));
+    }
   }
   const controls: ScannedControl[] = [];
   const seen = new Set<HTMLElement>();
@@ -178,7 +185,8 @@ export function scanControls(container?: HTMLElement | null): ScannedControl[] {
     const el = nodes[i];
     if (seen.has(el) || !isVisible(el) || isDisabled(el)) continue;
     // Exclude app chrome: Veda panel, header, sidebar, nav, and [data-veda-ignore]
-    if (!container && el.closest("[data-veda-panel='true'], [data-veda-ignore='true'], header, nav, aside")) continue;
+    if (!container && el.closest("[data-veda-panel='true'], [data-veda-ignore='true'], nav, aside, [inert], [aria-hidden=true]")) continue;
+    if (!container && el.closest("header") && !el.closest("main, [role=dialog]")) continue;
     seen.add(el);
 
     const name = getAccessibleName(el);
@@ -236,12 +244,14 @@ function scoreControl(want: string, ctrl: ScannedControl): number {
 
 export function matchControl(spokenText: string, container?: HTMLElement | null): MatchResult {
   const normalized = normalizeControlText(spokenText);
-  if (!normalized || normalized === "search") return { status: "none", normalized: normalized || "" };
+  if (!normalized) return { status: "none", normalized: "" };
 
   const controls = scanControls(container);
   const scored = controls
     .map((c) => ({ control: c, score: scoreControl(normalized, c) }))
-    .filter((x) => x.score >= 58)
+    // Avoid substituting a send/resend action for a request to open an email.
+    .filter(({ control, score }) => score === 100 ||
+      (score >= 58 && normalized !== "search" && !/\b(?:send|resend)\b/i.test(control.name)))
     .sort((a, b) => b.score - a.score);
 
   if (scored.length === 0) {
@@ -294,18 +304,14 @@ function visibleRows(): HTMLElement[] {
     .filter((r) => isVisible(r) && !r.closest("thead") && !r.querySelector("th") && !r.closest("[data-veda-panel='true']"));
 }
 
-/**
- * The table row that holds every word of `rowText` (a name, a document number). The row with the
- * fewest other words wins, so "PQ5" picks the PQ5 row and not a row that only mentions it.
- */
+/** Require a unique record before acting on a row. */
 export function findRow(rowText: string): HTMLElement | null {
   const want = rowWords(rowText);
   if (!want.length) return null;
   const hits = visibleRows()
     .map((r) => ({ r, words: rowWords(r.innerText || r.textContent || "") }))
-    .filter((x) => want.every((w) => x.words.includes(w)))
-    .sort((a, b) => a.words.length - b.words.length);
-  return hits[0]?.r ?? null;
+    .filter((x) => want.every((w) => x.words.includes(w)));
+  return hits.length === 1 ? hits[0].r : null;
 }
 
 /** First cell text of a few rows, to tell the model which rows there are. */
@@ -326,9 +332,23 @@ export function clickControl(
     const row = findRow(rowText);
     if (!row) {
       const names = rowNames();
-      return { ok: false, message: `No row with "${rowText}" is on this screen.${names.length ? ` Rows shown: ${names.join(", ")}.` : ""}` };
+      return { ok: false, message: `Could not identify one row for "${rowText}". Give a unique record number. Rows shown: ${names.join(", ")}.` };
+    }
+    if (/^(?:select|check|deselect|uncheck)$/i.test(nameOrControl.trim())) {
+      const boxes = scanControls(row).filter(c => c.element.matches('input[type="checkbox"], [role="checkbox"]') && /^select\b/i.test(c.name));
+      if (boxes.length !== 1) return { ok: false, message: "No unique selection checkbox in that row." };
+      const box = boxes[0].element;
+      const checked = box.matches(":checked, [aria-checked=true]");
+      const select = /^(select|check)$/i.test(nameOrControl.trim());
+      if (checked !== select) dispatchRealClick(box);
+      return { ok: true, message: checked === select ? "Selection already set." : "Pressed row selection checkbox." };
     }
     const m = matchControl(nameOrControl, row);
+    if (m.status === "none" && /^(?:view|open)$/i.test(nameOrControl.trim()) &&
+        row.matches(".cursor-pointer, [data-veda-action='view']")) {
+      dispatchRealClick(row);
+      return { ok: true, message: `Opened row ${rowText}. Verify the record on the next screen.` };
+    }
     if (m.status !== "matched") {
       const inRow = scanControls(row).map((c) => c.name).slice(0, 8);
       return { ok: false, message: `"${nameOrControl}" is not in the row "${rowText}".${inRow.length ? ` That row has: ${inRow.join(", ")}.` : ""}` };

@@ -132,11 +132,11 @@ export type ScreenControls = { tabs: string[]; buttons: string[] };
 function controlLabels(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out = new Set<string>();
-  for (const item of raw.slice(0, 40)) {
+  for (const item of raw.slice(0, 80)) {
     const label = clean(item, 40);
     if (label) out.add(label);
   }
-  return [...out].slice(0, 30);
+  return [...out];
 }
 
 /** The tabs and buttons the panel saw on screen when the message was sent. */

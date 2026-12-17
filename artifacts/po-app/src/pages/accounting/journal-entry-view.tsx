@@ -102,7 +102,7 @@ export default function JournalEntryView() {
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => setLocation(readReturnTo() || "/accounting/journal-entries")}>
+          <Button aria-label="Back" variant="ghost" size="icon" onClick={() => setLocation(readReturnTo() || "/accounting/journal-entries")}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
