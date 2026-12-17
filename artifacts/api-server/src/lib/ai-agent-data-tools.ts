@@ -279,7 +279,7 @@ export async function executeQueryMetric(
   const cfg = DATA_METRICS[metric];
   if (!cfg) {
     return {
-      error: `I can't calculate "${rawMetric}". Supported metrics: ${Object.keys(DATA_METRICS).join(", ")}.`,
+      error: `I can't calculate "${rawMetric}" via queryMetric. Supported metrics: ${Object.keys(DATA_METRICS).join(", ")}. If this figure or table (such as Trial Balance or Chart of Accounts) is on the current page, call getScreenState to read the visible numbers directly.`,
       supportedMetrics: Object.keys(DATA_METRICS),
     };
   }

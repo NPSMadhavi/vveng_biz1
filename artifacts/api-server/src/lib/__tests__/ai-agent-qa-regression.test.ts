@@ -14,6 +14,7 @@ import {
   shouldSaveInsteadOfAsking,
 } from "../ai-agent-save-access.ts";
 import { VEDA_TURN_RULES } from "../ai-agent-system-prompt.ts";
+import { guardModelText, unavailable } from "../ai-agent-metric-answer.ts";
 
 describe("QA matrix regression checks", () => {
   it("1. scopes vendor_invoices, purchase_quotations, and credit_notes to active module domain", () => {
@@ -70,5 +71,18 @@ describe("QA matrix regression checks", () => {
     assert.match(VEDA_TURN_RULES, /already open[^\n]*submitCurrentForm[^\n]*not open it again with openForm/i);
     assert.match(VEDA_TURN_RULES, /read-only or computed is not typed into/i);
     assert.match(VEDA_TURN_RULES, /no options to pick[^\n]*not retried/i);
+    assert.match(VEDA_TURN_RULES, /focus ONLY on that record on screen/i);
+  });
+
+  it("7. allows FY years, account codes, and rounded screen totals in guardModelText", () => {
+    const screen = "Profit & Loss FY 2026: Total Income SGD 11,600.00, Total Expenses SGD 74,953.40, Account 1000 Cash at Bank SGD 3,450.00";
+    assert.equal(
+      guardModelText("For FY 2026, Account 1000 balance is SGD 3,450 and Total Expenses is SGD 74,953.", screen),
+      "For FY 2026, Account 1000 balance is SGD 3,450 and Total Expenses is SGD 74,953.",
+    );
+    assert.equal(
+      guardModelText("Total Expenses is SGD 99,999.", screen),
+      unavailable,
+    );
   });
 });

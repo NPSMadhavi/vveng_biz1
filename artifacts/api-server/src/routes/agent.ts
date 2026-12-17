@@ -187,6 +187,7 @@ async function executeTool(
     routes?: ClientRoute[];
     /** "label|row" of clicks the browser could not do this turn: the same click is not sent again. */
     failedClicks?: Set<string>;
+    submittedThisTurn?: boolean;
   },
 ): Promise<any> {
   const denied = authorizeTool(auth, name, args || {}, currentPath);
@@ -928,10 +929,19 @@ async function executeTool(
       }
       if (fields.cost !== undefined && fields.purchaseValue === undefined) fields.purchaseValue = fields.cost;
       if (fields.purchaseValue !== undefined && fields.cost === undefined) fields.cost = fields.purchaseValue;
+      if (turn) turn.submittedThisTurn = false;
       return { _fillForm: true, fields, summary: args.summary };
     }
 
     case "submitCurrentForm": {
+      if (turn?.submittedThisTurn) {
+        return {
+          ok: false,
+          error: "duplicate_submit",
+          note: "This form was already submitted in this turn. Report the save result or validation errors instead of submitting again.",
+        };
+      }
+      if (turn) turn.submittedThisTurn = true;
       return { _formAction: true, action: "save", summary: args.summary };
     }
 
@@ -1013,6 +1023,13 @@ async function executeTool(
         return executeTool("pageAction", { action: pageKind.action, label, ...(pageKind.format ? { format: pageKind.format } : {}), summary: args.summary }, companyId, userId, auth, currentPath, turn);
       }
       if (opensFileWindow(label)) noteFileWindow(brainOwner(companyId, userId));
+      if (turn?.submittedThisTurn && /\b(?:save|submit|update|create)\b/i.test(label)) {
+        return {
+          ok: false,
+          error: "already_submitted",
+          note: "submitCurrentForm already triggered Save in this turn. Do NOT click the Save button again with clickUiControl.",
+        };
+      }
       // "Payslip" / "Edit" in a table: the row it belongs to (an employee name, a document number).
       const row = String(args.row || "").trim();
       // A click the browser could not do is not tried again unchanged (the Warehouses "Edit" loop).
@@ -1191,6 +1208,13 @@ async function executeTool(
     }
 
     case "openForm": {
+      if (turn?.submittedThisTurn) {
+        return {
+          ok: false,
+          error: "already_saved_this_turn",
+          note: "A form was already saved in this turn. Do NOT open another form unless the user explicitly asked to create another record.",
+        };
+      }
       // The New form path the model chose from the App pages list the browser sent this turn.
       const pages = turn?.pages || [];
       const hit = findCreateForm(String(args.path || args.entity || ""), pages);
@@ -1269,6 +1293,9 @@ async function executeTool(
       const routes = turn?.routes || [];
       let navPath = String(args.path || "").trim();
       if (navPath && !navPath.startsWith("/")) navPath = `/${navPath}`;
+      if (/^\/expenses(?:\/|$)/i.test(navPath) && pages.some((p) => p.path === "/accounting/expenses")) {
+        navPath = navPath.replace(/^\/expenses/i, "/accounting/expenses");
+      }
       const bare = navPath.split("?")[0].replace(/\/+$/, "") || "/";
       const route = navPath ? matchAppRoute(navPath, routes, pages) : null;
       const shown = !pages.length || pages.some((p) => {
@@ -1280,18 +1307,20 @@ async function executeTool(
         const hint = String(args.path || args.reason || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         const hintTokens = hint.split(/\s+/).filter(Boolean);
         const scorePage = (p: { path: string; label?: string; group?: string; newPath?: string }) => {
-          const hay = `${p.label || ""} ${p.path} ${p.group || ""}`.toLowerCase();
+          const labelAndPath = `${p.label || ""} ${p.path}`.toLowerCase();
+          const groupHay = `${p.group || ""}`.toLowerCase();
           let score = 0;
           for (const t of hintTokens) {
             if (!t) continue;
-            if (hay.includes(t)) score += 2;
-            else if (t.endsWith("s") && hay.includes(t.slice(0, -1))) score += 1;
-            else if (hay.includes(t + "s")) score += 1;
+            if (labelAndPath.includes(t)) score += 4;
+            else if (t.endsWith("s") && labelAndPath.includes(t.slice(0, -1))) score += 2;
+            else if (labelAndPath.includes(t + "s")) score += 2;
+            else if (groupHay.includes(t)) score += 0.5;
           }
           // Prefer exact-ish label match
           const labelNorm = String(p.label || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-          if (labelNorm && (labelNorm === hint || hint === labelNorm.replace(/s$/, "") || labelNorm.replace(/s$/, "") === hint)) score += 10;
-          if (bare !== "/" && p.path.toLowerCase().includes(bare.toLowerCase())) score += 5;
+          if (labelNorm && (labelNorm === hint || hint === labelNorm.replace(/s$/, "") || labelNorm.replace(/s$/, "") === hint)) score += 12;
+          if (bare !== "/" && p.path.toLowerCase().includes(bare.toLowerCase())) score += 6;
           return score;
         };
         let best: { path: string; label?: string; score: number } | null = null;
@@ -2239,7 +2268,17 @@ async function emitExecutedTool(
       action: toolResult.action,
       summary: toolResult.summary,
     })}\n\n`);
-    toolResult = { triggered: true, action: toolResult.action, summary: toolResult.summary };
+    const ack = (toolResult.action === "save" && ackScope)
+      ? await awaitUiAck(ackScope, "screen", { timeoutMs: 4500, match: (a: any) => a.after === "form_action" || a.detail?.after === "form_action" })
+      : null;
+    const saveCheck = (ack?.screen as any)?.saveCheck;
+    toolResult = {
+      triggered: true,
+      action: toolResult.action,
+      summary: toolResult.summary,
+      ...(saveCheck ? { saveCheck } : {}),
+      ...(ack?.screen?.path ? { pathAfterSave: ack.screen.path } : {}),
+    };
   }
 
   if (toolResult && toolResult._uiClick) {

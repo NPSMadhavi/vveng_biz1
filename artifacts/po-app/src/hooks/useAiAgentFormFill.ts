@@ -684,8 +684,9 @@ function isTrulyReadOnly(el: HTMLElement): boolean {
 /** <Input name="x"> is rendered as name="nf_x_<stamp>_<n>" (autofill block); recover "x". */
 function realFieldName(el: HTMLElement): string {
   const raw = el.getAttribute("name") || "";
+  if (!raw.startsWith("nf_")) return raw;
   const m = raw.match(/^nf_(.+)_[a-z0-9]+_\d+$/);
-  if (!m) return raw;
+  if (!m) return "";
   return m[1] === "field" ? "" : m[1];
 }
 

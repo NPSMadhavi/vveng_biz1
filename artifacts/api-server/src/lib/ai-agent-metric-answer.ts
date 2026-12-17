@@ -31,6 +31,8 @@ export function maskNonAmounts(text:string) {
     .replace(new RegExp(`\\b${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`, "gi"), blank)
     .replace(new RegExp(`\\b${MONTH}\\.?\\s+\\d{4}\\b`, "gi"), blank)
     .replace(/\b[STFGM]\d{7}[A-Z]\b/gi, blank)
+    .replace(/\b(?:FY|Q[1-4])\s*\d{4}\b/gi, blank)
+    .replace(/\b(?:account|acct|code)\s+#?\d{3,5}\b/gi, blank)
     .replace(/\b(?!(?:SGD|USD|INR|MYR|EUR|GBP|RM|S)\s?\d)[A-Za-z]{1,10}[-_]?\d+[A-Za-z]?\b/gi, blank);
 }
 
@@ -49,6 +51,8 @@ function amountsIn(text:string) {
 /** Replace model text that states a money amount unless every amount in it appears in `grounding` (tool results, conversation, today). Plain counts are left alone. */
 export function guardModelText(text:string, grounding = "") {
   if (!/(?:\b(?:SGD|USD|INR|MYR|EUR|GBP)|[$€£₹])\s*[-\d]|[\d,.]+\s*(?:dollars?|SGD|USD)\b|\b(?:income|expenses?|revenue|profit|loss|balance|receivables?|payables?|salary|salaries|wages|gross pay|net pay|payroll total)\b[^.!?\n]{0,90}\d/i.test(text)) return text;
-  const known = new Set(numbersIn(grounding));
-  return amountsIn(text).every(n=>known.has(n)) ? text : unavailable;
+  const knownList = numbersIn(grounding);
+  const known = new Set(knownList);
+  const isKnown = (n: number) => known.has(n) || (n >= 100 && knownList.some((k) => Math.abs(k - n) < 1));
+  return amountsIn(text).every(isKnown) ? text : unavailable;
 }
