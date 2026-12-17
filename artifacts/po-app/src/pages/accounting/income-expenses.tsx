@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -21,9 +21,15 @@ import { useFollowWorkingYear } from "@/components/financial-year-controls";
 import { cn } from "@/lib/utils";
 import {
   ChevronDown, Download, Loader2, TrendingUp, TrendingDown, Wallet, Landmark,
-  ArrowDownLeft, ArrowUpRight, FileSpreadsheet, FileText,
+  ArrowDownLeft, ArrowUpRight, FileSpreadsheet, FileText, LayoutDashboard,
+  List, Coins,
 } from "lucide-react";
 import { generateIncomeExpenses_PDF, generateIeNamedReport_PDF } from "@/lib/pdf";
+import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
 
 type Tab = "dashboard" | "transactions" | "income" | "expenses" | "monthly";
 type ReportKind = "income" | "expenses" | "transactions" | "overview";
@@ -116,83 +122,83 @@ function exportCsv(filename: string, rows: string[][]) {
 }
 
 function StatCard({
-  label, value, hint, tone = "default", icon,
+  label, value, hint, icon, iconWrap = "bg-[#E8F1FF]",
 }: {
-  label: string; value: string; hint?: string; tone?: "default" | "good" | "bad" | "blue"; icon?: ReactNode;
+  label: string; value: string; hint?: string; icon: ReactNode; iconWrap?: string;
 }) {
-  const toneCls =
-    tone === "good" ? "border-emerald-200 bg-emerald-50/60" :
-    tone === "bad" ? "border-red-200 bg-red-50/60" :
-    tone === "blue" ? "border-blue-200 bg-blue-50/50" :
-    "border-gray-200 bg-white";
-  const valCls =
-    tone === "good" ? "text-emerald-700" :
-    tone === "bad" ? "text-red-700" :
-    tone === "blue" ? "text-[#2563EB]" :
-    "text-gray-900";
   return (
-    <Card className={cn("border shadow-sm", toneCls)}>
-      <CardContent className="p-4">
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
+    <div className="rounded-2xl border border-[#E8EEF5] bg-white px-5 py-4 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+      <div className="flex items-center gap-3.5">
+        <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full", iconWrap)}>
           {icon}
+        </span>
+        <div className="min-w-0">
+          <p className="text-[14px] font-semibold text-[#64748B]">{label}</p>
+          <p className="mt-0.5 text-[22px] font-bold leading-none tracking-tight tabular-nums text-[#0F172A]">{value}</p>
+          {hint && <p className="mt-1.5 text-[13px] font-medium text-[#64748B]">{hint}</p>}
         </div>
-        <p className={cn("text-xl font-bold font-mono mt-1.5 tabular-nums", valCls)}>{value}</p>
-        {hint && <p className="text-[11px] text-gray-400 mt-1">{hint}</p>}
-      </CardContent>
-    </Card>
-  );
-}
-
-function BarChart({ series }: { series: { month: string; income: number; expense: number }[] }) {
-  const max = Math.max(1, ...series.flatMap((s) => [s.income, s.expense]));
-  if (series.length === 0) {
-    return <p className="text-sm text-gray-400 py-10 text-center">No data for this period.</p>;
-  }
-  return (
-    <div className="space-y-3">
-      {series.map((s) => (
-        <div key={s.month} className="grid grid-cols-[72px_1fr] gap-3 items-center">
-          <span className="text-xs text-gray-500 font-medium">{monthLabel(s.month)}</span>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="h-2.5 rounded-full bg-emerald-500/90" style={{ width: `${(s.income / max) * 100}%`, minWidth: s.income > 0 ? 4 : 0 }} />
-              <span className="text-[11px] font-mono text-emerald-700 shrink-0">{fmtNum(s.income)}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="h-2.5 rounded-full bg-red-400/90" style={{ width: `${(s.expense / max) * 100}%`, minWidth: s.expense > 0 ? 4 : 0 }} />
-              <span className="text-[11px] font-mono text-red-600 shrink-0">{fmtNum(s.expense)}</span>
-            </div>
-          </div>
-        </div>
-      ))}
-      <div className="flex gap-4 text-[11px] text-gray-500 pt-1">
-        <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Income</span>
-        <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-400" /> Expenses</span>
       </div>
     </div>
   );
 }
 
-function CategoryList({ rows, tone }: { rows: { category: string; amount: number }[]; tone: "income" | "expense" }) {
-  const max = Math.max(1, ...rows.map((r) => Math.abs(r.amount)));
-  if (rows.length === 0) return <p className="text-sm text-gray-400 py-6 text-center">No categories.</p>;
+function FlowCard({
+  label, value, iconWrap, icon,
+}: {
+  label: string; value: string; iconWrap: string; icon: ReactNode;
+}) {
   return (
-    <div className="space-y-2.5">
-      {rows.map((r) => (
-        <div key={r.category}>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-gray-700 font-medium">{r.category}</span>
-            <span className="font-mono text-gray-900">{fmt(r.amount)}</span>
-          </div>
-          <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
-            <div
-              className={cn("h-full rounded-full", tone === "income" ? "bg-emerald-500" : "bg-red-400")}
-              style={{ width: `${(Math.abs(r.amount) / max) * 100}%` }}
-            />
-          </div>
+    <div className="rounded-2xl border border-[#E8EEF5] bg-white px-5 py-4 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+      <div className="flex items-center gap-3.5">
+        <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full", iconWrap)}>
+          {icon}
+        </span>
+        <div className="min-w-0">
+          <p className="text-[14px] font-semibold text-[#64748B]">{label}</p>
+          <p className="mt-0.5 text-[22px] font-bold leading-none tracking-tight tabular-nums text-[#0F172A]">{value}</p>
         </div>
-      ))}
+      </div>
+    </div>
+  );
+}
+
+function CategoryList({
+  rows, tone, total, showHeader = true,
+}: {
+  rows: { category: string; amount: number }[];
+  tone: "income" | "expense";
+  total?: number;
+  showHeader?: boolean;
+}) {
+  const sum = total ?? rows.reduce((s, r) => s + Math.abs(r.amount), 0);
+  const max = Math.max(1, ...rows.map((r) => Math.abs(r.amount)), sum);
+  if (rows.length === 0) return <p className="py-6 text-center text-sm text-[#94A3B8]">No categories.</p>;
+  return (
+    <div className="space-y-3">
+      {showHeader && (
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-[14px] font-bold uppercase tracking-wide text-[#334155]">
+            {tone === "income" ? "Income" : "Expenses"}
+          </p>
+          <p className="text-[16px] font-bold tabular-nums text-[#0F172A]">{fmt(sum)}</p>
+        </div>
+      )}
+      <div className="space-y-3">
+        {rows.map((r) => (
+          <div key={r.category}>
+            <div className="mb-1.5 flex justify-between gap-2 text-[13px]">
+              <span className="font-medium text-[#334155]">{r.category}</span>
+              <span className="shrink-0 font-semibold tabular-nums text-[#0F172A]">{fmt(r.amount)}</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-[#F1F5F9]">
+              <div
+                className="h-full rounded-full bg-[#2563EB]"
+                style={{ width: `${(Math.abs(r.amount) / max) * 100}%` }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -206,6 +212,13 @@ export default function IncomeExpensesPage() {
   useFollowWorkingYear(urlLocked.current, (nf, nt) => { setFrom(nf); setTo(nt); });
 
   const [tab, setTab] = useState<Tab>("dashboard");
+  const query = useSearch();
+  useEffect(() => {
+    const requested = new URLSearchParams(query).get("tab");
+    if (requested === "dashboard" || requested === "transactions" || requested === "income" || requested === "expenses" || requested === "monthly") {
+      setTab(requested);
+    }
+  }, [query]);
   const [typeFilter, setTypeFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [methodFilter, setMethodFilter] = useState("all");
@@ -248,34 +261,59 @@ export default function IncomeExpensesPage() {
     staleTime: 30_000,
   });
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "dashboard", label: "Dashboard" },
-    { id: "transactions", label: "Transactions" },
-    { id: "income", label: "Income" },
-    { id: "expenses", label: "Expenses" },
-    { id: "monthly", label: "Monthly Summary" },
+  // Cash & Bank only — drop accrual / AR / AP / depreciation if API ever returns them
+  const cashBankTxns = useMemo(
+    () => (txnData?.transactions || []).filter((t) =>
+      t.paymentMethod === "cash" || t.paymentMethod === "bank" || t.paymentMethod === "mixed"
+    ),
+    [txnData?.transactions],
+  );
+
+  const tabs: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "transactions", label: "Transactions", icon: List },
+    { id: "income", label: "Income", icon: TrendingUp },
+    { id: "expenses", label: "Expenses", icon: TrendingDown },
+    { id: "monthly", label: "Monthly Summary", icon: FileSpreadsheet },
   ];
 
-  function setPreset(kind: "month" | "quarter" | "year") {
+  function presetRange(kind: "month" | "quarter" | "year") {
     const now = new Date();
     const y = now.getFullYear();
-    if (kind === "month") {
-      const r = currentMonthRange();
-      setFrom(r.from); setTo(r.to);
-      return;
-    }
+    if (kind === "month") return currentMonthRange();
     if (kind === "quarter") {
       const q = Math.floor(now.getMonth() / 3);
       const startM = q * 3;
       const endM = startM + 2;
       const last = new Date(y, endM + 1, 0).getDate();
-      setFrom(`${y}-${String(startM + 1).padStart(2, "0")}-01`);
-      setTo(`${y}-${String(endM + 1).padStart(2, "0")}-${String(last).padStart(2, "0")}`);
-      return;
+      return {
+        from: `${y}-${String(startM + 1).padStart(2, "0")}-01`,
+        to: `${y}-${String(endM + 1).padStart(2, "0")}-${String(last).padStart(2, "0")}`,
+      };
     }
-    setFrom(`${y}-01-01`);
-    setTo(`${y}-12-31`);
+    return { from: `${y}-01-01`, to: `${y}-12-31` };
   }
+
+  function setPreset(kind: "month" | "quarter" | "year") {
+    const r = presetRange(kind);
+    setFrom(r.from);
+    setTo(r.to);
+  }
+
+  const activePreset = useMemo(() => {
+    for (const kind of ["month", "quarter", "year"] as const) {
+      const r = presetRange(kind);
+      if (r.from === from && r.to === to) return kind;
+    }
+    return null;
+  }, [from, to]);
+
+  const netChangePct = useMemo(() => {
+    if (!dash?.previous || !Number.isFinite(dash.previous.netProfit)) return null;
+    const prev = dash.previous.netProfit;
+    if (prev === 0) return dash.netProfit === 0 ? 0 : null;
+    return ((dash.netProfit - prev) / Math.abs(prev)) * 100;
+  }, [dash]);
 
   function exportTransactions(rows: Txn[], name: string) {
     exportCsv(name, [
@@ -293,7 +331,7 @@ export default function IncomeExpensesPage() {
     setPdfLoading(true);
     try {
       const period = { from, to };
-      const txns = txnData?.transactions || [];
+      const txns = cashBankTxns;
       const incomeTx = txns.filter((t) => t.transactionType === "income");
       const expenseTx = txns.filter((t) => t.transactionType === "expense");
 
@@ -523,36 +561,50 @@ export default function IncomeExpensesPage() {
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
-        <div>
-          <p className="text-xs font-semibold text-gray-400 uppercase tracking-widest mb-1">Accounting</p>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Income & Expenses</h1>
-          <p className="text-xs text-gray-400 mt-0.5">
-            Sourced from posted ledger entries · {(selectedCompany as any)?.name || "Company"} · All amounts in SGD
-          </p>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[#1E3A8A]">Income & Expenses Report</h1>
         </div>
-        <div className="flex items-end gap-2 flex-wrap">
-          <div className="flex gap-1 mb-0.5">
-            {(["month", "quarter", "year"] as const).map((k) => (
-              <Button key={k} type="button" variant="outline" size="sm" className="h-8 text-xs capitalize" onClick={() => setPreset(k)}>
-                {k === "month" ? "This Month" : k === "quarter" ? "This Quarter" : "This Year"}
-              </Button>
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="inline-flex h-11 items-stretch rounded-xl border border-[#E2E8F0] bg-white p-0.5 shadow-sm">
+            {([
+              { key: "month", label: "This Month" },
+              { key: "quarter", label: "This Quarter" },
+              { key: "year", label: "This Year" },
+            ] as const).map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setPreset(p.key)}
+                className={cn(
+                  "h-full rounded-[10px] px-3.5 text-[14px] font-semibold transition-colors",
+                  activePreset === p.key
+                    ? "bg-[#2563EB] text-white shadow-sm"
+                    : "text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]",
+                )}
+              >
+                {p.label}
+              </button>
             ))}
           </div>
           <div className="space-y-1">
-            <Label className="text-xs text-gray-500">From</Label>
-            <Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="w-36 h-8 text-sm" />
+            <Label className="text-[14px] font-semibold text-[#64748B]">From</Label>
+            <div className="w-[148px] overflow-hidden rounded-xl">
+              <SyncBridgeDatePicker value={from} onChange={setFrom} max={to || undefined} className="h-11 border-[#E2E8F0] text-[14px] shadow-sm" />
+            </div>
           </div>
           <div className="space-y-1">
-            <Label className="text-xs text-gray-500">To</Label>
-            <Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="w-36 h-8 text-sm" />
+            <Label className="text-[14px] font-semibold text-[#64748B]">To</Label>
+            <div className="w-[148px] overflow-hidden rounded-xl">
+              <SyncBridgeDatePicker value={to} onChange={setTo} min={from || undefined} className="h-11 border-[#E2E8F0] text-[14px] shadow-sm" />
+            </div>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={!dash || pdfLoading}>
-                {pdfLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              <Button type="button" variant="outline" size="sm" className="h-11 gap-1.5 rounded-xl border-[#E2E8F0] bg-white px-3.5 text-[17px] font-semibold text-[#334155] shadow-sm" disabled={!dash || pdfLoading}>
+                {pdfLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                 Download
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                <ChevronDown className="h-4 w-4 opacity-70" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-40">
@@ -567,20 +619,26 @@ export default function IncomeExpensesPage() {
         </div>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto border-b border-gray-100 pb-px">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={cn(
-              "px-3 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors",
-              tab === t.id ? "border-[#2563EB] text-[#2563EB]" : "border-transparent text-gray-500 hover:text-gray-800",
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="flex gap-1 overflow-x-auto border-b border-[#E8EEF5]">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={cn(
+                "inline-flex items-center gap-2.5 whitespace-nowrap border-b-2 px-4 py-3 text-[16px] font-semibold transition-colors",
+                tab === t.id
+                  ? "border-[#2563EB] text-[#2563EB]"
+                  : "border-transparent text-[#64748B] hover:text-[#0F172A]",
+              )}
+            >
+              <Icon className="h-5 w-5" />
+              {t.label}
+            </button>
+          );
+        })}
       </div>
 
       {dashLoading && tab === "dashboard" && (
@@ -592,275 +650,408 @@ export default function IncomeExpensesPage() {
 
       {tab === "dashboard" && dash && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
-            <StatCard label="Total Income" value={fmt(dash.totalIncome)} tone="good" icon={<TrendingUp className="h-4 w-4 text-emerald-600" />} />
-            <StatCard label="Total Expenses" value={fmt(dash.totalExpenses)} tone="bad" icon={<TrendingDown className="h-4 w-4 text-red-500" />} />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 xl:gap-4">
+            <StatCard
+              label="Total Income"
+              value={fmt(dash.totalIncome)}
+              iconWrap="bg-[#E7F8EF]"
+              icon={<TrendingUp className="h-5 w-5 text-[#16A34A]" strokeWidth={2} />}
+            />
+            <StatCard
+              label="Total Expenses"
+              value={fmt(dash.totalExpenses)}
+              iconWrap="bg-[#FEE2E2]"
+              icon={<TrendingDown className="h-5 w-5 text-[#DC2626]" strokeWidth={2} />}
+            />
             <StatCard
               label="Net Profit / Loss"
               value={fmt(dash.netProfit)}
-              tone={dash.netProfit >= 0 ? "good" : "bad"}
-              hint={dash.previous ? `Prev: ${fmt(dash.previous.netProfit)}` : undefined}
+              iconWrap="bg-[#E8F1FF]"
+              icon={<Coins className="h-5 w-5 text-[#2563EB]" strokeWidth={2} />}
+              hint={
+                netChangePct == null
+                  ? undefined
+                  : `${netChangePct >= 0 ? "+" : ""}${netChangePct.toFixed(1)}% vs previous period`
+              }
             />
-            <StatCard label="Opening Cash & Bank" value={fmt(dash.openingBalance)} tone="blue" icon={<Wallet className="h-4 w-4 text-blue-500" />} />
-            <StatCard label="Closing Cash & Bank" value={fmt(dash.closingBalance)} tone="blue" icon={<Landmark className="h-4 w-4 text-blue-500" />} />
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <StatCard label="Cash Received" value={fmt(dash.cashReceived)} icon={<ArrowDownLeft className="h-4 w-4 text-emerald-600" />} />
-            <StatCard label="Bank Received" value={fmt(dash.bankReceived)} icon={<ArrowDownLeft className="h-4 w-4 text-blue-600" />} />
-            <StatCard label="Cash Payments" value={fmt(dash.cashPayments)} icon={<ArrowUpRight className="h-4 w-4 text-red-500" />} />
-            <StatCard label="Bank Payments" value={fmt(dash.bankPayments)} icon={<ArrowUpRight className="h-4 w-4 text-orange-500" />} />
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-4">
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base text-gray-800">Income vs Expenses</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <BarChart series={dash.monthlySeries} />
-              </CardContent>
-            </Card>
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base text-gray-800">Category Breakdown</CardTitle>
-              </CardHeader>
-              <CardContent className="grid sm:grid-cols-2 gap-6">
-                <div>
-                  <p className="text-xs font-semibold text-emerald-700 mb-3 uppercase tracking-wide">Income</p>
-                  <CategoryList rows={dash.incomeByCategory} tone="income" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-red-600 mb-3 uppercase tracking-wide">Expenses</p>
-                  <CategoryList rows={dash.expenseByCategory} tone="expense" />
-                </div>
-              </CardContent>
-            </Card>
+            <StatCard
+              label="Opening Cash & Bank"
+              value={fmt(dash.openingBalance)}
+              iconWrap="bg-[#E8F1FF]"
+              icon={<Wallet className="h-5 w-5 text-[#2563EB]" strokeWidth={2} />}
+            />
+            <StatCard
+              label="Closing Cash & Bank"
+              value={fmt(dash.closingBalance)}
+              iconWrap="bg-[#E8F1FF]"
+              icon={<Landmark className="h-5 w-5 text-[#2563EB]" strokeWidth={2} />}
+            />
           </div>
 
-          <p className="text-xs text-gray-400">
-            {dash.transactionCount} ledger line{dash.transactionCount === 1 ? "" : "s"} · GST excluded · Cash↔Bank transfers excluded · CPF employer only as expense
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+            <FlowCard
+              label="Cash Received"
+              value={fmt(dash.cashReceived)}
+              iconWrap="bg-[#E7F8EF]"
+              icon={<ArrowUpRight className="h-5 w-5 text-[#16A34A]" strokeWidth={2} />}
+            />
+            <FlowCard
+              label="Bank Received"
+              value={fmt(dash.bankReceived)}
+              iconWrap="bg-[#E7F8EF]"
+              icon={<ArrowUpRight className="h-5 w-5 text-[#16A34A]" strokeWidth={2} />}
+            />
+            <FlowCard
+              label="Cash Payments"
+              value={fmt(dash.cashPayments)}
+              iconWrap="bg-[#FEE2E2]"
+              icon={<ArrowDownLeft className="h-5 w-5 text-[#DC2626]" strokeWidth={2} />}
+            />
+            <FlowCard
+              label="Bank Payments"
+              value={fmt(dash.bankPayments)}
+              iconWrap="bg-[#FFF4E5]"
+              icon={<ArrowUpRight className="h-5 w-5 text-[#EA580C]" strokeWidth={2} />}
+            />
+          </div>
+
+          <div className="space-y-4">
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">Income Vouchers</h3>
+              </div>
+              {txnLoading ? (
+                <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+              ) : (
+                <TxnTable
+                  rows={cashBankTxns.filter((t) => t.transactionType === "income")}
+                  showIncome
+                  showExpense={false}
+                />
+              )}
+            </ManagementTableCard>
+
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">Expense Vouchers</h3>
+              </div>
+              {txnLoading ? (
+                <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+              ) : (
+                <TxnTable
+                  rows={cashBankTxns.filter((t) => t.transactionType === "expense")}
+                  showIncome={false}
+                  showExpense
+                />
+              )}
+            </ManagementTableCard>
+          </div>
+
+          <p className="text-[13px] text-[#94A3B8]">
+            {dash.transactionCount} cash & bank ledger line{dash.transactionCount === 1 ? "" : "s"} • Accrual / receivables / payables excluded • GST excluded • Cash↔Bank transfers excluded
           </p>
         </div>
       )}
 
       {(tab === "transactions" || tab === "income" || tab === "expenses") && (
         <div className="space-y-4">
-          {tab === "transactions" && (
-            <div className="flex flex-wrap gap-3 items-end p-3 bg-white border border-gray-200 rounded-lg">
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-500">Type</Label>
-                <Select value={typeFilter} onValueChange={setTypeFilter}>
-                  <SelectTrigger className="h-8 w-32 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    <SelectItem value="income">Income</SelectItem>
-                    <SelectItem value="expense">Expenses</SelectItem>
-                  </SelectContent>
-                </Select>
+          <ManagementTableCard>
+            {tab === "transactions" && (
+              <div className="flex flex-col gap-3 border-b border-[#E8EDF5] px-4 py-3 lg:flex-row lg:items-end lg:justify-between">
+                <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-[12px] font-semibold text-[#64748B]">Type</Label>
+                    <Select value={typeFilter} onValueChange={setTypeFilter}>
+                      <SelectTrigger className="h-10 w-32 rounded-xl border-[#E5E7EB] bg-white text-[14px] shadow-none"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All</SelectItem>
+                        <SelectItem value="income">Income</SelectItem>
+                        <SelectItem value="expense">Expenses</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[12px] font-semibold text-[#64748B]">Category</Label>
+                    <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                      <SelectTrigger className="h-10 w-44 rounded-xl border-[#E5E7EB] bg-white text-[14px] shadow-none"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All</SelectItem>
+                        {(txnData?.filters.categories || []).map((c) => (
+                          <SelectItem key={c} value={c}>{c}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[12px] font-semibold text-[#64748B]">Payment Method</Label>
+                    <Select value={methodFilter} onValueChange={setMethodFilter}>
+                      <SelectTrigger className="h-10 w-40 rounded-xl border-[#E5E7EB] bg-white text-[14px] shadow-none"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Cash & Bank</SelectItem>
+                        <SelectItem value="cash">Cash</SelectItem>
+                        <SelectItem value="bank">Bank</SelectItem>
+                        <SelectItem value="mixed">Mixed</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[12px] font-semibold text-[#64748B]">Source</Label>
+                    <Select value={sourceFilter} onValueChange={setSourceFilter}>
+                      <SelectTrigger className="h-10 w-40 rounded-xl border-[#E5E7EB] bg-white text-[14px] shadow-none"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All</SelectItem>
+                        {(txnData?.filters.sources || []).map((s) => (
+                          <SelectItem key={s} value={s}>{s}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="relative min-w-[220px] flex-1 max-w-md space-y-1">
+                    <Label className="text-[12px] font-semibold text-[#64748B]">Search</Label>
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Ref, party, description…"
+                      className="h-10 rounded-xl border border-[#E5E7EB] bg-white text-[14px] text-gray-700 shadow-none outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 shrink-0 gap-1.5 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[14px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+                  disabled={!cashBankTxns.length}
+                  onClick={() => exportTransactions(cashBankTxns, `Income_Expenses_${from}_${to}.csv`)}
+                >
+                  <FileSpreadsheet className="h-4 w-4" /> Excel
+                </Button>
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-500">Category</Label>
-                <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                  <SelectTrigger className="h-8 w-48 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    {(txnData?.filters.categories || []).map((c) => (
-                      <SelectItem key={c} value={c}>{c}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-500">Payment Method</Label>
-                <Select value={methodFilter} onValueChange={setMethodFilter}>
-                  <SelectTrigger className="h-8 w-36 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="bank">Bank</SelectItem>
-                    <SelectItem value="accrual">Accrual</SelectItem>
-                    <SelectItem value="mixed">Mixed</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-gray-500">Source</Label>
-                <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                  <SelectTrigger className="h-8 w-44 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    {(txnData?.filters.sources || []).map((s) => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1 flex-1 min-w-[160px]">
-                <Label className="text-xs text-gray-500">Search</Label>
-                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Ref, party, description…" className="h-8 text-sm" />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                disabled={!txnData?.transactions.length}
-                onClick={() => exportTransactions(txnData!.transactions, `Income_Expenses_${from}_${to}.csv`)}
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" /> Excel
-              </Button>
-            </div>
-          )}
+            )}
 
-          {txnLoading && <div className="text-center py-12 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin inline mr-2" />Loading…</div>}
-          {!txnLoading && (
-            <TxnTable
-              rows={
-                tab === "income"
-                  ? (txnData?.transactions || []).filter((t) => t.transactionType === "income")
-                  : tab === "expenses"
-                    ? (txnData?.transactions || []).filter((t) => t.transactionType === "expense")
-                    : (txnData?.transactions || [])
-              }
-              showIncome={tab !== "expenses"}
-              showExpense={tab !== "income"}
-            />
-          )}
+            {txnLoading ? (
+              <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+            ) : (
+              <TxnTable
+                rows={
+                  tab === "income"
+                    ? cashBankTxns.filter((t) => t.transactionType === "income")
+                    : tab === "expenses"
+                      ? cashBankTxns.filter((t) => t.transactionType === "expense")
+                      : cashBankTxns
+                }
+                showIncome={tab !== "expenses"}
+                showExpense={tab !== "income"}
+              />
+            )}
+          </ManagementTableCard>
 
           {(tab === "income" || tab === "expenses") && dash && (
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">
                   {tab === "income" ? "Total income summary" : "Total expenses summary"}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b text-xs text-gray-500 uppercase">
-                        <th className="text-left py-2 px-2">Code</th>
-                        <th className="text-left py-2 px-2">Account</th>
-                        <th className="text-left py-2 px-2">Category</th>
-                        <th className="text-right py-2 px-2">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(tab === "income" ? dash.incomeAccounts : dash.expenseAccounts).map((a) => (
-                        <tr key={a.code} className="border-b border-gray-50">
-                          <td className="py-2 px-2 font-mono text-xs text-gray-500">{a.code}</td>
-                          <td className="py-2 px-2">{a.name}</td>
-                          <td className="py-2 px-2 text-gray-500">{a.category}</td>
-                          <td className="py-2 px-2 text-right font-mono text-gray-900">{fmt(a.amount)}</td>
-                        </tr>
+                </h3>
+              </div>
+              <ManagementTableContainer>
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="border-0">
+                      {["Code", "Account", "Category", "Amount"].map((label, index, arr) => (
+                        <th
+                          key={label}
+                          className={cn(
+                            "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                            index === 0 && "rounded-l-xl",
+                            index === arr.length - 1 && "rounded-r-xl text-right",
+                          )}
+                        >
+                          {label}
+                        </th>
                       ))}
-                      {(tab === "income" ? dash.incomeAccounts : dash.expenseAccounts).length === 0 && (
-                        <tr><td colSpan={4} className="text-center py-8 text-gray-400">No accounts in this period.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(tab === "income" ? dash.incomeAccounts : dash.expenseAccounts).map((a) => (
+                      <tr key={a.code} className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+                        <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">{a.code}</td>
+                        <td className="px-4 py-3.5 text-left text-base text-[#475569]">{a.name}</td>
+                        <td className="px-4 py-3.5 text-left text-base text-[#475569]">{a.category}</td>
+                        <td className="px-4 py-3.5 text-right text-base font-semibold tabular-nums text-[#111827]">{fmt(a.amount)}</td>
+                      </tr>
+                    ))}
+                    {(tab === "income" ? dash.incomeAccounts : dash.expenseAccounts).length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="px-5 py-16 text-center text-sm text-[#6B7280]">No accounts in this period.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </ManagementTableContainer>
+            </ManagementTableCard>
           )}
         </div>
       )}
 
       {tab === "monthly" && dash && (
         <div className="space-y-4">
-          <div className="flex items-end justify-between gap-3 flex-wrap">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <Label className="text-xs text-gray-500">Reports</Label>
-              <p className="text-[11px] text-gray-400 mt-0.5">Uses selected date range · {from} → {to}</p>
+              <Label className="text-[12px] font-semibold text-[#64748B]">Reports</Label>
+              <p className="mt-0.5 text-[12px] text-[#94A3B8]">Uses selected date range · {from} → {to}</p>
             </div>
             <ReportsMenu />
           </div>
 
-          <Card className="border-gray-200 shadow-sm overflow-hidden">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">Monthly Financial Summary</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
-                  <tr>
-                    <th className="text-left px-4 py-2.5">Month</th>
-                    <th className="text-right px-4 py-2.5">Income</th>
-                    <th className="text-right px-4 py-2.5">Expenses</th>
-                    <th className="text-right px-4 py-2.5">Net</th>
+          <ManagementTableCard>
+            <div className="border-b border-[#E8EDF5] px-4 py-3">
+              <h3 className="text-[16px] font-bold text-[#0F172A]">Monthly Financial Summary</h3>
+            </div>
+            <ManagementTableContainer>
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="border-0">
+                    {["Month", "Income", "Expenses", "Net"].map((label, index, arr) => (
+                      <th
+                        key={label}
+                        className={cn(
+                          "h-12 border-0 bg-[#E8F0FE] px-4 text-base font-semibold text-[#1E3A8A]",
+                          index === 0 ? "rounded-l-xl text-left" : "text-right",
+                          index === arr.length - 1 && "rounded-r-xl",
+                        )}
+                      >
+                        {label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {dash.monthlySeries.length === 0 && (
-                    <tr><td colSpan={4} className="text-center py-10 text-gray-400">No monthly data.</td></tr>
+                    <tr>
+                      <td colSpan={4} className="px-5 py-16 text-center text-sm text-[#6B7280]">No monthly data.</td>
+                    </tr>
                   )}
                   {dash.monthlySeries.map((m) => (
-                    <tr key={m.month} className="border-t border-gray-100">
-                      <td className="px-4 py-2.5 font-medium">{monthLabel(m.month)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-gray-900">{fmt(m.income)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-gray-900">{fmt(m.expense)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono font-semibold text-gray-900">{fmt(m.net)}</td>
+                    <tr key={m.month} className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">{monthLabel(m.month)}</td>
+                      <td className="px-4 py-3.5 text-right text-base tabular-nums text-[#111827]">{fmt(m.income)}</td>
+                      <td className="px-4 py-3.5 text-right text-base tabular-nums text-[#111827]">{fmt(m.expense)}</td>
+                      <td className="px-4 py-3.5 text-right text-base font-semibold tabular-nums text-[#111827]">{fmt(m.net)}</td>
                     </tr>
                   ))}
                 </tbody>
                 {dash.monthlySeries.length > 0 && (
                   <tfoot>
-                    <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
-                      <td className="px-4 py-2.5">Period Total</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-gray-900">{fmt(dash.totalIncome)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-gray-900">{fmt(dash.totalExpenses)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-gray-900">{fmt(dash.netProfit)}</td>
+                    <tr className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
+                      <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Period Total</td>
+                      <td className="px-4 py-3.5 text-right text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.totalIncome)}</td>
+                      <td className="px-4 py-3.5 text-right text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.totalExpenses)}</td>
+                      <td className="px-4 py-3.5 text-right text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.netProfit)}</td>
                     </tr>
                   </tfoot>
                 )}
               </table>
-            </CardContent>
-          </Card>
+            </ManagementTableContainer>
+          </ManagementTableCard>
 
           {dash.previous && (
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2"><CardTitle className="text-base">Previous Period Comparison</CardTitle></CardHeader>
-              <CardContent className="grid sm:grid-cols-3 gap-3 text-sm">
-                <div><p className="text-xs text-gray-500">Prev Income</p><p className="font-mono font-semibold">{fmt(dash.previous.totalIncome)}</p></div>
-                <div><p className="text-xs text-gray-500">Prev Expenses</p><p className="font-mono font-semibold">{fmt(dash.previous.totalExpenses)}</p></div>
-                <div><p className="text-xs text-gray-500">Prev Net</p><p className="font-mono font-semibold">{fmt(dash.previous.netProfit)}</p></div>
-              </CardContent>
-            </Card>
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">Previous Period Comparison</h3>
+              </div>
+              <ManagementTableContainer>
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="border-0">
+                      {["Prev Income", "Prev Expenses", "Prev Net"].map((label, index, arr) => (
+                        <th
+                          key={label}
+                          className={cn(
+                            "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                            index === 0 && "rounded-l-xl",
+                            index === arr.length - 1 && "rounded-r-xl",
+                          )}
+                        >
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-b border-[#E8EDF5] bg-white">
+                      <td className="px-4 py-3.5 text-left text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.previous.totalIncome)}</td>
+                      <td className="px-4 py-3.5 text-left text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.previous.totalExpenses)}</td>
+                      <td className="px-4 py-3.5 text-left text-base font-semibold tabular-nums text-[#111827]">{fmt(dash.previous.netProfit)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </ManagementTableContainer>
+            </ManagementTableCard>
           )}
 
-          <div className="grid md:grid-cols-2 gap-4">
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2"><CardTitle className="text-base">Income Categories</CardTitle></CardHeader>
-              <CardContent><CategoryList rows={dash.incomeByCategory} tone="income" /></CardContent>
-            </Card>
-            <Card className="border-gray-200 shadow-sm">
-              <CardHeader className="pb-2"><CardTitle className="text-base">Expense Categories</CardTitle></CardHeader>
-              <CardContent><CategoryList rows={dash.expenseByCategory} tone="expense" /></CardContent>
-            </Card>
+          <div className="grid gap-4 md:grid-cols-2">
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">Income Categories</h3>
+              </div>
+              <div className="px-4 py-3">
+                <CategoryList rows={dash.incomeByCategory} tone="income" showHeader={false} />
+              </div>
+            </ManagementTableCard>
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] px-4 py-3">
+                <h3 className="text-[16px] font-bold text-[#0F172A]">Expense Categories</h3>
+              </div>
+              <div className="px-4 py-3">
+                <CategoryList rows={dash.expenseByCategory} tone="expense" showHeader={false} />
+              </div>
+            </ManagementTableCard>
           </div>
 
-          <Card className="border-gray-200 shadow-sm">
-            <CardHeader className="pb-2"><CardTitle className="text-base">Cash vs Bank (ledger payment method)</CardTitle></CardHeader>
-            <CardContent className="grid sm:grid-cols-3 gap-3 text-sm">
-              <div>
-                <p className="text-xs text-gray-500 mb-1">Income</p>
-                <p className="text-xs text-gray-600">Cash <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.cashIncome || 0)}</span></p>
-                <p className="text-xs text-gray-600">Bank <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.bankIncome || 0)}</span></p>
-                <p className="text-xs text-gray-600">Accrual/Mixed <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.accrualIncome || 0)}</span></p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500 mb-1">Expenses</p>
-                <p className="text-xs text-gray-600">Cash <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.cashExpense || 0)}</span></p>
-                <p className="text-xs text-gray-600">Bank <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.bankExpense || 0)}</span></p>
-                <p className="text-xs text-gray-600">Accrual/Mixed <span className="font-mono font-semibold text-gray-900">{fmt(dash.paymentBreakdown?.accrualExpense || 0)}</span></p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500 mb-1">Cash & Bank movements</p>
-                <p className="text-xs text-gray-600">Received <span className="font-mono font-semibold">{fmt(dash.cashReceived + dash.bankReceived)}</span></p>
-                <p className="text-xs text-gray-600">Paid <span className="font-mono font-semibold">{fmt(dash.cashPayments + dash.bankPayments)}</span></p>
-              </div>
-            </CardContent>
-          </Card>
+          <ManagementTableCard>
+            <div className="border-b border-[#E8EDF5] px-4 py-3">
+              <h3 className="text-[16px] font-bold text-[#0F172A]">Cash vs Bank (ledger payment method)</h3>
+            </div>
+            <ManagementTableContainer>
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="border-0">
+                    {["Section", "Cash", "Bank", "Mixed / Other"].map((label, index, arr) => (
+                      <th
+                        key={label}
+                        className={cn(
+                          "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                          index === 0 && "rounded-l-xl",
+                          index === arr.length - 1 && "rounded-r-xl",
+                        )}
+                      >
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Income</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.cashIncome || 0)}</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.bankIncome || 0)}</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.accrualIncome || 0)}</td>
+                  </tr>
+                  <tr className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Expenses</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.cashExpense || 0)}</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.bankExpense || 0)}</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]">{fmt(dash.paymentBreakdown?.accrualExpense || 0)}</td>
+                  </tr>
+                  <tr className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3.5 text-left text-base font-semibold text-[#111827]">Cash & Bank movements</td>
+                    <td className="px-4 py-3.5 text-left text-base tabular-nums text-[#475569]" colSpan={3}>
+                      Received {fmt(dash.cashReceived + dash.bankReceived)} · Paid {fmt(dash.cashPayments + dash.bankPayments)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </ManagementTableContainer>
+          </ManagementTableCard>
         </div>
       )}
 
@@ -876,54 +1067,79 @@ function TxnTable({
   showExpense: boolean;
 }) {
   if (rows.length === 0) {
-    return <div className="text-center py-14 text-sm text-gray-400 border border-dashed rounded-lg">No transactions in this period.</div>;
+    return (
+      <p className="py-16 text-center text-sm text-[#6B7280]">
+        No cash or bank transactions in this period.
+      </p>
+    );
   }
+
+  const headers = [
+    "Date",
+    "Reference",
+    "Description",
+    "Source",
+    "Party",
+    "Category",
+    "Type",
+    "Method",
+    "Account",
+    ...(showIncome ? ["Income"] : []),
+    ...(showExpense ? ["Expense"] : []),
+    "Net",
+    "Status",
+  ];
+
   return (
-    <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-[11px] text-gray-500 uppercase tracking-wide">
-            <tr>
-              <th className="text-left px-3 py-2.5">Date</th>
-              <th className="text-left px-3 py-2.5">Reference</th>
-              <th className="text-left px-3 py-2.5">Description</th>
-              <th className="text-left px-3 py-2.5">Source</th>
-              <th className="text-left px-3 py-2.5">Party</th>
-              <th className="text-left px-3 py-2.5">Category</th>
-              <th className="text-left px-3 py-2.5">Type</th>
-              <th className="text-left px-3 py-2.5">Method</th>
-              <th className="text-left px-3 py-2.5">Account</th>
-              {showIncome && <th className="text-right px-3 py-2.5">Income</th>}
-              {showExpense && <th className="text-right px-3 py-2.5">Expense</th>}
-              <th className="text-right px-3 py-2.5">Net</th>
-              <th className="text-left px-3 py-2.5">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((t) => (
-              <tr key={t.id} className="border-t border-gray-100 hover:bg-gray-50/60">
-                <td className="px-3 py-2 whitespace-nowrap text-gray-600">{t.entryDate}</td>
-                <td className="px-3 py-2 font-mono text-xs text-gray-700">{t.reference}</td>
-                <td className="px-3 py-2 max-w-[220px] truncate text-gray-700" title={t.description}>{t.description || "—"}</td>
-                <td className="px-3 py-2 text-xs text-gray-500">{t.sourceModule}</td>
-                <td className="px-3 py-2 text-xs text-gray-600">{cleanParty(t.party)}</td>
-                <td className="px-3 py-2 text-xs">{t.category}</td>
-                <td className="px-3 py-2">
-                  <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">
-                    {t.transactionType}
-                  </span>
-                </td>
-                <td className="px-3 py-2 text-xs capitalize text-gray-500">{t.paymentMethod}</td>
-                <td className="px-3 py-2 text-xs font-mono text-gray-500">{t.accountCode}</td>
-                {showIncome && <td className="px-3 py-2 text-right font-mono text-gray-900">{t.incomeAmount ? fmtNum(Math.abs(t.incomeAmount)) : "—"}</td>}
-                {showExpense && <td className="px-3 py-2 text-right font-mono text-gray-900">{t.expenseAmount ? fmtNum(Math.abs(t.expenseAmount)) : "—"}</td>}
-                <td className="px-3 py-2 text-right font-mono text-gray-900">{fmtNum(Math.abs(t.netAmount))}</td>
-                <td className="px-3 py-2 text-xs capitalize text-gray-500">{t.status}</td>
-              </tr>
+    <ManagementTableContainer>
+      <table className="w-full min-w-[1100px] border-collapse">
+        <thead>
+          <tr className="border-0">
+            {headers.map((label, index, arr) => (
+              <th
+                key={label}
+                className={cn(
+                  "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                  index === 0 && "rounded-l-xl",
+                  index === arr.length - 1 && "rounded-r-xl",
+                  (label === "Income" || label === "Expense" || label === "Net") && "text-right",
+                )}
+              >
+                {label}
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((t) => (
+            <tr key={t.id} className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]">
+              <td className="whitespace-nowrap px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]">{t.entryDate}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] font-semibold text-[#334155]">{t.reference}</td>
+              <td className="max-w-[220px] truncate px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]" title={t.description}>{t.description || "—"}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]">{t.sourceModule}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]">{cleanParty(t.party)}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]">{t.category}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] capitalize text-[#334155]">{t.transactionType}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] capitalize text-[#334155]">{t.paymentMethod}</td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] text-[#334155]">{t.accountCode}</td>
+              {showIncome && (
+                <td className="px-4 py-3.5 text-right font-sans text-[16px] tabular-nums text-[#334155]">
+                  {t.incomeAmount ? fmtNum(Math.abs(t.incomeAmount)) : "—"}
+                </td>
+              )}
+              {showExpense && (
+                <td className="px-4 py-3.5 text-right font-sans text-[16px] tabular-nums text-[#334155]">
+                  {t.expenseAmount ? fmtNum(Math.abs(t.expenseAmount)) : "—"}
+                </td>
+              )}
+              <td className="px-4 py-3.5 text-right font-sans text-[16px] font-semibold tabular-nums text-[#334155]">
+                {fmtNum(Math.abs(t.netAmount))}
+              </td>
+              <td className="px-4 py-3.5 text-left font-sans text-[16px] capitalize text-[#334155]">{t.status}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ManagementTableContainer>
   );
 }

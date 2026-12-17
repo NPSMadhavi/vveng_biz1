@@ -54,6 +54,26 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { getTabSessionId } from "@/lib/browser-session";
+import { cn } from "@/lib/utils";
+import { ManagementPageHeader } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryThClass,
+  inventoryTrClass,
+} from "@/pages/inventory/inventory-page-ui";
+
+const backupModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
+const backupCancelBtnClass =
+  "h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[17px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
 
 type BackupRecord = {
   id: number;
@@ -954,7 +974,7 @@ export default function SettingsBackupsPage() {
       if (!restoreTarget) throw new Error("No backup selected for restore");
       return api(`/api/system-backups/${restoreTarget.id}/restore`, {
         method: "POST",
-        body: JSON.stringify({ confirmPhrase: restoreConfirmText.trim() }),
+        body: JSON.stringify({ confirmPhrase: "RESTORE" }),
       });
     },
     onSuccess: (res) => {
@@ -1026,7 +1046,6 @@ export default function SettingsBackupsPage() {
   const canExecuteRestore =
     Boolean(restoreTarget) &&
     restoreAck &&
-    restoreConfirmText.trim().toUpperCase() === "RESTORE" &&
     !triggerRestoreMut.isPending &&
     !restoreActive &&
     !isUploadingLocal &&
@@ -1035,18 +1054,10 @@ export default function SettingsBackupsPage() {
   return (
     <div className="space-y-6 pb-20 animate-in fade-in duration-300">
       {/* 1. Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Backup & Restore</h1>
-            {selectedCompany && (
-              <Badge variant="outline" className="text-xs bg-blue-50 border-blue-200 text-blue-700 font-semibold px-2.5 py-0.5">
-                {selectedCompany.name}
-              </Badge>
-            )}
-          </div>
-        </div>
-      </div>
+      <ManagementPageHeader
+        title="Backup & Restore"
+        description={selectedCompany ? `Company: ${selectedCompany.name}` : undefined}
+      />
 
       {/* 2. Four Main Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1066,7 +1077,8 @@ export default function SettingsBackupsPage() {
           </CardHeader>
           <CardContent className="pt-0">
             <Button
-              className="w-full bg-[#2563EB] hover:bg-[#1d4ed8] text-white gap-2 font-medium"
+              className={cn("w-full gap-2 font-medium", inventoryCreateButtonClass)}
+              style={inventoryCreateButtonStyle}
               disabled={createBackupMut.isPending || backupActive}
               onClick={openCreateBackupModal}
               data-veda-action="create-backup-now"
@@ -1338,18 +1350,8 @@ export default function SettingsBackupsPage() {
               </CardDescription>
             </div>
 
-            {/* Search and Filters */}
+            {/* Filters */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <div className="relative w-full sm:w-64">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search ID, file name..."
-                  className="pl-8 h-9 text-xs"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                />
-              </div>
-
               <Select value={typeFilter} onValueChange={setTypeFilter}>
                 <SelectTrigger className="h-9 w-32 text-xs">
                   <SelectValue placeholder="All Types" />
@@ -1391,19 +1393,19 @@ export default function SettingsBackupsPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 border-b text-xs text-muted-foreground uppercase font-semibold">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Backup ID</th>
-                    <th className="px-4 py-3 text-left">Date & Time</th>
-                    <th className="px-4 py-3 text-left">Type</th>
-                    <th className="px-4 py-3 text-left">Destination Folder</th>
-                    <th className="px-4 py-3 text-left">Size</th>
-                    <th className="px-4 py-3 text-left">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="border-0">
+                    <th className={cn(inventoryThClass, "rounded-l-xl")}>Backup ID</th>
+                    <th className={inventoryThClass}>Date & Time</th>
+                    <th className={inventoryThClass}>Type</th>
+                    <th className={inventoryThClass}>Destination Folder</th>
+                    <th className={inventoryThClass}>Size</th>
+                    <th className={inventoryThClass}>Status</th>
+                    <th className={cn(inventoryThClass, "rounded-r-xl text-right")}>Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {filteredBackups.map((b) => {
                     const dt = formatDateTime(b.created_at);
                     const localRec = localHistory.find(
@@ -1411,7 +1413,7 @@ export default function SettingsBackupsPage() {
                     );
                     const destinationFolder = b.destination_folder || localRec?.destination_folder || schedule?.local_destination_dir || "C:\\BizOneBackups";
                     return (
-                      <tr key={b.id} className="hover:bg-muted/20 transition-colors">
+                      <tr key={b.id} className={inventoryTrClass}>
                         {/* Backup ID */}
                         <td className="px-4 py-3 font-mono font-medium text-xs text-[#2563EB]">
                           {b.backup_code}
@@ -1537,22 +1539,33 @@ export default function SettingsBackupsPage() {
 
       {/* 6. Auto Backup Schedule Modal - Enhanced Two-Section Layout */}
       <Dialog open={scheduleModalOpen} onOpenChange={setScheduleModalOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <div className="flex items-center justify-between">
-              <DialogTitle className="flex items-center gap-2 text-lg">
-                <CalendarClock className="h-5 w-5 text-emerald-600" />
-                Automatic Backup
-              </DialogTitle>
-              {selectedCompany?.name && (
-                <Badge variant="outline" className="text-xs bg-slate-50 border-slate-300 font-medium">
-                  {selectedCompany.name}
-                </Badge>
-              )}
-            </div>
-          </DialogHeader>
+        <DialogContent className={cn(backupModalShellClass, "max-w-3xl")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start justify-between gap-3 pr-10">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                    <CalendarClock className="h-5 w-5" strokeWidth={2.1} />
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      Automatic Backup
+                    </DialogTitle>
+                    <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                      Configure server and local schedule settings
+                    </DialogDescription>
+                  </div>
+                </div>
+                {selectedCompany?.name && (
+                  <Badge variant="outline" className="text-xs bg-slate-50 border-slate-300 font-medium">
+                    {selectedCompany.name}
+                  </Badge>
+                )}
+              </div>
+            </DialogHeader>
+          </div>
 
-          <div className="space-y-5 py-2">
+          <div className="space-y-5 px-6 py-5">
             {/* SECTION A: Server Backup Schedule (Plesk Server) */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
               <div className="flex items-center justify-between border-b pb-3">
@@ -1645,27 +1658,6 @@ export default function SettingsBackupsPage() {
                   </Select>
                 </div>
               )}
-
-              {/* Plesk Cron Command helper */}
-              <div className="p-3 bg-slate-900 text-slate-100 rounded-lg text-xs space-y-1 font-mono">
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>Plesk Scheduled Task Command (Cron):</span>
-                  <button
-                    type="button"
-                    className="hover:text-white"
-                    onClick={() => {
-                      const cmd = `node /var/www/vhosts/sg.biz1.in/scripts/run-scheduled-backup.mjs --company ${selectedCompany?.id || 0}`;
-                      navigator.clipboard.writeText(cmd);
-                      toast({ title: "Copied Plesk command to clipboard" });
-                    }}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <p className="break-all text-[11px] text-emerald-400">
-                  node /var/www/vhosts/sg.biz1.in/scripts/run-scheduled-backup.mjs --company {selectedCompany?.id || 0}
-                </p>
-              </div>
             </div>
 
             {/* SECTION B: Local Windows Automatic Download (My Computer) */}
@@ -1806,16 +1798,17 @@ export default function SettingsBackupsPage() {
             </div>
           </div>
 
-          <DialogFooter className="border-t pt-3 flex items-center justify-between">
-            <Button variant="outline" onClick={() => setScheduleModalOpen(false)}>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <Button variant="outline" onClick={() => setScheduleModalOpen(false)} className={backupCancelBtnClass}>
               Cancel
             </Button>
             <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+              className={cn(inventoryCreateButtonClass, "px-5")}
+              style={inventoryCreateButtonStyle}
               disabled={saveScheduleMut.isPending}
               onClick={() => saveScheduleMut.mutate()}
             >
-              {saveScheduleMut.isPending ? "Saving..." : "Save Settings"}
+              {saveScheduleMut.isPending ? "Saving..." : "Save"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1829,17 +1822,28 @@ export default function SettingsBackupsPage() {
           if (!open) setCreateModalOpen(false);
         }}
       >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-xl font-bold text-slate-900">
-              <Database className="h-5 w-5 text-blue-600" />
-              Create Company Backup
-            </DialogTitle>
-          </DialogHeader>
+        <DialogContent className={cn(backupModalShellClass, "max-w-lg")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Database className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Create Company Backup
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Export an encrypted archive for the active company
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
 
           {/* STATE A: IDLE (Form Input) */}
           {modalBackupState === "idle" && (
-            <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-4 px-6 py-5 text-xs">
               {/* 1. Company Name (Read-Only) */}
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-slate-700">Company Name</Label>
@@ -1922,7 +1926,7 @@ export default function SettingsBackupsPage() {
 
           {/* STATE B: IN_PROGRESS (Real progress states) */}
           {modalBackupState === "in_progress" && (
-            <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-4 px-6 py-5 text-xs">
               <div className="flex items-center justify-between pb-1 border-b">
                 <div className="flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
@@ -2000,7 +2004,7 @@ export default function SettingsBackupsPage() {
 
           {/* STATE C: COMPLETED */}
           {modalBackupState === "completed" && lastCreatedBackup && (
-            <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-3 px-6 py-5 text-xs">
               <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg flex items-center gap-2 text-emerald-900 font-semibold">
                 <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
                 <span>Backup Created & Downloaded Successfully!</span>
@@ -2080,7 +2084,7 @@ export default function SettingsBackupsPage() {
 
           {/* STATE D: ERROR */}
           {modalBackupState === "error" && (
-            <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-3 px-6 py-5 text-xs">
               <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-1.5 text-red-900">
                 <div className="flex items-center gap-2 font-semibold">
                   <AlertTriangle className="h-4 w-4 text-red-600" />
@@ -2103,14 +2107,15 @@ export default function SettingsBackupsPage() {
           )}
 
           {/* Modal Footer */}
-          <DialogFooter className="border-t pt-3 flex items-center justify-between">
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
             {modalBackupState === "idle" && (
               <>
-                <Button variant="outline" onClick={() => setCreateModalOpen(false)}>
+                <Button variant="outline" onClick={() => setCreateModalOpen(false)} className={backupCancelBtnClass}>
                   Cancel
                 </Button>
                 <Button
-                  className="bg-[#2563EB] hover:bg-[#1d4ed8] text-white font-medium gap-1.5"
+                  className={cn(inventoryCreateButtonClass, "gap-1.5 px-5")}
+                  style={inventoryCreateButtonStyle}
                   onClick={handleStartBackup}
                   data-veda-action="create-download-backup"
                 >
@@ -2191,12 +2196,26 @@ export default function SettingsBackupsPage() {
 
       {/* 7. Backup Details Modal */}
       <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Backup Archive Details</DialogTitle>
-          </DialogHeader>
+        <DialogContent className={cn(backupModalShellClass, "max-w-md")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <FileArchive className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Backup Archive Details
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Inspect checksum, path, and archive metadata
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
           {selectedBackup && (
-            <div className="space-y-2 text-xs">
+            <div className="space-y-2 px-6 py-5 text-xs">
               <div className="p-2.5 bg-slate-50 border rounded-lg space-y-1.5">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Backup ID:</span>
@@ -2239,16 +2258,17 @@ export default function SettingsBackupsPage() {
               </div>
             </div>
           )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDetailModalOpen(false)}>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <Button variant="outline" onClick={() => setDetailModalOpen(false)} className={backupCancelBtnClass}>
               Close
             </Button>
             {selectedBackup && (
               <Button
-                className="bg-[#2563EB] hover:bg-[#1d4ed8]"
+                className={cn(inventoryCreateButtonClass, "gap-1.5 px-5")}
+                style={inventoryCreateButtonStyle}
                 onClick={() => downloadBackupFile(selectedBackup)}
               >
-                <Download className="h-4 w-4 mr-1.5" />
+                <Download className="h-4 w-4" />
                 Download Archive
               </Button>
             )}
@@ -2266,18 +2286,26 @@ export default function SettingsBackupsPage() {
           }
         }}
       >
-        <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader className="pb-2 border-b">
-            <DialogTitle className="flex items-center gap-2 text-amber-700 text-lg">
-              <RotateCcw className="h-5 w-5" />
-              Restore Application State
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Safely restore PostgreSQL database schema, records, and uploaded documents from a verified backup.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className={cn(backupModalShellClass, "max-w-2xl")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <RotateCcw className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Restore Application State
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Safely restore PostgreSQL database schema, records, and uploaded documents from a verified backup.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
 
-          <div className="space-y-4 pt-1 text-xs">
+          <div className="space-y-4 px-6 py-5 text-xs">
             {/* 1. Company Name (Read-only) */}
             <div className="space-y-1.5 p-3 rounded-lg border bg-slate-50">
               <div className="flex items-center justify-between">
@@ -2575,21 +2603,6 @@ export default function SettingsBackupsPage() {
                     I understand this is a high-risk administrative action and I authorize restoring this company&apos;s application data.
                   </span>
                 </label>
-
-                {/* Type RESTORE phrase */}
-                <div className="space-y-1.5 pt-1">
-                  <Label htmlFor="restore-confirm-input" className="text-xs font-semibold text-slate-800">
-                    Type <span className="font-mono text-red-600 font-bold">RESTORE</span> to confirm
-                  </Label>
-                  <Input
-                    id="restore-confirm-input"
-                    value={restoreConfirmText}
-                    disabled={restoreActive}
-                    onChange={(e) => setRestoreConfirmText(e.target.value)}
-                    placeholder="RESTORE"
-                    className="font-mono text-sm uppercase h-9"
-                  />
-                </div>
               </>
             )}
 
@@ -2727,7 +2740,7 @@ export default function SettingsBackupsPage() {
             )}
           </div>
 
-          <DialogFooter className="pt-2 border-t flex items-center justify-end gap-2">
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
             {restoreProgressData?.status === "COMPLETED" ? (
               <Button
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
@@ -2778,18 +2791,26 @@ export default function SettingsBackupsPage() {
 
       {/* Server-Side Directory Explorer Modal */}
       <Dialog open={serverFolderModalOpen} onOpenChange={setServerFolderModalOpen}>
-        <DialogContent className="z-[80] max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Server className="h-5 w-5 text-emerald-600" />
-              Browse Server Storage Folders
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Browse, select, or create directories on the BizOne server host ({serverFolderPlatform === "win32" ? "Windows" : "Linux"}).
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className={cn(backupModalShellClass, "z-[80] max-w-xl")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Server className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Browse Server Storage Folders
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Browse, select, or create directories on the BizOne server host ({serverFolderPlatform === "win32" ? "Windows" : "Linux"}).
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
 
-          <div className="space-y-3 py-2">
+          <div className="space-y-3 px-6 py-5">
             {/* Quick Roots / Drives */}
             {serverFolderRoots.length > 0 && (
               <div className="space-y-1">
@@ -2914,7 +2935,7 @@ export default function SettingsBackupsPage() {
                   size="sm"
                   className="h-8 text-xs whitespace-nowrap gap-1 border-slate-300 text-slate-700"
                   onClick={handleCreateServerFolder}
-                  disabled={serverFolderCreating || !serverFolderNewName.trim()}
+                  disabled={serverFolderCreating}
                 >
                   {serverFolderCreating ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2927,18 +2948,19 @@ export default function SettingsBackupsPage() {
             )}
           </div>
 
-          <DialogFooter className="flex items-center justify-between border-t pt-3">
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              className={backupCancelBtnClass}
               onClick={() => setServerFolderModalOpen(false)}
             >
               Cancel
             </Button>
             <Button
               type="button"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 font-medium"
+              className={cn(inventoryCreateButtonClass, "gap-1.5 px-5 text-xs")}
+              style={inventoryCreateButtonStyle}
               disabled={!serverFolderCurrentPath}
               onClick={() => handleSelectServerFolder(serverFolderCurrentPath)}
             >

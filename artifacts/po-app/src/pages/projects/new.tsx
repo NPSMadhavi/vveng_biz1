@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -115,7 +116,7 @@ export default function ProjectNew() {
 
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <Label htmlFor="budget">Budget (optional)</Label>
+              <Label htmlFor="budget">Budget <OptionalMark /></Label>
               <Input
                 id="budget"
                 className="mt-1"

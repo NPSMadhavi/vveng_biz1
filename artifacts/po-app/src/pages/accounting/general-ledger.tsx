@@ -27,6 +27,21 @@ import { useToast } from "@/hooks/use-toast";
 import { Check, Download, Loader2, BookOpen, Pencil, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generateGeneralLedger_PDF } from "@/lib/pdf";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctTdClass,
+  acctTdRightClass,
+  acctTdStrongClass,
+  acctThClass,
+  acctToolbarClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
 
 interface GLAccount { id: number; code: string; name: string; type: string }
 interface GLTransaction {
@@ -528,38 +543,36 @@ export default function GeneralLedgerPage() {
     : (isError ? (error as Error).message : "");
 
   return (
-    <div className="space-y-6 pb-12">
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-border">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Account Ledger</h1>
-        </div>
+    <div className="space-y-5 pb-12 animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>General Ledger</h1>
         {!isPartyMode && data?.account && (adjustedTransactions.length > 0 || Math.abs(displayOpening) > 0.005) && (
-          <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading}>
-            {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+          <Button variant="outline" className="h-10 rounded-xl border-[#E5E7EB] text-[#334155]" onClick={handleDownloadPDF} disabled={pdfLoading}>
+            {pdfLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
             Download PDF
           </Button>
         )}
       </div>
 
-      <Card>
-        <CardContent className="pt-5 pb-5">
-          <div className="grid grid-cols-1 gap-4 items-end sm:grid-cols-2 xl:grid-cols-5">
-            <div className="space-y-1.5 min-w-0">
-              <Label className="text-xs text-muted-foreground">Search</Label>
+      <ManagementTableCard>
+        <div className={acctToolbarClass}>
+          <div className="grid w-full grid-cols-1 items-end gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="min-w-0 space-y-1">
+              <Label className={acctFilterLabelClass}>Search</Label>
               <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                 <Input
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Search by code or name…"
-                  className="pl-9 text-sm"
+                  className={cn(acctInputClass, "pl-10")}
                   disabled={isPartyMode}
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5 min-w-0">
-              <Label className="text-xs text-muted-foreground">Chart of Accounts</Label>
+            <div className="min-w-0 space-y-1">
+              <Label className={acctFilterLabelClass}>Chart of Accounts</Label>
               <Select
                 value={selectedAccountId != null ? String(selectedAccountId) : undefined}
                 onValueChange={(v) => {
@@ -568,24 +581,24 @@ export default function GeneralLedgerPage() {
                 }}
                 disabled={isPartyMode || (isLoading && !data && cachedAccounts.length === 0)}
               >
-                <SelectTrigger className="w-full text-sm">
+                <SelectTrigger className={cn(acctInputClass, "w-full")}>
                   <SelectValue placeholder={isLoading && !data && cachedAccounts.length === 0 ? "Loading accounts…" : "Select an account"} />
                 </SelectTrigger>
                 <SelectContent className="max-h-72">
                   {dropdownAccounts.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                    <div className="px-3 py-6 text-center text-sm text-[#6B7280]">
                       No accounts found
                     </div>
                   ) : (
                     TYPE_ORDER.map(type =>
                       dropdownGrouped[type]?.length > 0 ? (
                         <SelectGroup key={type}>
-                          <SelectLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                          <SelectLabel className="text-[10px] font-bold uppercase tracking-widest text-[#94A3B8]">
                             {TYPE_LABEL[type]}
                           </SelectLabel>
                           {dropdownGrouped[type].map(acct => (
                             <SelectItem key={acct.id} value={String(acct.id)}>
-                              <span className="font-mono text-xs text-muted-foreground mr-2">{acct.code}</span>
+                              <span className="mr-2 font-mono text-xs text-[#94A3B8]">{acct.code}</span>
                               {acct.name}
                             </SelectItem>
                           ))}
@@ -597,8 +610,8 @@ export default function GeneralLedgerPage() {
               </Select>
             </div>
 
-            <div className="space-y-1.5 min-w-0">
-              <Label className="text-xs text-muted-foreground">Vendors &amp; Customer wise report</Label>
+            <div className="min-w-0 space-y-1">
+              <Label className={acctFilterLabelClass}>Vendors &amp; Customer wise report</Label>
               <Select
                 value={partyMode || "accounts"}
                 onValueChange={(v) => {
@@ -611,7 +624,7 @@ export default function GeneralLedgerPage() {
                   openPartyPicker(v as "vendors" | "customers");
                 }}
               >
-                <SelectTrigger className="w-full text-sm">
+                <SelectTrigger className={cn(acctInputClass, "w-full")}>
                   <SelectValue placeholder="Select report type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -622,18 +635,18 @@ export default function GeneralLedgerPage() {
               </Select>
             </div>
 
-            <div className="space-y-1.5 min-w-0">
-              <Label className="text-xs text-muted-foreground">From</Label>
-              <Input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className="text-sm" />
+            <div className="min-w-0 space-y-1">
+              <Label className={acctFilterLabelClass}>From</Label>
+              <Input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className={acctInputClass} />
             </div>
 
-            <div className="space-y-1.5 min-w-0">
-              <Label className="text-xs text-muted-foreground">To</Label>
-              <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="text-sm" />
+            <div className="min-w-0 space-y-1">
+              <Label className={acctFilterLabelClass}>To</Label>
+              <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className={acctInputClass} />
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </ManagementTableCard>
 
       <Dialog
         open={partyPickerOpen}
@@ -811,40 +824,46 @@ export default function GeneralLedgerPage() {
               </div>
             </div>
 
-            <Card>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm border-collapse">
+            <ManagementTableCard>
+              <ManagementTableContainer>
+                <table className="w-full border-collapse">
                   <thead>
-                    <tr className="border-b-2 border-border bg-muted/40">
-                      <th className="text-left px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-28">Date</th>
-                      <th className="text-left px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider">Particulars</th>
-                      <th className="text-left px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-28">Voucher Type</th>
-                      <th className="text-left px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-28">Voucher No.</th>
-                      <th className="text-right px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-32">Debit</th>
-                      <th className="text-right px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-32">Credit</th>
-                      <th className="text-right px-4 py-3 text-xs font-bold text-muted-foreground uppercase tracking-wider w-40">Balance</th>
+                    <tr className="border-0">
+                      {[
+                        { label: "Date", align: "left" as const },
+                        { label: "Particulars", align: "left" as const },
+                        { label: "Voucher Type", align: "left" as const },
+                        { label: "Voucher No.", align: "left" as const },
+                        { label: "Debit", align: "right" as const },
+                        { label: "Credit", align: "right" as const },
+                        { label: "Balance", align: "right" as const },
+                      ].map((col, index, arr) => (
+                        <th key={col.label} className={acctThClass({ align: col.align, first: index === 0, last: index === arr.length - 1 })}>
+                          {col.label}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
-                    <tr className="border-b border-border bg-muted/20">
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground italic">{fmtDate(from)}</td>
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground italic">Opening Balance</td>
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground italic">Opening</td>
-                      <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground italic">OB-001</td>
-                      <td className="px-4 py-2.5 text-right text-xs font-mono tabular-nums text-foreground">
+                    <tr className={cn(acctTrClass, "bg-[#F8FAFC]")}>
+                      <td className={cn(acctTdClass, "italic")}>{fmtDate(from)}</td>
+                      <td className={cn(acctTdClass, "italic")}>Opening Balance</td>
+                      <td className={cn(acctTdClass, "italic")}>Opening</td>
+                      <td className={cn(acctTdClass, "italic")}>OB-001</td>
+                      <td className={acctTdRightClass}>
                         {displayOpening > 0.005 ? fmtAmt(displayOpening) : "0.00"}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-xs font-mono tabular-nums text-foreground">
+                      <td className={acctTdRightClass}>
                         {displayOpening < -0.005 ? fmtAmt(Math.abs(displayOpening)) : "0.00"}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-xs font-mono tabular-nums font-semibold text-foreground">
+                      <td className={cn(acctTdRightClass, "font-semibold")}>
                         {fmtBalDrCr(displayOpening)}
                       </td>
                     </tr>
 
                     {adjustedTransactions.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="text-center py-12 text-sm text-muted-foreground">
+                        <td colSpan={7} className="px-5 py-12 text-center text-sm text-[#6B7280]">
                           No transactions for this {isPartyMode ? (partyMode === "vendors" ? "vendor" : "customer") : "account"} in this period.
                         </td>
                       </tr>
@@ -853,42 +872,42 @@ export default function GeneralLedgerPage() {
                     {adjustedTransactions.map((tx, i) => (
                       <tr
                         key={`${tx.journalEntryId}-${tx.voucherType}-${i}`}
-                        className="border-b border-border hover:bg-muted/20 transition-colors cursor-pointer"
+                        className={cn(acctTrClass, "cursor-pointer")}
                         onClick={() => openTransaction(tx)}
                       >
-                        <td className="px-4 py-2.5 text-sm text-muted-foreground">{fmtDate(tx.date)}</td>
-                        <td className="px-4 py-2.5 text-sm text-foreground max-w-xs truncate">{tx.description || "—"}</td>
-                        <td className="px-4 py-2.5 text-xs text-muted-foreground">{tx.voucherType || "Journal"}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{tx.reference || "—"}</td>
-                        <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-foreground">
-                          {fmtAmt(tx.debit) ?? <span className="text-muted-foreground/40">0.00</span>}
+                        <td className={acctTdClass}>{fmtDate(tx.date)}</td>
+                        <td className={cn(acctTdStrongClass, "max-w-xs truncate")}>{tx.description || "—"}</td>
+                        <td className={acctTdClass}>{tx.voucherType || "Journal"}</td>
+                        <td className={acctTdClass}>{tx.reference || "—"}</td>
+                        <td className={acctTdRightClass}>
+                          {fmtAmt(tx.debit) ?? <span className="text-[#CBD5E1]">0.00</span>}
                         </td>
-                        <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-foreground">
-                          {fmtAmt(tx.credit) ?? <span className="text-muted-foreground/40">0.00</span>}
+                        <td className={acctTdRightClass}>
+                          {fmtAmt(tx.credit) ?? <span className="text-[#CBD5E1]">0.00</span>}
                         </td>
-                        <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums font-semibold text-foreground">
+                        <td className={cn(acctTdRightClass, "font-semibold")}>
                           {fmtBalDrCr(tx.balance)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-[#1a365d] text-white">
-                      <td colSpan={4} className="px-4 py-3 text-xs font-bold uppercase tracking-wider opacity-80">Totals &amp; Closing Balance</td>
-                      <td className="text-right px-4 py-3 font-mono text-sm font-bold tabular-nums text-white">
+                    <tr className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
+                      <td colSpan={4} className={acctTdStrongClass}>Totals &amp; Closing Balance</td>
+                      <td className={cn(acctTdRightClass, "font-bold")}>
                         {fmtBal(adjustedTransactions.reduce((s, t) => s + t.debit, 0))}
                       </td>
-                      <td className="text-right px-4 py-3 font-mono text-sm font-bold tabular-nums text-white">
+                      <td className={cn(acctTdRightClass, "font-bold")}>
                         {fmtBal(adjustedTransactions.reduce((s, t) => s + t.credit, 0))}
                       </td>
-                      <td className="text-right px-4 py-3 font-mono text-base font-bold tabular-nums text-white">
+                      <td className={cn(acctTdRightClass, "font-bold")}>
                         {fmtBalDrCr(displayClosing)}
                       </td>
                     </tr>
                   </tfoot>
                 </table>
-              </div>
-            </Card>
+              </ManagementTableContainer>
+            </ManagementTableCard>
           </div>
         )}
       </div>

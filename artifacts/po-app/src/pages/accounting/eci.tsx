@@ -9,6 +9,11 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Info, CheckCircle, AlertTriangle, FileText, Save } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { cn } from "@/lib/utils";
+import {
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -174,19 +179,21 @@ export default function EciPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Estimated Chargeable Income (ECI)</h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <h1 className={acctPageTitleClass}>Estimated Chargeable Income (ECI)</h1>
+          <p className="mt-1 text-sm text-[#64748B]">
             IRAS requires ECI filing within <strong>3 months</strong> of financial year end
           </p>
         </div>
-        {/* FY selector */}
-        <div className="flex gap-1.5 flex-wrap justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
           {yearChoices.map(y => (
-            <button key={y} onClick={() => setYear(y)}
-              className={cn("px-3 py-1.5 rounded-full text-sm font-medium border transition-colors",
-                year === y ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}>
+            <button
+              key={y}
+              type="button"
+              onClick={() => setYear(y)}
+              className={year === y ? acctPillActiveClass : acctPillIdleClass}
+            >
               FY {y}
             </button>
           ))}

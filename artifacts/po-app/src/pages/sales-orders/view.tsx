@@ -114,11 +114,14 @@ export default function SalesOrderView() {
         qc.invalidateQueries({ queryKey: getGetSalesOrderQueryKey(id) }),
         qc.invalidateQueries({ queryKey: getListSalesOrdersQueryKey() }),
         invalidateDocumentList(qc, type === "tax" ? "invoices" : "delivery-orders"),
+        ...(type === "tax" ? [invalidateDocumentList(qc, "delivery-orders")] : []),
       ]);
 
       toast({
         title: type === "tax" ? "Tax Invoice Created" : "Delivery Order Created",
-        description: `${data.number} created successfully`,
+        description: type === "tax" && data.doNumber
+          ? `${data.number} created. Draft Delivery Order ${data.doNumber} also created.`
+          : `${data.number} created successfully`,
       });
       setLocation(type === "tax" ? `/invoices/${data.id}/edit` : `/delivery-orders/${data.id}/edit`);
     } catch (err: any) {
@@ -237,13 +240,21 @@ export default function SalesOrderView() {
           <Button variant="outline" className="gap-2" onClick={() => setPreviewOpen(true)}>
             <Eye className="h-4 w-4" />Preview
           </Button>
+          <Button
+            variant="outline"
+            className="gap-2 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+            onClick={() => handleConvert("tax")}
+            disabled={!!converting || !!(doc as any).invId}
+            title={(doc as any).invId ? "Already converted to Tax Invoice" : undefined}
+          >
+            {converting === "tax" ? <span className="h-4 w-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" /> : <Receipt className="h-4 w-4" />}
+            Convert to Invoice
+          </Button>
 
           <Button
             variant="outline"
             className="gap-2"
             onClick={() => setLocation(`/sales-orders/${id}/edit`)}
-            disabled={(doc as any).status === "sent"}
-            title={(doc as any).status === "sent" ? "Sales order has been sent — editing is disabled" : undefined}
           >
             <Pencil className="h-4 w-4" />Edit
           </Button>
@@ -307,7 +318,7 @@ export default function SalesOrderView() {
           <CardContent className="space-y-3 text-sm">
             {(doc as any).qtNumber && (
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Quotation</span>
+                <span className="text-muted-foreground">Quotation Ref No.</span>
                 <button
                   type="button"
                   className="font-mono text-primary hover:underline"
@@ -315,6 +326,12 @@ export default function SalesOrderView() {
                 >
                   {(doc as any).qtNumber}
                 </button>
+              </div>
+            )}
+            {((doc as any).customerPoRef || (doc as any).poRefNo) && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Customer PO Ref No.</span>
+                <span className="font-mono">{(doc as any).customerPoRef || (doc as any).poRefNo}</span>
               </div>
             )}
             {(doc as any).invNumber && (
@@ -447,7 +464,7 @@ export default function SalesOrderView() {
           currency: (doc as any).currency || "SGD",
           totalAmount: Number(doc.totalAmount) || 0,
         }}
-        onEdit={(doc as any).status === "sent" ? undefined : () => { setPreviewOpen(false); setLocation(`/sales-orders/${id}/edit`); }}
+        onEdit={() => { setPreviewOpen(false); setLocation(`/sales-orders/${id}/edit`); }}
         askMarkSentOnClose
         markSentUrl={`/api/sales-orders/${id}/mark-sent`}
         onMarkAsSentExternal={async () => {

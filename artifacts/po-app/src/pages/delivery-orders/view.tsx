@@ -152,7 +152,7 @@ export default function DeliveryOrderView() {
             {doc.deliveryDate && <div className="flex justify-between"><span className="text-muted-foreground">Delivery Date</span><span>{isoToReadable(doc.deliveryDate)}</span></div>}
             {(doc as any).paymentTerms && <div className="flex justify-between"><span className="text-muted-foreground">Payment Terms</span><span>{(doc as any).paymentTerms}</span></div>}
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Sales Order</span>
+              <span className="text-muted-foreground">Sales Order Ref No</span>
               {(doc as any).soNumber ? (
                 <button
                   type="button"

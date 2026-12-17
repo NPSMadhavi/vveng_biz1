@@ -122,6 +122,7 @@ export type EmployeePayrollMonth = {
   month: number;
   label: string;
   basic: number;
+  overtime: number;
   transport: number;
   meal: number;
   phone: number;
@@ -205,6 +206,7 @@ export function listEmployeePayrollMonths(
         month: period.month,
         label: formatPayrollMonthLabel(period.year, period.month),
         basic,
+        overtime,
         transport: payrollAmount(allowances.transport),
         meal: payrollAmount(allowances.meal),
         phone: payrollAmount(allowances.phone),

@@ -3,16 +3,14 @@ import { useEffect, useState, useMemo } from "react";
 import { isoInBounds } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useListPurchaseQuotations, getListPurchaseQuotationsQueryKey } from "@workspace/api-client-react";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link, useLocation } from "wouter";
 import { filterDocsByManpowerScope, isManpowerPath } from "@/lib/doc-manpower";
-import { Search, Plus, MailCheck, CheckCircle2, MoreHorizontal, Eye, Pencil, ShoppingBag, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { Plus, MailCheck, CheckCircle2, MoreHorizontal, Eye, Pencil, ShoppingBag, Receipt, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { cn, fmtDate } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -24,6 +22,18 @@ import { useGetSettings, getGetSettingsQueryKey } from "@workspace/api-client-re
 import { useBulkPartyEmail } from "@/hooks/use-bulk-party-email";
 import { BulkEmailBar, BulkSelectHeader, BulkSelectCell, ListBulkEmailDialog, markDocsSent } from "@/components/bulk-email-bar";
 import { generatePurchaseQuotation_PDF } from "@/lib/pdf";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+
+const createButtonStyle = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+} as const;
 
 const QUARTERS = [
   { label: "Q1", months: [0,1,2] }, { label: "Q2", months: [3,4,5] },
@@ -88,7 +98,7 @@ export default function PurchaseQuotationList() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: getListPurchaseQuotationsQueryKey() });
-      toast({ title: "Purchase quotation confirmed." });
+      toast({ title: manpowerScope ? "Vendor quotation confirmed." : "Purchase quotation confirmed." });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -154,47 +164,64 @@ export default function PurchaseQuotationList() {
     }
   };
 
+  const filterPill = (active: boolean) =>
+    cn(
+      "inline-flex items-center gap-1 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+      active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+        : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+    );
+
+  const thClass = (isLast = false) =>
+    cn(
+      "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+      isLast && "rounded-r-xl",
+    );
+
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Purchase Quotations</h1>
-        </div>
-        <Link href={href("/purchase-quotations/new")}>
-          <Button className="gap-2"><Plus className="h-4 w-4" />Create Purchase Quotation</Button>
-        </Link>
-      </div>
+    <div className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <ManagementPageHeader
+        title={manpowerScope ? "Vendor Quotations" : "Purchase Quotations"}
+        action={
+          <Link href={href("/purchase-quotations/new")}>
+            <Button
+              className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={createButtonStyle}
+            >
+              <Plus className="mr-2 h-4 w-4" /> {manpowerScope ? "Create Vendor Quotation" : "Create Purchase Quotation"}
+            </Button>
+          </Link>
+        }
+      />
 
       {/* Quarter filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
-          {(["all","q1","q2","q3","q4"] as FilterMode[]).map(m => (
-            <button key={m} onClick={() => setFilterMode(m)}
-              className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode===m?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-            >{m==="all"?(workingYear.active ? workingYear.label : "All Time"):m.toUpperCase()}</button>
-          ))}
-          <button onClick={() => setFilterMode("custom")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors flex items-center gap-1 ${filterMode==="custom"?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-          ><Calendar className="h-3.5 w-3.5"/>Custom</button>
-        </div>
-        {filterMode!=="all"&&filterMode!=="custom"&&(
-          <div className="flex items-center gap-1 border rounded-lg px-2 py-1.5 bg-background text-sm">
-            <button onClick={()=>setFilterYear(y=>y-1)} className="text-muted-foreground hover:text-foreground p-0.5"><ChevronLeft className="h-4 w-4"/></button>
-            <span className="font-medium w-12 text-center">{filterYear}</span>
-            <button onClick={()=>setFilterYear(y=>y+1)} disabled={filterYear>=currentYear} className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-30"><ChevronRight className="h-4 w-4"/></button>
+      <div className="flex flex-wrap items-center gap-2">
+        {(["all", "q1", "q2", "q3", "q4"] as FilterMode[]).map((m) => (
+          <button key={m} type="button" onClick={() => setFilterMode(m)} className={filterPill(filterMode === m)}>
+            {m === "all" ? (workingYear.active ? workingYear.label : "All Time") : m.toUpperCase()}
+          </button>
+        ))}
+        <button type="button" onClick={() => setFilterMode("custom")} className={filterPill(filterMode === "custom")}>
+          <Calendar className="h-3.5 w-3.5" /> Custom
+        </button>
+        {filterMode !== "all" && filterMode !== "custom" && (
+          <div className="flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-sm">
+            <button type="button" onClick={() => setFilterYear((y) => y - 1)} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A]"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="w-12 text-center font-semibold text-[#1E3A8A]">{filterYear}</span>
+            <button type="button" onClick={() => setFilterYear((y) => y + 1)} disabled={filterYear >= currentYear} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A] disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
           </div>
         )}
-        {filterMode==="custom"&&(
+        {filterMode === "custom" && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={customFrom} onChange={e=>setCustomFrom(e.target.value)} className="h-9 w-36 text-sm"/>
-            <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={customTo} onChange={e=>setCustomTo(e.target.value)} className="h-9 w-36 text-sm"/>
+            <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
+            <span className="text-sm text-[#64748B]">to</span>
+            <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
           </div>
         )}
-        {filterMode!=="all"&&(
-          <span className="text-xs text-muted-foreground ml-1">
-            {filteredByDate.length} purchase quotation{filteredByDate.length!==1?"s":""}
-            {filterMode!=="custom"?` in ${filterMode.toUpperCase()} ${filterYear}`:""}
+        {filterMode !== "all" && (
+          <span className="ml-1 text-xs text-[#64748B]">
+            {filteredByDate.length} {manpowerScope ? "vendor quotation" : "purchase quotation"}{filteredByDate.length !== 1 ? "s" : ""}
+            {filterMode !== "custom" ? ` in ${filterMode.toUpperCase()} ${filterYear}` : ""}
           </span>
         )}
       </div>
@@ -208,123 +235,135 @@ export default function PurchaseQuotationList() {
         partyNames={bulk.partyNames}
         onPartyChange={bulk.onPartyChange}
         selectedCount={bulk.selectedDocs.length}
+          partyCount={bulk.partyGroups.length}
+        selectedPartyName={bulk.partyGroups.length === 1 ? bulk.partyGroups[0].partyName : undefined}
+        selectedDocs={bulk.selectedDocs}
+        itemNoun="quotations"
+        onClear={() => bulk.setSelectedIds(new Set())}
         onSend={() => bulk.setEmailOpen(true)}
       />
 
-      <Card>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b">
-              <tr>
-                <BulkSelectHeader
-                  allSelected={allSelected}
-                  someSelected={someSelected}
-                  disabled={sendable.length === 0}
-                  onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)}
-                  label="Select all purchase quotations"
-                />
-                <th className="px-6 py-4 font-medium">PQ Number</th>
-                <th className="px-6 py-4 font-medium">Date</th>
-                <th className="px-6 py-4 font-medium">Vendor</th>
-                <th className="px-6 py-4 font-medium">Amount</th>
-                <th className="px-6 py-4 font-medium">Status</th>
-                <th className="px-6 py-4 font-medium">Sent To</th>
-                <th className="px-6 py-4 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {isLoading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>{[...Array(8)].map((_, j) => <td key={j} className="px-6 py-4"><Skeleton className="h-4 w-full"/></td>)}</tr>
-                ))
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-muted-foreground">
-                    <div className="flex flex-col items-center space-y-3">
-                      <Search className="h-8 w-8 text-muted-foreground/50"/>
-                      <p>No purchase quotations found.</p>
-                      {searchTerm && <Button variant="link" onClick={() => setSearchTerm("")}>Clear search</Button>}
-                    </div>
-                  </td>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        {isLoading ? (
+          <div className="space-y-3 p-6">
+            {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+          </div>
+        ) : filtered.length === 0 ? (
+          <ManagementEmptyState
+            title={manpowerScope ? "No vendor quotations found." : "No purchase quotations found."}
+            description={searchTerm ? "Try adjusting your search." : (manpowerScope ? "Create your first vendor quotation to get started." : "Create your first purchase quotation to get started.")}
+            action={searchTerm ? <Button variant="link" onClick={() => setSearchTerm("")}>Clear search</Button> : undefined}
+          />
+        ) : (
+          <ManagementTableContainer>
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-0 hover:bg-transparent">
+                  <BulkSelectHeader
+                    allSelected={allSelected}
+                    someSelected={someSelected}
+                    disabled={sendable.length === 0}
+                    onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)}
+                    label={manpowerScope ? "Select all vendor quotations" : "Select all purchase quotations"}
+                  />
+                  <th className={thClass()}>PQ Number</th>
+                  <th className={thClass()}>Date</th>
+                  <th className={thClass()}>Vendor</th>
+                  <th className={thClass()}>Amount</th>
+                  <th className={thClass()}>Status</th>
+                  <th className={thClass()}>Sent To</th>
+                  <th className={thClass(true)}>Actions</th>
                 </tr>
-              ) : (
-                paginatedItems.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-muted/50 transition-colors cursor-pointer" onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}>
+              </thead>
+              <tbody>
+                {paginatedItems.map((doc) => (
+                  <tr
+                    key={doc.id}
+                    className="cursor-pointer border-b border-[#E8EDF5] hover:bg-[#F8FAFC]"
+                    onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}
+                  >
                     <BulkSelectCell
                       checked={bulk.selectedIds.has(doc.id)}
                       disabled={!bulk.isSendable(doc)}
                       onToggle={(checked) => bulk.toggleRow(doc.id, checked)}
                       label={`Select ${doc.pqNumber}`}
                     />
-                    <td className="px-6 py-4 font-medium">{doc.pqNumber}</td>
-                    <td className="px-6 py-4 font-medium">{fmtDate(doc.issueDate || doc.createdAt)}</td>
-                    <td className="px-6 py-4 font-medium">{doc.vendorName}</td>
-                    <td className="px-6 py-4 font-medium">{new Intl.NumberFormat("en-SG",{style:"currency",currency:"SGD"}).format(Number(doc.totalAmount))}</td>
-                    <td className="px-6 py-4">{getStatusBadge(doc.status)}</td>
-                    <td className="px-6 py-4"><SentToCell emailSentTo={(doc as any).emailSentTo}/></td>
-                    <td className="px-6 py-4" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3.5 font-medium">{doc.pqNumber}</td>
+                    <td className="px-4 py-3.5 font-medium">{fmtDate(doc.issueDate || doc.createdAt)}</td>
+                    <td className="px-4 py-3.5 font-medium">{doc.vendorName}</td>
+                    <td className="px-4 py-3.5 font-medium">{new Intl.NumberFormat("en-SG", { style: "currency", currency: "SGD" }).format(Number(doc.totalAmount))}</td>
+                    <td className="px-4 py-3.5">{getStatusBadge(doc.status)}</td>
+                    <td className="px-4 py-3.5"><SentToCell emailSentTo={(doc as any).emailSentTo} /></td>
+                    <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-                            <MoreHorizontal className="h-4 w-4"/>
+                            <MoreHorizontal className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-52">
                           {["draft", "sent"].includes(doc.status) ? (
                             <DropdownMenuItem className="gap-2 text-emerald-700 focus:text-emerald-700" onClick={() => confirmMutation.mutate(Number(doc.id))} disabled={confirmMutation.isPending}>
-                              <CheckCircle2 className="h-4 w-4"/>Mark as Confirmed
+                              <CheckCircle2 className="h-4 w-4" />Mark as Confirmed
                             </DropdownMenuItem>
                           ) : (doc.status as string) !== "converted_to_po" ? (
                             <DropdownMenuItem className="gap-2" onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}>
-                              <ShoppingBag className="h-4 w-4"/>Convert to Purchase Order
+                              <ShoppingBag className="h-4 w-4" />Convert to Purchase Order
                             </DropdownMenuItem>
                           ) : (
                             <DropdownMenuItem className="gap-2" disabled>
-                              <ShoppingBag className="h-4 w-4"/>Converted to Purchase Order
+                              <ShoppingBag className="h-4 w-4" />Converted to Purchase Order
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuSeparator/>
+                          {["confirmed", "sent"].includes(doc.status) && (
+                            <DropdownMenuItem className="gap-2 text-emerald-700 focus:text-emerald-700" onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}>
+                              <Receipt className="h-4 w-4" />Convert to Vendor Invoice
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
                           <DropdownMenuItem className="gap-2" onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}>
-                            <Eye className="h-4 w-4"/>View
+                            <Eye className="h-4 w-4" />View
                           </DropdownMenuItem>
                           <DropdownMenuItem className="gap-2" onClick={() => setLocation(`/purchase-quotations/${doc.id}/edit`)}>
-                            <Pencil className="h-4 w-4"/>Edit
+                            <Pencil className="h-4 w-4" />Edit
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </Card>
+                ))}
+              </tbody>
+            </table>
+          </ManagementTableContainer>
+        )}
+      </ManagementTableCard>
 
       <ListBulkEmailDialog
         open={bulk.emailOpen}
         onOpenChange={bulk.setEmailOpen}
         companyName={companyName}
-        partyName={bulk.partyFilter !== "all" ? bulk.partyFilter : (bulk.selectedDocs[0]?.vendorName || "vendor")}
-        contactName={bulk.selectedDocs.find(d => d.vendorContact)?.vendorContact || "Sir/Madam"}
-        email={bulk.selectedDocs.find(d => (d as any).vendorContactEmail)?.vendorContactEmail || ""}
-        docLabel="Purchase Quotations"
-        numbers={bulk.selectedDocs.map(d => d.pqNumber)}
-        generateAttachments={async () => {
-          const attachments: { filename: string; content: string }[] = [];
-          for (const doc of bulk.selectedDocs) {
-            const content = await generatePurchaseQuotation_PDF(doc, selectedCompany, settings as any, { returnBase64: true });
-            if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.pqNumber}.`);
-            attachments.push({ filename: `${doc.pqNumber}.pdf`, content });
-          }
-          return attachments;
-        }}
-        onSuccess={async (recipients) => {
-          await markDocsSent("purchase-quotations", bulk.selectedDocs.map(d => d.id), recipients);
-          await queryClient.invalidateQueries({ queryKey: getListPurchaseQuotationsQueryKey() });
-          bulk.setSelectedIds(new Set());
-        }}
+        partyLabel="Vendor"
+        docLabel={manpowerScope ? "Vendor Quotations" : "Purchase Quotations"}
+        partyGroups={bulk.partyGroups}
+        getGroupProps={(group) => ({
+          contactName: group.docs.find((d: any) => d.vendorContact)?.vendorContact || "Sir/Madam",
+          email: group.docs.find((d: any) => (d as any).vendorContactEmail)?.vendorContactEmail || "",
+          numbers: group.docs.map((d: any) => d.pqNumber),
+          generateAttachments: async () => {
+            const attachments: { filename: string; content: string }[] = [];
+            for (const doc of group.docs) {
+              const content = await generatePurchaseQuotation_PDF(doc, selectedCompany, settings as any, { returnBase64: true });
+              if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.pqNumber}.`);
+              attachments.push({ filename: `${doc.pqNumber}.pdf`, content });
+            }
+            return attachments;
+          },
+          onSuccess: async (recipients) => {
+            await markDocsSent("purchase-quotations", group.docs.map((d: any) => d.id), recipients);
+            await queryClient.invalidateQueries({ queryKey: getListPurchaseQuotationsQueryKey() });
+          },
+        })}
+        onAllDone={() => bulk.setSelectedIds(new Set())}
       />
     </div>
   );

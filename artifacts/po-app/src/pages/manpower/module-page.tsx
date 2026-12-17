@@ -1,5 +1,9 @@
 import { useLocation } from "wouter";
-import { Card } from "@/components/ui/card";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
 
 const MODULES: Record<string, { title: string; group: string }> = {
   "/manpower/suppliers/quotations": { title: "Quotation", group: "Vendors" },
@@ -18,14 +22,11 @@ export default function ManpowerModulePage() {
   const page = MODULES[path] ?? { title: "Man power supply", group: "Man power supply" };
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-[#64748b]">{page.group}</p>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">{page.title}</h1>
-      </div>
-      <Card className="flex min-h-[240px] items-center justify-center p-10 text-sm text-muted-foreground">
-        No records yet.
-      </Card>
-    </div>
+    <>
+      <ManagementPageHeader title={page.title} description={page.group} />
+      <ManagementTableCard>
+        <ManagementEmptyState title="No records yet." />
+      </ManagementTableCard>
+    </>
   );
 }

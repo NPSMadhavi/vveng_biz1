@@ -6,7 +6,6 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -14,10 +13,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
-import { Plus, Search, Eye, Trash2, Pencil, ReceiptText, CheckCircle2 } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { Plus, Search, Eye, Pencil, ReceiptText, Percent, Wallet } from "lucide-react";
+import { cn, fmtDate } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventorySelectTriggerClass,
+  inventoryThClass,
+  inventoryTrClass,
+  InventoryKpiCard,
+} from "@/pages/inventory/inventory-page-ui";
 
 interface Expense {
   id: number;
@@ -179,57 +187,72 @@ export default function ExpensesList() {
     return s + (e.isDeductible ? net * e.deductiblePct / 100 : 0);
   }, 0);
 
+  const th = cn(inventoryThClass, "h-14 text-[17px]");
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB] flex items-center gap-2"><ReceiptText className="h-6 w-6" /> Expenses</h1>
-        </div>
-        <Button onClick={() => setLocation("/accounting/expenses/new")}>
-          <Plus className="h-4 w-4 mr-2" /> New Expense
-        </Button>
+    <div className="space-y-6">
+      <ManagementPageHeader
+        title="Expenses"
+        action={
+          <Button
+            className={cn(inventoryCreateButtonClass, "h-12 px-5 text-[15px]")}
+            style={inventoryCreateButtonStyle}
+            onClick={() => setLocation("/accounting/expenses/new")}
+          >
+            <Plus className="mr-2 h-5 w-5" /> New Expense
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <InventoryKpiCard
+          label="Total Expenses"
+          value={`SGD ${totalAmount.toLocaleString("en-SG", { minimumFractionDigits: 2 })}`}
+          icon={ReceiptText}
+          tone="orange"
+          hint={`${filtered.length} records`}
+        />
+        <InventoryKpiCard
+          label="GST Claimable"
+          value={`SGD ${totalGst.toLocaleString("en-SG", { minimumFractionDigits: 2 })}`}
+          icon={Percent}
+          tone="blue"
+          hint="Input tax recoverable"
+        />
+        <InventoryKpiCard
+          label="Tax Deductible Amount"
+          value={`SGD ${totalDeductible.toLocaleString("en-SG", { minimumFractionDigits: 2 })}`}
+          icon={Wallet}
+          tone="green"
+          hint="IRAS allowable deduction"
+        />
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">Total Expenses</p>
-            <p className="text-xl font-bold mt-0.5">SGD {totalAmount.toLocaleString("en-SG", { minimumFractionDigits: 2 })}</p>
-            <p className="text-xs text-muted-foreground">{filtered.length} records</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">GST Claimable</p>
-            <p className="text-xl font-bold mt-0.5 text-blue-600">SGD {totalGst.toLocaleString("en-SG", { minimumFractionDigits: 2 })}</p>
-            <p className="text-xs text-muted-foreground">Input tax recoverable</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">Tax Deductible Amount</p>
-            <p className="text-xl font-bold mt-0.5 text-green-600">SGD {totalDeductible.toLocaleString("en-SG", { minimumFractionDigits: 2 })}</p>
-            <p className="text-xs text-muted-foreground">IRAS allowable deduction</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input placeholder="Search vendor or description…" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-md">
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+          <Input
+            placeholder="Search vendor or description…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-12 rounded-xl border-[#E2E8F0] bg-white pl-10 text-[15px] placeholder:text-[#94A3B8] focus-visible:border-[#2B7BE8] focus-visible:ring-[#2B7BE8]/25"
+          />
         </div>
         <Select value={ledgerFilter} onValueChange={setLedgerFilter}>
-          <SelectTrigger className="w-[240px]"><SelectValue placeholder="All Categories" /></SelectTrigger>
+          <SelectTrigger className={cn(inventorySelectTriggerClass, "h-12 w-[260px] text-[15px]")}>
+            <SelectValue placeholder="All Categories" />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Ledgers</SelectItem>
-            {accounts.filter(a => a.isActive).map(a => (
+            {accounts.filter((a) => a.isActive).map((a) => (
               <SelectItem key={a.id} value={String(a.id)}>{a.code} — {a.name}</SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-[140px]"><SelectValue placeholder="All Status" /></SelectTrigger>
+          <SelectTrigger className={cn(inventorySelectTriggerClass, "h-12 w-[160px] text-[15px]")}>
+            <SelectValue placeholder="All Status" />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
             <SelectItem value="draft">Draft</SelectItem>
@@ -238,76 +261,80 @@ export default function ExpensesList() {
         </Select>
       </div>
 
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="p-8 text-center text-muted-foreground">Loading…</div>
-          ) : error ? (
-            <div className="p-8 text-center text-destructive">Failed to load expenses.</div>
-          ) : filtered.length === 0 ? (
-            <div className="p-8 text-center text-muted-foreground">
-              <ReceiptText className="h-10 w-10 mx-auto mb-2 opacity-30" />
-              <p>No expenses found.</p>
-            </div>
-          ) : (
-            <table className="w-full text-sm">
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        {isLoading ? (
+          <p className="py-16 text-center text-[15px] text-[#6B7280]">Loading…</p>
+        ) : error ? (
+          <p className="py-16 text-center text-[15px] text-destructive">Failed to load expenses.</p>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center">
+            <ReceiptText className="mx-auto mb-2 h-10 w-10 text-[#94A3B8] opacity-50" />
+            <p className="text-[15px] text-[#6B7280]">No expenses found.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[960px] border-collapse text-[15px]">
               <thead>
-                <tr className="border-b bg-muted/30 text-muted-foreground">
-                  <th className="px-4 py-3 text-left font-medium">Date</th>
-                  <th className="px-4 py-3 text-left font-medium">Vendor / Payee</th>
-                  <th className="px-4 py-3 text-left font-medium">Ledger</th>
-                  <th className="px-4 py-3 text-right font-medium">Amount</th>
-                  <th className="px-4 py-3 text-left font-medium">GST Treatment</th>
-                  <th className="px-4 py-3 text-right font-medium">GST</th>
-                  <th className="px-4 py-3 text-center font-medium">Deductible</th>
-                  <th className="px-4 py-3 text-center font-medium">Status</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                <tr className="border-0">
+                  <th className={cn(th, "rounded-l-xl")}>Date</th>
+                  <th className={th}>Vendor / Payee</th>
+                  <th className={th}>Ledger</th>
+                  <th className={cn(th, "text-right")}>Amount</th>
+                  <th className={th}>GST Treatment</th>
+                  <th className={cn(th, "text-right")}>GST</th>
+                  <th className={cn(th, "text-center")}>Deductible</th>
+                  <th className={cn(th, "text-center")}>Status</th>
+                  <th className={cn(th, "rounded-r-xl text-right")}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {paginatedItems.map(exp => (
-                  <tr key={exp.id} className="border-b hover:bg-muted/20 cursor-pointer" onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}>
-                    <td className="px-4 py-3 text-muted-foreground">{fmtDate(exp.expenseDate)}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium">{exp.vendorName}</div>
-                      <div className="text-xs text-muted-foreground truncate max-w-[220px]">{exp.description}</div>
+                {paginatedItems.map((exp) => (
+                  <tr
+                    key={exp.id}
+                    className={cn(inventoryTrClass, "cursor-pointer last:border-0")}
+                    onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}
+                  >
+                    <td className="px-4 py-4 text-[#475569]">{fmtDate(exp.expenseDate)}</td>
+                    <td className="px-4 py-4">
+                      <div className="font-semibold text-[#111827]">{exp.vendorName}</div>
+                      <div className="mt-0.5 max-w-[220px] truncate text-xs text-[#6B7280]">{exp.description}</div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-4">
                       <Badge variant="outline" className="text-xs">{ledgerLabel(exp)}</Badge>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono">{fmtMoney(exp.currency, exp.amount)}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${GST_COLORS[exp.gstTreatment ?? "standard_rated"] ?? ""}`}>
+                    <td className="px-4 py-4 text-right font-mono text-[#111827]">{fmtMoney(exp.currency, exp.amount)}</td>
+                    <td className="px-4 py-4">
+                      <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${GST_COLORS[exp.gstTreatment ?? "standard_rated"] ?? ""}`}>
                         {GST_LABELS[exp.gstTreatment ?? "standard_rated"] ?? exp.gstTreatment}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-blue-600">
-                      {parseFloat(exp.gstAmount) > 0 ? fmtMoney(exp.currency, exp.gstAmount) : <span className="text-muted-foreground">—</span>}
+                    <td className="px-4 py-4 text-right font-mono text-[#2563EB]">
+                      {parseFloat(exp.gstAmount) > 0 ? fmtMoney(exp.currency, exp.gstAmount) : <span className="text-[#94A3B8]">—</span>}
                     </td>
-                    <td className="px-4 py-3 text-center">
+                    <td className="px-4 py-4 text-center">
                       {exp.isDeductible ? (
-                        <Badge className="bg-green-100 text-green-800 hover:bg-green-100 text-xs">
+                        <Badge className="bg-green-100 text-xs text-green-800 hover:bg-green-100">
                           {exp.deductiblePct === 100 ? "100%" : `${exp.deductiblePct}%`}
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="text-red-600 border-red-300 text-xs">Non-deductible</Badge>
+                        <Badge variant="outline" className="border-red-300 text-xs text-red-600">Non-deductible</Badge>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-center">
+                    <td className="px-4 py-4 text-center">
                       {exp.status === "confirmed" ? (
-                        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 text-xs">Confirmed</Badge>
+                        <Badge className="bg-emerald-100 text-xs text-emerald-800 hover:bg-emerald-100">Confirmed</Badge>
                       ) : (
-                        <Badge variant="outline" className="text-muted-foreground text-xs">Draft</Badge>
+                        <Badge variant="outline" className="text-xs text-[#64748B]">Draft</Badge>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex justify-end gap-1" onClick={e => e.stopPropagation()}>
-                        <Button size="icon" variant="ghost" className="h-7 w-7" title="View" onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}>
-                          <Eye className="h-3.5 w-3.5" />
+                    <td className="px-4 py-4 text-right">
+                      <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                        <Button size="icon" variant="ghost" className="h-9 w-9 text-[#2B7BE8]" title="View" onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}>
+                          <Eye className="h-4 w-4" />
                         </Button>
                         {canManage && (
-                          <Button size="icon" variant="ghost" className="h-7 w-7" title="Edit" onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}>
-                            <Pencil className="h-3.5 w-3.5" />
+                          <Button size="icon" variant="ghost" className="h-9 w-9 text-[#2B7BE8]" title="Edit" onClick={() => setLocation(`/accounting/expenses/${exp.id}`)}>
+                            <Pencil className="h-4 w-4" />
                           </Button>
                         )}
                       </div>
@@ -316,10 +343,9 @@ export default function ExpensesList() {
                 ))}
               </tbody>
             </table>
-          )}
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </ManagementTableCard>
 
       <AlertDialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>

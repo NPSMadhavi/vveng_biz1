@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -497,7 +498,7 @@ export default function VoucherView() {
               <Input className="mt-1" type="date" value={paidDate} onChange={e => setPaidDate(e.target.value)} />
             </div>
             <div>
-              <Label>Bank Reference / UTR (optional)</Label>
+              <Label>Bank Reference / UTR <OptionalMark /></Label>
               <Input className="mt-1" placeholder="e.g. TXN123456" value={bankRef} onChange={e => setBankRef(e.target.value)} />
             </div>
           </div>

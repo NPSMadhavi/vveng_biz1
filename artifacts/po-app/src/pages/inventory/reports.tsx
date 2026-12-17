@@ -66,6 +66,11 @@ import {
 } from "lucide-react";
 import { useSalesPersons } from "@/hooks/use-sales-persons";
 import { collectBatchesFromItem, loadLocalItemBatches, mergeBatchMaps } from "@/lib/stock-item-batches";
+import {
+  InventoryPageHeader,
+  inventorySelectTriggerClass,
+  inventoryOutlineButtonClass,
+} from "./inventory-page-ui";
 
 type ReportId =
   | "stock_summary"
@@ -681,12 +686,10 @@ ${styles}
   return (
     <div className="space-y-6 pb-8">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Stock Reports</h1>
-      </div>
+      <InventoryPageHeader title="Stock Reports" />
 
       {/* Filters */}
-      <section className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-[#E8EDF5] bg-white p-5 shadow-sm">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <FilterField label="From Date">
             <SyncBridgeDatePicker
@@ -718,7 +721,7 @@ ${styles}
 
           <FilterField label="Warehouse">
             <Select value={filters.warehouseId} onValueChange={(v) => setFilters((f) => ({ ...f, warehouseId: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white">
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}>
                 <SelectValue placeholder="All Warehouses" />
               </SelectTrigger>
               <SelectContent>
@@ -732,7 +735,7 @@ ${styles}
 
           <FilterField label="Category">
             <Select value={filters.category} onValueChange={(v) => setFilters((f) => ({ ...f, category: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All Categories" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All Categories" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Categories</SelectItem>
                 {categories.map((c) => (
@@ -744,7 +747,7 @@ ${styles}
 
           <FilterField label="Item">
             <Select value={filters.itemId} onValueChange={(v) => setFilters((f) => ({ ...f, itemId: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All Items" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All Items" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Items</SelectItem>
                 {activeItems.map((i) => (
@@ -758,7 +761,7 @@ ${styles}
 
           <FilterField label="Sales Person">
             <Select value={filters.salesPerson} onValueChange={(v) => setFilters((f) => ({ ...f, salesPerson: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All Sales Persons" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All Sales Persons" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Sales Persons</SelectItem>
                 {salesPersons.map((sp) => (
@@ -770,7 +773,7 @@ ${styles}
 
           <FilterField label="Batch No.">
             <Select value={filters.batchNo} onValueChange={(v) => setFilters((f) => ({ ...f, batchNo: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All Batches" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All Batches" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Batches</SelectItem>
                 {batchOptions.map((b) => (
@@ -782,7 +785,7 @@ ${styles}
 
           <FilterField label="Expiry Status">
             <Select value={filters.expiryStatus} onValueChange={(v) => setFilters((f) => ({ ...f, expiryStatus: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="fresh">Fresh</SelectItem>
@@ -794,7 +797,7 @@ ${styles}
 
           <FilterField label="Stock Status">
             <Select value={filters.stockStatus} onValueChange={(v) => setFilters((f) => ({ ...f, stockStatus: v }))}>
-              <SelectTrigger className="h-10 w-full bg-white"><SelectValue placeholder="All" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass + " w-full"}><SelectValue placeholder="All" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="in_stock">In Stock</SelectItem>
@@ -816,9 +819,9 @@ ${styles}
       </section>
 
       {/* All Stock Reports */}
-      <section className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-[#E8EDF5] bg-white p-5 shadow-sm">
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-[#111827]">All Stock Reports</h2>
+          <h2 className="text-base font-semibold text-[#0F172A]">All Stock Reports</h2>
           <div className="inline-flex rounded-lg border border-[#E5E7EB] p-0.5">
             <button
               type="button"
@@ -935,14 +938,14 @@ ${styles}
                   </Select>
                 </div>
               )}
-              <Button type="button" variant="outline" className="gap-2" onClick={handlePrint}>
-                <Printer className="h-4 w-4" /> Print
+              <Button type="button" variant="outline" className={inventoryOutlineButtonClass} onClick={handlePrint}>
+                <Printer className="h-4 w-4 text-[#2563EB]" /> Print
               </Button>
-              <Button type="button" variant="outline" className="gap-2 border-[#FECACA] text-[#DC2626]" onClick={exportPdf}>
-                <FileText className="h-4 w-4" /> PDF
+              <Button type="button" variant="outline" className={inventoryOutlineButtonClass} onClick={exportPdf}>
+                <FileText className="h-4 w-4 text-[#2563EB]" /> PDF
               </Button>
-              <Button type="button" className="gap-2 bg-[#16A34A] hover:bg-[#15803D]" onClick={exportExcel}>
-                <FileSpreadsheet className="h-4 w-4" /> Excel
+              <Button type="button" variant="outline" className={inventoryOutlineButtonClass} onClick={exportExcel}>
+                <FileSpreadsheet className="h-4 w-4 text-[#2563EB]" /> Excel
               </Button>
             </div>
           </div>
@@ -1006,7 +1009,7 @@ function FilterField({
 }) {
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <Label className="text-xs font-medium text-[#6B7280]">{label}</Label>
+      <Label className="text-[17px] font-semibold text-[#334155]">{label}</Label>
       {children}
     </div>
   );
@@ -1122,19 +1125,22 @@ async function buildReportData(
       if (!item && !st && !led) continue;
 
       const opening = Number(led?.opening) || 0;
-      // Purchase = purchases − purchase returns; Sales = sales + sales returns
-      const purchase = Number(led?.received) || 0;
       const sales = Number(led?.issued) || 0;
       const adjust =
         (Number(led?.adjustedIn) || 0) -
         (Number(led?.adjustedOut) || 0) +
         (Number(led?.transferredIn) || 0) -
         (Number(led?.transferredOut) || 0);
-      // Prefer API closing (accounts for return direction); fall back to O+P−S+A
-      const closingRaw = led?.closing != null
-        ? Number(led.closing)
-        : opening + purchase - sales + adjust;
+      // Closing always follows warehouse_stock — same source Tax Invoice checks.
+      const warehouseClosing = st != null ? Number(st.quantity) || 0 : null;
+      const closingRaw = warehouseClosing != null
+        ? warehouseClosing
+        : (led?.closing != null
+          ? Number(led.closing)
+          : opening + (Number(led?.received) || 0) - sales + adjust);
       const closing = Math.round(closingRaw * 1000) / 1000;
+      // Purchase Qty derived from live closing so report never shows double of invoice stock.
+      const purchase = Math.round((closing - opening + sales - adjust) * 1000) / 1000;
       const unitCost = Number(st?.unitPrice ?? item?.unitPrice ?? 0) || 0;
 
       if (

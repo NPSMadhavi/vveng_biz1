@@ -481,8 +481,17 @@ export function CustomerSupervisorsField({ customerId, value, onChange }: Props)
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleSaveDraft}>
-              {editIndex !== null ? "Save Changes" : "Add Supervisor"}
+            <Button
+              type="button"
+              onClick={handleSaveDraft}
+              className="h-10 rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={{
+                backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                backgroundColor: "#2B7BE8",
+                borderColor: "transparent",
+              }}
+            >
+              {editIndex !== null ? "Save" : "Save"}
             </Button>
           </DialogFooter>
         </DialogContent>

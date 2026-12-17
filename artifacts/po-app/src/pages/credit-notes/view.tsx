@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "wouter";
 import { useDocNav } from "@/lib/doc-nav";
@@ -6,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
-import { FileMinus, Edit, ArrowLeft, Printer, Ban, Lock } from "lucide-react";
+import { FileMinus, Edit, ArrowLeft, Eye, Ban, Lock } from "lucide-react";
 import { useState } from "react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
@@ -104,9 +105,9 @@ export default function CreditNoteView() {
         </div>
         <div className="flex gap-2 flex-wrap">
           <Button variant="outline" className="gap-2" onClick={() => setShowPreview(true)}>
-            <Printer className="h-4 w-4" />PDF Preview
+            <Eye className="h-4 w-4" />Preview
           </Button>
-          {(doc.status === "draft") && (
+          {doc.status !== "void" && (
             <Button variant="outline" className="gap-2" onClick={() => setLocation(`/credit-notes/${id}/edit`)}>
               <Edit className="h-4 w-4" />Edit
             </Button>
@@ -147,10 +148,10 @@ export default function CreditNoteView() {
           <CardHeader><CardTitle className="text-sm text-gray-600">Credit Note Details</CardTitle></CardHeader>
           <CardContent>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-              <dt className="text-gray-500">Issue Date</dt><dd className="font-medium">{fmtDate(doc.issueDate)}</dd>
-              {doc.refInvNumber && <><dt className="text-gray-500">Ref Invoice</dt><dd className="font-mono font-medium text-gray-900">{doc.refInvNumber}</dd></>}
+              <dt className="text-gray-500">Credit Note Date</dt><dd className="font-medium">{fmtDate(doc.issueDate)}</dd>
+              {doc.refInvNumber && <><dt className="text-gray-500">Tax Invoice Ref No.</dt><dd className="font-mono font-medium text-gray-900">{doc.refInvNumber}</dd></>}
+              {(doc as any).invoiceIssueDate && <><dt className="text-gray-500">Invoice Date</dt><dd className="font-medium">{fmtDate((doc as any).invoiceIssueDate)}</dd></>}
               <dt className="text-gray-500">Currency</dt><dd className="font-medium">{doc.currency}</dd>
-              <dt className="text-gray-500">GST Rate</dt><dd className="font-medium">{Number(doc.taxRate).toFixed(1)}%</dd>
               {doc.paymentTerms && <><dt className="text-gray-500">Payment Terms</dt><dd className="font-medium">{doc.paymentTerms}</dd></>}
               <dt className="text-gray-500">Created By</dt><dd className="font-medium">{doc.createdByUsername || "—"}</dd>
             </dl>
@@ -245,7 +246,7 @@ export default function CreditNoteView() {
           <div className="space-y-3 py-2">
             <p className="text-sm text-gray-600">Are you sure you want to void <strong>{doc.cnNumber}</strong>? This cannot be undone.</p>
             <div className="space-y-1.5">
-              <Label>Reason (optional)</Label>
+              <Label>Reason <OptionalMark /></Label>
               <Textarea value={voidReason} onChange={e => setVoidReason(e.target.value)} placeholder="Reason for voiding…" rows={3} />
             </div>
           </div>
@@ -275,7 +276,7 @@ export default function CreditNoteView() {
             currency: (doc as any).currency || "SGD",
             totalAmount: Number((doc as any).totalAmount) || 0,
           }}
-          onEdit={doc.status === "draft" ? () => setLocation(`/credit-notes/${id}/edit`) : undefined}
+          onEdit={doc.status !== "void" ? () => setLocation(`/credit-notes/${id}/edit`) : undefined}
           askMarkSentOnClose
           markSentUrl={`/api/credit-notes/${id}/mark-sent`}
           onEmailSent={async (recipients) => {

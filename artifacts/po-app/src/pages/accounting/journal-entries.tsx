@@ -4,7 +4,6 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -12,11 +11,22 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { Plus, Search, Eye, Trash2, BookOpen } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { cn, fmtDate } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { ClosedYearBanner, usePeriodReadOnly, useWorkingYearBounds } from "@/components/financial-year-controls";
 import { isoInBounds } from "@/lib/date-range";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctThClass,
+  acctToolbarClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
 
 interface JournalEntry {
   id: number;
@@ -137,87 +147,95 @@ export default function JournalEntriesList() {
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+    <div className="space-y-5 animate-in fade-in duration-300 pb-20">
       <ClosedYearBanner />
-      <div className="flex items-start justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Journal Entries</h1>
-        </div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Journal Entries</h1>
         {!readOnly && (
-          <Button className="gap-2" onClick={() => setLocation("/accounting/journal-entries/new")}>
+          <Button
+            className="h-10 gap-2 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+            style={{
+              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+              backgroundColor: "#2B7BE8",
+              borderColor: "transparent",
+            }}
+            onClick={() => setLocation("/accounting/journal-entries/new")}
+          >
             <Plus className="h-4 w-4" /> New Journal Entry
           </Button>
         )}
       </div>
 
-      {/* Filters */}
-      <Card>
-        <CardContent className="pt-4 pb-4">
-          <div className="flex flex-wrap gap-3 items-center">
-            <div className="relative flex-1 min-w-48">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search description…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                className="pl-9"
-              />
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        <div className={acctToolbarClass}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2.5">
+            <div className="relative min-w-[220px] flex-1 max-w-md space-y-1">
+              <label className={acctFilterLabelClass}>Search</label>
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <Input
+                  placeholder="Search description…"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  className={cn(acctInputClass, "pl-10")}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">From</span>
-              <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="w-38" />
+            <div className="space-y-1">
+              <label className={acctFilterLabelClass}>From</label>
+              <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">To</span>
-              <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="w-38" />
+            <div className="space-y-1">
+              <label className={acctFilterLabelClass}>To</label>
+              <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
             </div>
             {(fromDate || toDate || search) && (
-              <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setFromDate(""); setToDate(""); }}>
+              <Button variant="ghost" className="h-10 text-[14px]" onClick={() => { setSearch(""); setFromDate(""); setToDate(""); }}>
                 Clear
               </Button>
             )}
           </div>
-        </CardContent>
-      </Card>
+        </div>
 
-      {/* Table */}
-      <Card className="overflow-hidden">
         {isLoading ? (
-          <div className="divide-y">
-            {[1,2,3,4,5].map(i => (
-              <div key={i} className="h-14 animate-pulse bg-muted/30 mx-6 my-2 rounded" />
-            ))}
-          </div>
+          <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
         ) : filtered.length === 0 ? (
-          <div className="text-center py-16 text-muted-foreground">
+          <p className="py-16 text-center text-sm text-[#6B7280]">
             {entries.length === 0
               ? "No journal entries yet. Create your first manual entry."
               : "No entries match your filter."}
-          </div>
+          </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50 border-b text-xs text-muted-foreground uppercase">
-                <tr>
-                  <th className="px-4 py-3 text-left w-20">ID</th>
-                  <th className="px-4 py-3 text-left w-32">Date</th>
-                  <th className="px-4 py-3 text-left">Description</th>
-                  <th className="px-4 py-3 text-left w-28">Type</th>
-                  <th className="px-4 py-3 text-left w-24">Status</th>
-                  <th className="px-4 py-3 text-right w-28">Actions</th>
+          <ManagementTableContainer>
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-0">
+                  {["ID", "Date", "Description", "Type", "Status", "Actions"].map((label, index, arr) => (
+                    <th
+                      key={label}
+                      className={acctThClass({
+                        first: index === 0,
+                        last: index === arr.length - 1,
+                        align: label === "Actions" ? "right" : "left",
+                        className: label === "ID" ? "w-24" : label === "Actions" ? "w-28" : undefined,
+                      })}
+                    >
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody>
                 {paginatedItems.map(entry => (
-                  <tr key={entry.id} className="hover:bg-muted/20 transition-colors">
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                  <tr key={entry.id} className={acctTrClass}>
+                    <td className="px-4 py-2.5 text-left text-sm text-[#475569]">
                       JE-{String(entry.id).padStart(4, "0")}
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">{fmtDate(normalizeEntryDate(entry.entryDate))}</td>
-                    <td className="px-4 py-3 font-medium max-w-xs truncate">{entry.description}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-2.5 text-left text-sm text-[#475569]">{fmtDate(normalizeEntryDate(entry.entryDate))}</td>
+                    <td className="max-w-xs truncate px-4 py-2.5 text-left text-sm text-[#475569]">{entry.description}</td>
+                    <td className="px-4 py-2.5 text-left text-sm text-[#475569]">
                       {entry.refType === "manual" || !entry.refType
-                        ? <Badge variant="secondary" className="text-xs">Manual</Badge>
+                        ? <Badge variant="secondary" className="text-[11px] font-medium">Manual</Badge>
                         : (
                           <button
                             type="button"
@@ -225,7 +243,7 @@ export default function JournalEntriesList() {
                             onClick={() => entry.sourcePath && setLocation(entry.sourcePath)}
                             disabled={!entry.sourcePath}
                           >
-                            <Badge className="text-xs bg-violet-100 text-violet-700 hover:bg-violet-100">
+                            <Badge className="bg-violet-100 text-[11px] font-medium text-violet-700 hover:bg-violet-100">
                               {entry.refType === "vendor_invoice" ? "Vendor Invoice"
                                 : entry.refType === "vendor_payment" ? "Vendor Payment"
                                 : entry.refType === "invoice" ? "Invoice"
@@ -235,16 +253,16 @@ export default function JournalEntriesList() {
                         )
                       }
                     </td>
-                    <td className="px-4 py-3">
-                      <Badge variant="outline" className="text-xs border-emerald-300 text-emerald-700 bg-emerald-50">
+                    <td className="px-4 py-2.5 text-left text-sm text-[#475569]">
+                      <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-[11px] font-medium text-emerald-700">
                         {entry.status}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-2.5">
                       <div className="flex items-center justify-end gap-1">
                         <Button
                           variant="ghost" size="sm"
-                          className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                          className="h-7 w-7 p-0 text-[#64748B] hover:text-[#0F172A]"
                           title="View entry"
                           onClick={() => setLocation(`/accounting/journal-entries/${entry.id}`)}
                         >
@@ -253,7 +271,7 @@ export default function JournalEntriesList() {
                         {canManage && !readOnly && entry.refType === "manual" && (
                           <Button
                             variant="ghost" size="sm"
-                            className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                            className="h-7 w-7 p-0 text-[#64748B] hover:text-destructive"
                             title="Delete entry"
                             onClick={() => setDeleteId(entry.id)}
                           >
@@ -266,10 +284,9 @@ export default function JournalEntriesList() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ManagementTableContainer>
         )}
-        <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </Card>
+      </ManagementTableCard>
 
       <AlertDialog open={deleteId !== null} onOpenChange={open => { if (!open) setDeleteId(null); }}>
         <AlertDialogContent>

@@ -34,7 +34,6 @@ import { fmtDate } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -43,7 +42,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useSalesPersons } from "@/hooks/use-sales-persons";
-import { Trash2, UserPlus, ShieldAlert, Edit, Building2, ArrowLeft, Plus, ChevronDown } from "lucide-react";
+import { Trash2, UserPlus, ShieldAlert, Edit, Building2, Plus, ChevronDown } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,10 +56,37 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryThClass,
+  inventoryTrClass,
+} from "@/pages/inventory/inventory-page-ui";
+
+const adminFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+const adminInputClass =
+  "h-11 rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25";
+const adminModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
+const adminCancelBtnClass =
+  "h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[17px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
 
 export interface CompanyAccessEntry {
   companyId: number;
@@ -600,29 +626,19 @@ export default function Admin() {
   if (mode === "create" || mode === "edit") {
     return (
       <div className="space-y-6 animate-in fade-in duration-300 pb-10">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <button
-              type="button"
-              onClick={backToList}
-              className="mb-2 inline-flex items-center gap-1.5 text-sm text-[#6B7280] hover:text-[#111827]"
-            >
-              <ArrowLeft className="h-4 w-4" /> Back to users
-            </button>
-            <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">
-              {mode === "create" ? "Add User" : "Edit User"}
-            </h1>
-          </div>
-        </div>
+        <ManagementPageHeader
+          title={mode === "create" ? "Add User" : "Edit User"}
+          onBack={backToList}
+        />
 
         <Card
           key={mode === "create" ? "add-user-form" : `edit-user-${editingUser?.id ?? "x"}`}
-          className="p-6 space-y-6 border-[#E5E7EB] shadow-sm"
+          className="space-y-6 rounded-xl border border-[#E8EEF5] bg-white p-6 shadow-sm"
         >
           {/* Hidden decoys removed — they primed Chrome password/history UI */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="user-email">Email</Label>
+              <Label htmlFor="user-email" className={adminFieldLabelClass}>Email</Label>
               <Input
                 id="user-email"
                 type="text"
@@ -631,17 +647,18 @@ export default function Admin() {
                 value={form.username}
                 onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
                 autoFocus
+                className={adminInputClass}
               />
             </div>
 
             <div className="space-y-1.5" ref={salesPersonBoxRef}>
-              <Label htmlFor="user-sales-person">Sales Person</Label>
+              <Label htmlFor="user-sales-person" className={adminFieldLabelClass}>Sales Person</Label>
               <button
                 id="user-sales-person"
                 type="button"
                 aria-label="Sales Person"
                 aria-expanded={salesPersonOpen}
-                className="flex h-10 w-full items-center justify-between rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 text-left text-sm outline-none focus:ring-1 focus:ring-ring"
+                className={cn(adminInputClass, "flex w-full items-center justify-between text-left outline-none focus-visible:ring-[#3B82F6]/25")}
                 onClick={() => setSalesPersonOpen((open) => !open)}
               >
                 <span className={form.salesPersonName ? "truncate text-[#111827]" : "truncate text-[#6B7280]"}>
@@ -697,7 +714,7 @@ export default function Admin() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="user-password">
+              <Label htmlFor="user-password" className={adminFieldLabelClass}>
                 Password {mode === "edit" && <span className="text-muted-foreground font-normal">(leave blank to keep)</span>}
               </Label>
               <Input
@@ -706,12 +723,12 @@ export default function Admin() {
                 placeholder={mode === "edit" ? "••••••••" : "Min 6 characters"}
                 value={form.password}
                 onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                className="[-webkit-text-security:disc]"
+                className={cn(adminInputClass, "[-webkit-text-security:disc]")}
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label>Role</Label>
+              <Label className={adminFieldLabelClass}>Role</Label>
               <Select
                 value={roleSelectValue(form)}
                 onValueChange={(v) => {
@@ -738,7 +755,7 @@ export default function Admin() {
                   }));
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger className={cn(adminInputClass, "focus:ring-0")}>
                   <SelectValue placeholder="Select role" />
                 </SelectTrigger>
                 <SelectContent className="max-h-[14rem]">
@@ -795,11 +812,17 @@ export default function Admin() {
             </p>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t">
-            <Button type="button" variant="outline" onClick={backToList} disabled={saving}>
+          <div className="flex justify-end gap-2 border-t border-[#EEF2F7] pt-4">
+            <Button type="button" variant="outline" onClick={backToList} disabled={saving} className={adminCancelBtnClass}>
               Cancel
             </Button>
-            <Button type="button" onClick={onSave} disabled={saving} className="bg-[#2563EB] hover:bg-[#1D4ED8]">
+            <Button
+              type="button"
+              onClick={onSave}
+              disabled={saving}
+              className={cn(inventoryCreateButtonClass, "px-5")}
+              style={inventoryCreateButtonStyle}
+            >
               {saving ? "Saving…" : mode === "create" ? "Create User" : "Save Changes"}
             </Button>
           </div>
@@ -811,32 +834,61 @@ export default function Admin() {
             if (!open) setForm((f) => ({ ...f, showCreateRole: false, newRoleName: "" }));
           }}
         >
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Create New Role</DialogTitle>
-            </DialogHeader>
-            <Input
-              autoFocus
-              value={form.newRoleName}
-              onChange={(e) => setForm((f) => ({ ...f, newRoleName: e.target.value }))}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handleCreateRole();
-                }
-              }}
-              placeholder="Enter role name"
-            />
-            <DialogFooter>
+          <DialogContent className={cn(adminModalShellClass, "sm:max-w-md")}>
+            <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+              <div
+                className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                aria-hidden
+              />
+              <DialogHeader className="relative space-y-0 text-left">
+                <div className="flex items-start gap-3 pr-10">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                    <Plus className="h-5 w-5" strokeWidth={2.1} />
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      Create New Role
+                    </DialogTitle>
+                    <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                      Add a custom role for user permissions
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+            </div>
+            <div className="space-y-1.5 px-6 py-5">
+              <Label className={adminFieldLabelClass}>Role Name</Label>
+              <Input
+                autoFocus
+                value={form.newRoleName}
+                onChange={(e) => setForm((f) => ({ ...f, newRoleName: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleCreateRole();
+                  }
+                }}
+                placeholder="Enter role name"
+                className={adminInputClass}
+              />
+            </div>
+            <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
               <Button
                 type="button"
                 variant="outline"
                 disabled={creatingRole}
+                className={adminCancelBtnClass}
                 onClick={() => setForm((f) => ({ ...f, showCreateRole: false, newRoleName: "" }))}
               >
                 Cancel
               </Button>
-              <Button type="button" disabled={creatingRole} onClick={() => void handleCreateRole()}>
+              <Button
+                type="button"
+                disabled={creatingRole}
+                className={cn(inventoryCreateButtonClass, "px-5")}
+                style={inventoryCreateButtonStyle}
+                onClick={() => void handleCreateRole()}
+              >
                 {creatingRole ? "Creating…" : "Create & Select"}
               </Button>
             </DialogFooter>
@@ -847,59 +899,62 @@ export default function Admin() {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">User Management</h1>
-        </div>
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-8">
+      <ManagementPageHeader
+        title="User Management"
+        action={
+          canCreate ? (
+            <Button
+              className={cn("gap-2", inventoryCreateButtonClass)}
+              style={inventoryCreateButtonStyle}
+              onClick={openCreate}
+            >
+              <UserPlus className="h-4 w-4" />
+              Add User
+            </Button>
+          ) : undefined
+        }
+      />
 
-        {canCreate && (
-          <Button className="gap-2 bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={openCreate}>
-            <UserPlus className="h-4 w-4" />
-            Add User
-          </Button>
-        )}
-      </div>
-
-      <Card>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b">
-              <tr>
-                <th className="px-6 py-4 font-medium">Email</th>
-                <th className="px-6 py-4 font-medium">Role</th>
-                <th className="px-6 py-4 font-medium">Company & Module Access</th>
-                <th className="px-6 py-4 font-medium">Created</th>
-                <th className="px-6 py-4 font-medium text-right">Actions</th>
+          <table className="w-full border-collapse text-sm text-left">
+            <thead>
+              <tr className="border-0">
+                <th className={cn(inventoryThClass, "rounded-l-xl")}>Email</th>
+                <th className={inventoryThClass}>Role</th>
+                <th className={inventoryThClass}>Company & Module Access</th>
+                <th className={inventoryThClass}>Created</th>
+                <th className={cn(inventoryThClass, "rounded-r-xl text-right")}>Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody>
               {isLoading ? (
                 Array.from({ length: 3 }).map((_, i) => (
-                  <tr key={i}>
-                    <td className="px-6 py-4"><Skeleton className="h-4 w-32" /></td>
-                    <td className="px-6 py-4"><Skeleton className="h-6 w-16" /></td>
-                    <td className="px-6 py-4"><Skeleton className="h-4 w-48" /></td>
-                    <td className="px-6 py-4"><Skeleton className="h-4 w-24" /></td>
-                    <td className="px-6 py-4 text-right"><Skeleton className="h-8 w-16 ml-auto" /></td>
+                  <tr key={i} className={inventoryTrClass}>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-32" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-6 w-16" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-48" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-24" /></td>
+                    <td className="px-4 py-3.5 text-right"><Skeleton className="h-8 w-16 ml-auto" /></td>
                   </tr>
                 ))
               ) : !users || users.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">No users found.</td>
+                  <td colSpan={5} className="px-4 py-12 text-center text-[#6B7280]">No users found.</td>
                 </tr>
               ) : (
                 paginatedUsers.map((u: User) => (
-                  <tr key={u.id} className="hover:bg-muted/50 transition-colors">
-                    <td className="px-6 py-4 font-medium">
+                  <tr key={u.id} className={inventoryTrClass}>
+                    <td className="px-4 py-3.5 font-medium text-[#111827]">
                       <div className="flex items-center gap-2">
                         {u.username}
                         {u.id === currentUser?.id && (
-                          <span className="text-xs text-muted-foreground font-normal">(You)</span>
+                          <span className="text-xs text-[#6B7280] font-normal">(You)</span>
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-3.5">
                       <Badge
                         variant={u.role === "admin" ? "default" : u.role === "external" ? "outline" : "secondary"}
                         className={
@@ -921,9 +976,9 @@ export default function Admin() {
                                 : "User"}
                       </Badge>
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-3.5">
                       {u.role === "admin" ? (
-                        <span className="text-xs text-muted-foreground">All companies & modules</span>
+                        <span className="text-xs text-[#6B7280]">All companies & modules</span>
                       ) : (
                         <div className="space-y-1.5">
                           {u.companies && u.companies.length > 0 ? (
@@ -935,12 +990,12 @@ export default function Admin() {
                                 </Badge>
                                 <div className="flex flex-wrap gap-1">
                                   {(Array.isArray((c as any).modules) ? ((c as any).modules as string[]) : []).slice(0, 6).map((mod) => (
-                                    <span key={mod} className="text-xs bg-muted rounded px-1 py-0.5 text-muted-foreground">
+                                    <span key={mod} className="text-xs bg-[#F1F5F9] rounded px-1 py-0.5 text-[#64748B]">
                                       {MODULE_LABELS[mod as AppModule] ?? mod}
                                     </span>
                                   ))}
                                   {((c as any).modules as string[] ?? []).length > 6 && (
-                                    <span className="text-xs text-muted-foreground">
+                                    <span className="text-xs text-[#6B7280]">
                                       +{((c as any).modules as string[]).length - 6} more
                                     </span>
                                   )}
@@ -948,22 +1003,22 @@ export default function Admin() {
                               </div>
                             ))
                           ) : (
-                            <span className="text-muted-foreground text-xs">No access assigned</span>
+                            <span className="text-[#6B7280] text-xs">No access assigned</span>
                           )}
                         </div>
                       )}
                     </td>
-                    <td className="px-6 py-4 text-muted-foreground">{fmtDate(u.createdAt)}</td>
-                    <td className="px-6 py-4 text-right">
+                    <td className="px-4 py-3.5 text-[#64748B]">{fmtDate(u.createdAt)}</td>
+                    <td className="px-4 py-3.5 text-right">
                       <div className="flex justify-end gap-2">
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="hover:bg-muted"
+                          className="hover:bg-[#F8FAFC]"
                           onClick={() => openEdit(u)}
                           disabled={!canEdit}
                         >
-                          <Edit className="h-4 w-4" />
+                          <Edit className="h-4 w-4 text-[#2B7BE8]" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -981,9 +1036,8 @@ export default function Admin() {
               )}
             </tbody>
           </table>
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
         </div>
-      </Card>
+      </ManagementTableCard>
 
       <AlertDialog open={deleteId != null} onOpenChange={(open) => { if (!open) setDeleteId(null); }}>
         <AlertDialogContent>

@@ -9,7 +9,6 @@ export default function PayrollProcessPage() {
   return (
     <FormPageShell
       title="Process Payroll"
-      description="Run payroll for the selected period."
       backHref="/payroll"
     >
       <ProcessPayrollForm onSuccess={goBack} onCancel={goBack} />

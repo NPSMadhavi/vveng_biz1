@@ -1,4 +1,4 @@
-import { useState, useRef, KeyboardEvent, useCallback, useEffect } from "react";
+import { useState, useRef, KeyboardEvent, useCallback, useEffect, type ReactNode } from "react";
 import { Mail, Send, Loader2, Paperclip, X, Sparkles, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
 
 export interface EmailDocInfo {
   docType: string;
@@ -38,6 +39,7 @@ interface EmailSendDialogProps {
   pdfFilenames?: string[];
   triggerSize?: "default" | "sm" | "lg" | "icon";
   triggerLabel?: string;
+  triggerClassName?: string;
   onSuccess?: (recipients: string[]) => void;
   poId?: number;
   docInfo?: EmailDocInfo;
@@ -48,6 +50,16 @@ interface EmailSendDialogProps {
   timesheetAckToken?: string;
   /** Disable the Email trigger (e.g. waiting for approval token). */
   triggerDisabled?: boolean;
+  /** Optional custom dialog title (e.g. "Email 1 of 2: ..."). */
+  dialogTitle?: ReactNode;
+  /** Optional banner rendered at the top of the dialog body (e.g. multi-recipient queue). */
+  headerBanner?: ReactNode;
+  /** Optional left-side footer action (e.g. "Skip & finish"). */
+  footerLeft?: ReactNode;
+  /** Optional custom Send button label (e.g. "Send 2 PDFs"). */
+  sendButtonLabel?: string;
+  /** When true, keep the dialog open after a successful send (used by multi-party queue). */
+  keepOpenOnSuccess?: boolean;
 }
 
 interface EmailContact {
@@ -92,6 +104,29 @@ async function trackEmails(emails: string[]) {
   } catch { }
 }
 
+function composeEmailDraft(info: EmailDocInfo): { subject: string; body: string } {
+  const plain = (value: unknown) => String(value || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const docType = plain(info.docType) || "Document";
+  const customerName = plain(info.customerName) || "Sir/Madam";
+  const companyName = plain(info.companyName) || "our company";
+  const docNumber = plain(info.docNumber);
+  const desc = (info.items || [])
+    .map((item) => plain(item.description))
+    .find((text) => text && !/^(PQ|PO|INV|QT|SO|CN|DN|PI|VPI|DO|GRN)[\w-]*$/i.test(text));
+  const topic = desc ? desc.split(" ").filter(Boolean).slice(0, 3).join(" ") : docType.replace(/s$/i, "");
+  const amount = Number(info.totalAmount);
+  const payable = Number.isFinite(amount) && amount > 0 ? ` for ${plain(info.currency) || "SGD"} ${amount.toFixed(2)}` : "";
+  return {
+    subject: `${docType} for ${topic} | ${companyName}`,
+    body: [
+      `Dear ${customerName},`,
+      `Please find attached ${docType} ${docNumber}${payable}.`,
+      "Please do not hesitate to contact us if you have any questions.",
+      `Best regards,\n${companyName}`,
+    ].join("\n\n"),
+  };
+}
+
 function fallbackDocInfo(defaultSubject: string, filenames: string[]): EmailDocInfo {
   const [left = "Document", company = "Company"] = defaultSubject.split("|").map(s => s.trim());
   const forMatch = left.match(/^(.*?)\s+for\s+(.+)$/i);
@@ -119,6 +154,7 @@ export function EmailSendDialog({
   pdfFilenames,
   triggerSize = "default",
   triggerLabel,
+  triggerClassName,
   onSuccess,
   poId,
   docInfo,
@@ -127,6 +163,11 @@ export function EmailSendDialog({
   hideTrigger = false,
   timesheetAckToken,
   triggerDisabled = false,
+  dialogTitle,
+  headerBanner,
+  footerLeft,
+  sendButtonLabel,
+  keepOpenOnSuccess = false,
 }: EmailSendDialogProps) {
   const { toast } = useToast();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -142,8 +183,8 @@ export function EmailSendDialog({
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState(defaultBody);
   const [sending, setSending] = useState(false);
+  const [launched, setLaunched] = useState(false);
   const [sendingLabel, setSendingLabel] = useState("Sending…");
-  const [generating, setGenerating] = useState(false);
   const [suggestions, setSuggestions] = useState<EmailContact[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
@@ -270,29 +311,33 @@ export function EmailSendDialog({
 
   const removeRecipient = (email: string) => setRecipients(prev => prev.filter(e => e !== email));
 
-  const handleGenerateAI = async () => {
+  const handleGenerateAI = () => {
     const payload = docInfo ?? fallbackDocInfo(defaultSubject, autoFilenames);
-    setGenerating(true);
-    try {
-      const res = await fetch("/api/ai/generate-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Generation failed");
-      }
-      const data = await res.json();
-      if (data.subject) setSubject(data.subject);
-      if (data.body) setBody(data.body);
-      toast({ title: "Email generated", description: "Subject and message generated by AI. Feel free to edit." });
-    } catch (err: any) {
-      toast({ title: "AI generation failed", description: err.message, variant: "destructive" });
-    } finally {
-      setGenerating(false);
-    }
+    const draft = composeEmailDraft(payload);
+    setSubject(draft.subject);
+    setBody(draft.body);
+    toast({ title: "Email generated", description: "Subject and message are ready. You can edit them before sending." });
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    void fetch("/api/ai/generate-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!data?.subject && !data?.body) return;
+        setSubject((current) => (current === draft.subject && data.subject ? data.subject : current));
+        setBody((current) => (current === draft.body && data.body ? data.body : current));
+      })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(timer));
   };
 
   const handleSend = async () => {
@@ -308,6 +353,13 @@ export function EmailSendDialog({
     }
 
     setSending(true);
+    setLaunched(true);
+    const closeTimer = !keepOpenOnSuccess
+      ? window.setTimeout(() => {
+          setOpen(false);
+          setLaunched(false);
+        }, 2500)
+      : undefined;
     setSendingLabel(generateAttachments ? "Generating PDFs…" : "Sending…");
     try {
       let pdfBase64 = "";
@@ -355,8 +407,9 @@ export function EmailSendDialog({
       await trackEmails(finalRecipients);
       toast({ title: "Email sent", description: `Email sent to ${finalRecipients.join(", ")}.` });
       await onSuccess?.(finalRecipients);
-      setOpen(false);
     } catch (err: any) {
+      if (closeTimer) window.clearTimeout(closeTimer);
+      setLaunched(false);
       toast({ title: "Failed to send", description: err.message || "Email could not be sent.", variant: "destructive" });
     } finally {
       setSending(false);
@@ -367,26 +420,47 @@ export function EmailSendDialog({
     <Dialog open={open} onOpenChange={handleOpen}>
       {!hideTrigger && (
         <DialogTrigger asChild>
-          <Button variant="outline" size={triggerSize as any} className="gap-2" disabled={triggerDisabled}>
+          <Button
+            variant="outline"
+            size={triggerSize as any}
+            className={cn("gap-2", triggerClassName)}
+            disabled={triggerDisabled}
+          >
             <Mail className="h-4 w-4" />
             {triggerLabel ?? (triggerSize === "sm" ? "Email" : "Send Email")}
           </Button>
         </DialogTrigger>
       )}
       <DialogContent
-        className="w-[calc(100vw-2rem)] max-w-3xl sm:max-w-3xl max-h-[min(90vh,820px)] flex flex-col gap-3 overflow-hidden p-5 sm:p-6"
+        className="w-[calc(100vw-2rem)] max-w-3xl sm:max-w-3xl max-h-[min(90vh,820px)] flex flex-col overflow-visible rounded-[22px] border border-[#E2E8F0] bg-white p-0 shadow-[0_24px_60px_rgba(15,23,42,0.18)] [&>button]:right-5 [&>button]:top-5 [&>button]:flex [&>button]:h-9 [&>button]:w-9 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:text-[#334155] [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]"
         onPointerDownOutside={e => { if (sending) e.preventDefault(); }}
         onEscapeKeyDown={e => { if (sending) e.preventDefault(); }}
       >
-        <DialogHeader className="shrink-0 pr-6">
-          <DialogTitle>Send Document via Email</DialogTitle>
-          <DialogDescription>
-            {autoFilenames.length > 1
-              ? `${autoFilenames.length} generated PDFs will be attached to this email.`
-              : "The generated PDF will be automatically attached to this email."}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto space-y-4 py-1 pr-1">
+        <div className="relative shrink-0 overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-4 pt-5">
+          <div
+            className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+            aria-hidden
+          />
+          <DialogHeader className="relative space-y-0 text-left">
+            <div className="flex items-start gap-3 pr-10">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                <Mail className="h-5 w-5" strokeWidth={2.1} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <DialogTitle className="text-[21px] font-bold tracking-tight text-[#0F172A]">
+                  {dialogTitle ?? "Send Document via Email"}
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                  {autoFilenames.length > 1
+                    ? `${autoFilenames.length} generated PDFs will be attached to this email.`
+                    : "The generated PDF will be automatically attached to this email."}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto space-y-4 px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {headerBanner}
           <div className="space-y-1.5">
             <Label>To</Label>
             <div className="relative">
@@ -434,7 +508,6 @@ export function EmailSendDialog({
                 </div>
               )}
             </div>
-            <p className="text-xs text-muted-foreground">Press Enter, Tab, comma or semicolon to add multiple recipients.</p>
           </div>
 
           <div className="space-y-1.5">
@@ -446,13 +519,9 @@ export function EmailSendDialog({
                 size="sm"
                 className="h-7 gap-1.5 text-xs text-primary hover:text-primary/80"
                 onClick={handleGenerateAI}
-                disabled={generating || sending}
+                disabled={sending}
               >
-                {generating ? (
-                  <><Loader2 className="h-3.5 w-3.5 animate-spin" />Generating…</>
-                ) : (
-                  <><Sparkles className="h-3.5 w-3.5" />Generate with AI</>
-                )}
+                <Sparkles className="h-3.5 w-3.5" />Generate with AI
               </Button>
             </div>
             <Input id="email-subject" value={subject} onChange={e => setSubject(e.target.value)} />
@@ -461,7 +530,6 @@ export function EmailSendDialog({
           <div className="space-y-1.5">
             <Label htmlFor="email-body">Message</Label>
             <Textarea id="email-body" rows={6} value={body} onChange={e => setBody(e.target.value)} className="resize-y min-h-[120px] max-h-[220px] font-mono text-sm" />
-            <p className="text-xs text-muted-foreground">Plain text email — sent without HTML formatting.</p>
           </div>
 
           {/* Attachments */}
@@ -515,7 +583,7 @@ export function EmailSendDialog({
             </div>
           </div>
         </div>
-        <DialogFooter className="shrink-0 flex-col sm:flex-col items-stretch gap-2 pt-2 border-t">
+        <DialogFooter className="shrink-0 flex-col sm:flex-col items-stretch gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-3">
           {sending && (
             <p className="text-xs text-muted-foreground text-center">
               {autoFilenames.length > 1
@@ -523,11 +591,27 @@ export function EmailSendDialog({
                 : "Please wait while the email is sent."}
             </p>
           )}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)} disabled={sending}>Cancel</Button>
-            <Button onClick={handleSend} disabled={sending || generating} className="gap-2">
-              {sending ? <><Loader2 className="h-4 w-4 animate-spin" />{sendingLabel}</> : <><Send className="h-4 w-4" />Send Email</>}
+          <div className="flex items-center justify-between gap-3">
+            <div>{footerLeft}</div>
+            <div className="flex justify-end gap-3">
+            <Button
+              variant="outline"
+              onClick={() => setOpen(false)}
+              disabled={sending || launched}
+              className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[15px] font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+            >
+              Cancel
             </Button>
+            <Button
+              onClick={handleSend}
+              disabled={sending || launched}
+              className="h-10 gap-2 overflow-visible rounded-xl px-6 text-[15px] font-semibold text-white hover:opacity-95 disabled:opacity-100"
+              style={{ background: "linear-gradient(135deg, #0D2E6E 0%, #1B64E0 100%)", boxShadow: "0 4px 14px rgba(13, 46, 110, 0.28)" }}
+            >
+              <Send className={cn("h-4 w-4 transition-all duration-[2400ms] ease-in-out", launched && "-translate-y-[420px] translate-x-[420px] scale-150 text-[#1B64E0]")} />
+              {sending ? sendingLabel : (sendButtonLabel ?? "Send Email")}
+            </Button>
+            </div>
           </div>
         </DialogFooter>
       </DialogContent>

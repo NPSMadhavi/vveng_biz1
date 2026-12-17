@@ -18,7 +18,7 @@ export type Ir8aAttentionRow = {
   issue: string;
 };
 
-const YEARS = [2024, 2025, 2026, 2027, 2028];
+const YEARS = [2024, 2025, 2026, 2027, 2028, 2029];
 
 function GenerateStepper() {
   const steps = [
@@ -161,12 +161,9 @@ export function Ir8aGenerateDialog({
                   </p>
                 </div>
               </div>
-              <div className="mt-5 flex flex-wrap gap-2">
+              <div className="mt-5 flex justify-end">
                 <Button type="button" className="h-10 gap-2 bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={onView}>
                   <Eye className="h-4 w-4" /> View IR8A
-                </Button>
-                <Button type="button" variant="outline" className="h-10 gap-2 border-[#2563EB] bg-white text-[#2563EB] hover:bg-[#EFF6FF]" onClick={onDownload}>
-                  <Download className="h-4 w-4" /> Download PDF
                 </Button>
               </div>
             </div>

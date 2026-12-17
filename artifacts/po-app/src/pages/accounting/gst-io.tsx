@@ -2,12 +2,24 @@ import { useEffect, useState, useMemo } from "react";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, Download, Info, ListFilter } from "lucide-react";
+import { Loader2, Download, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
 import { ListPagination } from "@/components/list-pagination";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+  acctThClass,
+} from "@/pages/accounting/accounting-ui";
+
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -106,48 +118,45 @@ interface PeriodSelectorProps {
   focusYear: number;
   setFromDate: (v: string) => void; setToDate: (v: string) => void;
 }
-function PeriodSelector({ fromDate, toDate, focusYear, setFromDate, setToDate }: PeriodSelectorProps) {
-  const chipCls = (active: boolean) =>
-    `px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-      active ? "bg-primary text-primary-foreground border-primary" : "bg-background border-border text-muted-foreground hover:border-primary hover:text-foreground"
-    }`;
+function PeriodSelector({ fromDate, toDate, focusYear, setFromDate, setToDate, exportBtn }: PeriodSelectorProps & { exportBtn?: React.ReactNode }) {
   const isActive = (f: string, t: string) => fromDate === f && toDate === t;
 
   return (
-    <Card className="mb-6">
-      <CardContent className="pt-4 pb-4">
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="flex gap-3">
-            <div>
-              <label className="text-xs text-muted-foreground mb-1 block">From</label>
-              <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
-                className="border rounded-md px-3 py-1.5 text-sm bg-background" />
-            </div>
-            <div>
-              <label className="text-xs text-muted-foreground mb-1 block">To</label>
-              <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
-                className="border rounded-md px-3 py-1.5 text-sm bg-background" />
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {Array.from(new Set([focusYear, YEAR, YEAR - 1])).sort((a, b) => b - a).map(y => (
-              <button key={y} type="button"
-                className={chipCls(isActive(`${y}-01-01`, `${y}-12-31`))}
-                onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}>
-                FY {y}
-              </button>
-            ))}
-            {QUARTERS.map((q) => (
-              <button key={q.label} type="button"
-                className={chipCls(isActive(`${focusYear}${q.from}`, `${focusYear}${q.to}`))}
-                onClick={() => { setFromDate(`${focusYear}${q.from}`); setToDate(`${focusYear}${q.to}`); }}>
-                {q.label} {focusYear}
-              </button>
-            ))}
-          </div>
+    <ManagementTableCard>
+      <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+        <div className="space-y-1">
+          <Label className={acctFilterLabelClass}>From</Label>
+          <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
         </div>
-      </CardContent>
-    </Card>
+        <div className="space-y-1">
+          <Label className={acctFilterLabelClass}>To</Label>
+          <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pb-0.5">
+          {Array.from(new Set([focusYear, YEAR, YEAR - 1])).sort((a, b) => b - a).map(y => (
+            <button
+              key={y}
+              type="button"
+              className={isActive(`${y}-01-01`, `${y}-12-31`) ? acctPillActiveClass : acctPillIdleClass}
+              onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}
+            >
+              FY {y}
+            </button>
+          ))}
+          {QUARTERS.map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              className={isActive(`${focusYear}${q.from}`, `${focusYear}${q.to}`) ? acctPillActiveClass : acctPillIdleClass}
+              onClick={() => { setFromDate(`${focusYear}${q.from}`); setToDate(`${focusYear}${q.to}`); }}
+            >
+              {q.label} {focusYear}
+            </button>
+          ))}
+        </div>
+        {exportBtn && <div className="ml-auto flex items-end pb-0.5">{exportBtn}</div>}
+      </div>
+    </ManagementTableCard>
   );
 }
 
@@ -189,26 +198,13 @@ export default function GstIoListing() {
   const { page: inputPage, setPage: setInputPage, totalPages: inputTotalPages, paginatedItems: paginatedInputLines } = usePagination(data?.inputLines ?? []);
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">GST Input/Output Tax Listing</h1>
-        </div>
-        <Button
-          variant="outline"
-          disabled={!data}
-          onClick={() => data && downloadCsv(data, fromDate, toDate)}
-          className="gap-2 shrink-0"
-        >
-          <Download className="h-4 w-4" />
-          Export CSV
-        </Button>
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>GST Input/Output Tax Listing</h1>
       </div>
 
-      {/* Info */}
-      <div className="flex gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-sm text-blue-800 dark:text-blue-200">
-        <Info className="h-4 w-4 shrink-0 mt-0.5" />
+      <div className="flex gap-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-3 text-sm text-[#1E3A8A]">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
         <div>
           <strong>Tax codes:</strong> SR = Standard Rated (output) · ZR = Zero Rated (output) ·
           TX = Taxable Purchase (input, GST-registered local vendor) ·
@@ -216,56 +212,41 @@ export default function GstIoListing() {
         </div>
       </div>
 
-      {/* Period selector */}
-      <PeriodSelector fromDate={fromDate} toDate={toDate} focusYear={workingYear.active ? workingYear.year : YEAR} setFromDate={setFromDate} setToDate={setToDate} />
+      <PeriodSelector
+        fromDate={fromDate}
+        toDate={toDate}
+        focusYear={workingYear.active ? workingYear.year : YEAR}
+        setFromDate={setFromDate}
+        setToDate={setToDate}
+        exportBtn={(
+          <Button
+            variant="outline"
+            disabled={!data}
+            onClick={() => data && downloadCsv(data, fromDate, toDate)}
+            className={highlightBtnClass}
+          >
+            <Download className="h-4 w-4 text-[#2563EB]" />
+            Export CSV
+          </Button>
+        )}
+      />
 
-      {/* Summary cards */}
       {summary && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <Card>
-            <CardHeader className="pb-1 pt-4 px-4">
-              <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SR Taxable Sales</CardTitle>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              <div className="text-xl font-bold">SGD {fmt(summary.outputSR)}</div>
-              <div className="text-xs text-muted-foreground mt-0.5">
-                {data?.outputLines.filter(l => l.taxType === "SR").length ?? 0} invoices
+        <div className="overflow-hidden rounded-xl border border-[#E4E4E4] bg-white shadow-sm">
+          <div className="grid grid-cols-2 divide-x divide-[#E8EDF5] md:grid-cols-4">
+            {([
+              { label: "SR Taxable Sales", val: `SGD ${fmt(summary.outputSR)}`, sub: `${data?.outputLines.filter(l => l.taxType === "SR").length ?? 0} invoices`, cls: "text-[#111827]" },
+              { label: "Output GST (Box 6)", val: `SGD ${fmt(summary.outputSRGst)}`, sub: "GST collected from customers", cls: "text-[#15803D]" },
+              { label: "Input GST (Box 7)", val: `SGD ${fmt(summary.inputTXGst)}`, sub: "GST paid to vendors", cls: "text-[#B45309]" },
+              { label: "Net GST (Box 8)", val: `SGD ${fmt(Math.abs(summary.netGst))}`, sub: summary.netGst >= 0 ? "Payable to IRAS" : "Claimable from IRAS", cls: summary.netGst >= 0 ? "text-[#B91C1C]" : "text-[#15803D]" },
+            ] as const).map(s => (
+              <div key={s.label} className="px-5 py-4">
+                <p className="mb-1 text-[14px] font-semibold text-[#64748B]">{s.label}</p>
+                <p className={cn("text-[18px] font-semibold tabular-nums", s.cls)}>{s.val}</p>
+                <p className="mt-0.5 text-xs text-[#94A3B8]">{s.sub}</p>
               </div>
-            </CardContent>
-          </Card>
-          <Card className="border-green-200 dark:border-green-800">
-            <CardHeader className="pb-1 pt-4 px-4">
-              <CardTitle className="text-xs font-medium text-green-700 dark:text-green-300 uppercase tracking-wider">Output GST (Box 6)</CardTitle>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              <div className="text-xl font-bold text-green-700 dark:text-green-300">SGD {fmt(summary.outputSRGst)}</div>
-              <div className="text-xs text-muted-foreground mt-0.5">GST collected from customers</div>
-            </CardContent>
-          </Card>
-          <Card className="border-amber-200 dark:border-amber-800">
-            <CardHeader className="pb-1 pt-4 px-4">
-              <CardTitle className="text-xs font-medium text-amber-700 dark:text-amber-300 uppercase tracking-wider">Input GST (Box 7)</CardTitle>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              <div className="text-xl font-bold text-amber-700 dark:text-amber-300">SGD {fmt(summary.inputTXGst)}</div>
-              <div className="text-xs text-muted-foreground mt-0.5">GST paid to vendors</div>
-            </CardContent>
-          </Card>
-          <Card className={summary.netGst >= 0 ? "border-red-200 dark:border-red-800" : "border-green-200 dark:border-green-800"}>
-            <CardHeader className="pb-1 pt-4 px-4">
-              <CardTitle className={`text-xs font-medium uppercase tracking-wider ${summary.netGst >= 0 ? "text-red-700 dark:text-red-300" : "text-green-700 dark:text-green-300"}`}>
-                Net GST (Box 8)
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              <div className={`text-xl font-bold ${summary.netGst >= 0 ? "text-red-700 dark:text-red-300" : "text-green-700 dark:text-green-300"}`}>
-                SGD {fmt(Math.abs(summary.netGst))}
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5">
-                {summary.netGst >= 0 ? "Payable to IRAS" : "Claimable from IRAS"}
-              </div>
-            </CardContent>
-          </Card>
+            ))}
+          </div>
         </div>
       )}
 
@@ -284,19 +265,18 @@ export default function GstIoListing() {
 
       {/* Tabs + Tables */}
       {data && !isLoading && (
-        <Card>
-          {/* Tab bar */}
-          <div className="flex border-b px-6 pt-4 gap-1">
+        <ManagementTableCard>
+          <div className="flex gap-1 border-b border-[#E8EDF5] px-4 pt-3">
             {(["output", "input"] as const).map(tab => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
                 className={cn(
-                  "px-4 py-2 text-sm font-medium rounded-t-md border-b-2 -mb-px transition-colors",
+                  "rounded-t-xl px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors",
                   activeTab === tab
-                    ? "border-primary text-primary bg-primary/5"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
+                    ? "border-[#2563EB] text-[#1E3A8A] bg-[#EFF6FF]"
+                    : "border-transparent text-[#64748B] hover:text-[#1E3A8A]"
                 )}
               >
                 {tab === "output"
@@ -306,20 +286,24 @@ export default function GstIoListing() {
             ))}
           </div>
 
-          {/* Output Tax table */}
           {activeTab === "output" && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Date</th>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Invoice No.</th>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Customer</th>
-                    <th className="text-center px-3 py-2.5 font-medium text-muted-foreground">Type</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Taxable Amt</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">GST Amt</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Total</th>
-                    <th className="text-left px-3 py-2.5 font-medium text-muted-foreground">Status</th>
+              <table className="w-full border-collapse text-[15px]">
+                <thead>
+                  <tr className="border-0">
+                    {["Date", "Invoice No.", "Customer", "Type", "Taxable Amt", "GST Amt", "Total", "Status"].map((label, i, arr) => (
+                      <th
+                        key={label}
+                        className={acctThClass({
+                          align: ["Taxable Amt", "GST Amt", "Total"].includes(label) ? "right" : label === "Type" ? "left" : "left",
+                          first: i === 0,
+                          last: i === arr.length - 1,
+                          className: label === "Type" ? "text-center" : undefined,
+                        })}
+                      >
+                        {label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -356,20 +340,24 @@ export default function GstIoListing() {
             </div>
           )}
 
-          {/* Input Tax table */}
           {activeTab === "input" && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Date</th>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">PI No.</th>
-                    <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Vendor</th>
-                    <th className="text-center px-3 py-2.5 font-medium text-muted-foreground">Type</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Taxable Amt</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">GST Amt</th>
-                    <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Total</th>
-                    <th className="text-left px-3 py-2.5 font-medium text-muted-foreground">Curr.</th>
+              <table className="w-full border-collapse text-[15px]">
+                <thead>
+                  <tr className="border-0">
+                    {["Date", "PI No.", "Vendor", "Type", "Taxable Amt", "GST Amt", "Total", "Curr."].map((label, i, arr) => (
+                      <th
+                        key={label}
+                        className={acctThClass({
+                          align: ["Taxable Amt", "GST Amt", "Total"].includes(label) ? "right" : "left",
+                          first: i === 0,
+                          last: i === arr.length - 1,
+                          className: label === "Type" ? "text-center" : undefined,
+                        })}
+                      >
+                        {label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -405,7 +393,7 @@ export default function GstIoListing() {
               <ListPagination page={inputPage} totalPages={inputTotalPages} onPageChange={setInputPage} />
             </div>
           )}
-        </Card>
+        </ManagementTableCard>
       )}
     </div>
   );

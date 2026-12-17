@@ -11,20 +11,32 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FileInput, Plus, ArrowUpRight, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { Plus, ArrowUpRight, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { cn, fmtDate } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { useBulkPartyEmail } from "@/hooks/use-bulk-party-email";
 import { BulkEmailBar, BulkSelectHeader, BulkSelectCell, ListBulkEmailDialog, fetchDocJson } from "@/components/bulk-email-bar";
 import { generateVendorInvoice_PDF } from "@/lib/pdf";
 import { formatCurrency as formatCurrencySafe } from "@/lib/currencies";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+
+const createButtonStyle = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+} as const;
 
 function statusBadge(status: string) {
   switch (status) {
     case "paid": return <Badge className="bg-emerald-600 hover:bg-emerald-700">Paid</Badge>;
     case "partial": return <Badge className="bg-amber-500 hover:bg-amber-600 text-white">Partial</Badge>;
+    case "draft": return <Badge variant="secondary">Draft</Badge>;
     default: return <Badge variant="outline" className="text-orange-600 border-orange-300">Pending</Badge>;
   }
 }
@@ -134,73 +146,74 @@ export default function VendorInvoiceList() {
 
   const currentYear = Math.max(new Date().getFullYear(), workingYear.year);
 
+  const filterPill = (active: boolean) =>
+    cn(
+      "inline-flex items-center gap-1 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+      active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+        : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+    );
+
+  const thClass = (isLast = false) =>
+    cn(
+      "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+      isLast && "rounded-r-xl",
+    );
+
   return (
     <div className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Vendor Invoices</h1>
-        </div>
-        <Button onClick={() => setLocation("/vendor-invoices/new")} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Create Vendor Invoice 
-        </Button>
-      </div>
+      <ManagementPageHeader
+        title="Vendor Invoices"
+        action={
+          <Button
+            onClick={() => setLocation("/vendor-invoices/new")}
+            className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+            style={createButtonStyle}
+          >
+            <Plus className="mr-2 h-4 w-4" /> Create Vendor Invoice
+          </Button>
+        }
+      />
 
       {/* Filter bar */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
-          <button
-            onClick={() => setFilterMode("all")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode === "all" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-          >
-            {workingYear.active ? workingYear.label : "All Time"}
-          </button>
-          {QUARTERS.map((q, i) => {
-            const key = q.label.toLowerCase() as FilterMode;
-            return (
-              <button
-                key={key}
-                onClick={() => setFilterMode(key)}
-                className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode === key ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {q.label}
-              </button>
-            );
-          })}
-          <button
-            onClick={() => setFilterMode("custom")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors flex items-center gap-1 ${filterMode === "custom" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-          >
-            <Calendar className="h-3.5 w-3.5" />
-            Custom
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setFilterMode("all")} className={filterPill(filterMode === "all")}>
+          {workingYear.active ? workingYear.label : "All Time"}
+        </button>
+        {QUARTERS.map((q) => {
+          const key = q.label.toLowerCase() as FilterMode;
+          return (
+            <button key={key} type="button" onClick={() => setFilterMode(key)} className={filterPill(filterMode === key)}>
+              {q.label}
+            </button>
+          );
+        })}
+        <button type="button" onClick={() => setFilterMode("custom")} className={filterPill(filterMode === "custom")}>
+          <Calendar className="h-3.5 w-3.5" /> Custom
+        </button>
 
-        {/* Year stepper (shown for quarter modes) */}
         {filterMode !== "all" && filterMode !== "custom" && (
-          <div className="flex items-center gap-1 border rounded-lg px-2 py-1.5 bg-background text-sm">
-            <button onClick={() => setFilterYear(y => y - 1)} className="text-muted-foreground hover:text-foreground p-0.5">
+          <div className="flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-sm">
+            <button type="button" onClick={() => setFilterYear((y) => y - 1)} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A]">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="font-medium w-12 text-center">{filterYear}</span>
-            <button onClick={() => setFilterYear(y => y + 1)} disabled={filterYear >= currentYear} className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-30">
+            <span className="w-12 text-center font-semibold text-[#1E3A8A]">{filterYear}</span>
+            <button type="button" onClick={() => setFilterYear((y) => y + 1)} disabled={filterYear >= currentYear} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A] disabled:opacity-30">
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        {/* Custom date range inputs */}
         {filterMode === "custom" && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} className="h-9 w-36 text-sm" />
-            <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} className="h-9 w-36 text-sm" />
+            <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
+            <span className="text-sm text-[#64748B]">to</span>
+            <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
           </div>
         )}
 
         {filterMode !== "all" && (
-          <span className="text-xs text-muted-foreground ml-1">
+          <span className="ml-1 text-xs text-[#64748B]">
             {filteredByDate.length} invoice{filteredByDate.length !== 1 ? "s" : ""}
             {filterMode !== "custom" ? ` in ${filterMode.toUpperCase()} ${filterYear}` : ""}
           </span>
@@ -294,63 +307,66 @@ export default function VendorInvoiceList() {
         partyNames={bulk.partyNames}
         onPartyChange={bulk.onPartyChange}
         selectedCount={bulk.selectedDocs.length}
+          partyCount={bulk.partyGroups.length}
+        selectedPartyName={bulk.partyGroups.length === 1 ? bulk.partyGroups[0].partyName : undefined}
+        selectedDocs={bulk.selectedDocs}
+        itemNoun="vendor invoices"
+        onClear={() => bulk.setSelectedIds(new Set())}
         onSend={() => bulk.setEmailOpen(true)}
       />
 
-      <Card>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
         {isLoading ? (
-          <div className="p-6 space-y-3">
-            {[1, 2, 3].map(i => <Skeleton key={i} className="h-12 w-full" />)}
+          <div className="space-y-3 p-6">
+            {[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center">
-            <FileInput className="h-10 w-10 text-muted-foreground mb-4" />
-            <p className="font-medium text-muted-foreground">
-              {pis.length === 0 ? "No vendor invoices yet" : "No invoices match your filters"}
-            </p>
-            <p className="text-sm text-muted-foreground mt-1">
-              {pis.length === 0 ? "Record a vendor PI to start tracking payments" : "Try adjusting the date range or search"}
-            </p>
-          </div>
+          <ManagementEmptyState
+            title={pis.length === 0 ? "No vendor invoices yet" : "No invoices match your filters"}
+            description={pis.length === 0 ? "Record a vendor PI to start tracking payments" : "Try adjusting the date range or search"}
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-y">
-                <tr>
+          <ManagementTableContainer>
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-0 hover:bg-transparent">
                   <BulkSelectHeader allSelected={allSelected} someSelected={someSelected} disabled={sendable.length === 0} onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)} label="Select all vendor invoices" />
-                  <th className="px-4 py-3 font-medium">Vendor PI #</th>
-                  <th className="px-4 py-3 font-medium">Vendor</th>
-                  <th className="px-4 py-3 font-medium">Linked PO(s)</th>
-                  <th className="px-4 py-3 font-medium">PI Date</th>
-                  <th className="px-4 py-3 font-medium text-right">PI Amount</th>
-                  <th className="px-4 py-3 font-medium text-right">Paid</th>
-                  <th className="px-4 py-3 font-medium text-right">Balance</th>
-                  <th className="px-4 py-3 font-medium">Payment Plan</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium"></th>
+                  <th className={thClass()}>Vendor PI #</th>
+                  <th className={thClass()}>Vendor</th>
+                  <th className={thClass()}>Linked PO(s)</th>
+                  <th className={thClass()}>PI Date</th>
+                  <th className={cn(thClass(), "text-right")}>PI Amount</th>
+                  <th className={cn(thClass(), "text-right")}>Paid</th>
+                  <th className={cn(thClass(), "text-right")}>Balance</th>
+                  <th className={thClass()}>Payment Plan</th>
+                  <th className={thClass()}>Status</th>
+                  <th className={thClass(true)}></th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody>
                 {paginatedItems.map((pi: any) => (
                   <tr
                     key={pi.id}
-                    className="bg-card hover:bg-muted/30 transition-colors cursor-pointer"
+                    className="cursor-pointer border-b border-[#E8EDF5] hover:bg-[#F8FAFC]"
                     onClick={() => setLocation(`/vendor-invoices/${pi.id}`)}
                   >
                     <BulkSelectCell checked={bulk.selectedIds.has(pi.id)} disabled={!bulk.isSendable(pi)} onToggle={(checked) => bulk.toggleRow(pi.id, checked)} label={`Select ${pi.piNumber}`} />
-                    <td className="px-4 py-3 font-medium font-mono">{pi.piNumber}</td>
-                    <td className="px-4 py-3">{pi.vendorName}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{pi.poNumbers || "—"}</td>
-                    <td className="px-4 py-3 font-medium">{pi.piDate ? fmtDate(pi.piDate) : "—"}</td>
-                    <td className="px-4 py-3 text-right font-medium">{fmt(pi.totalAmount, pi.currency)}</td>
-                    <td className="px-4 py-3 text-right text-emerald-600">{fmt(pi.paidAmount, pi.currency)}</td>
-                    <td className="px-4 py-3 text-right font-medium text-orange-600">{fmt(pi.balance, pi.currency)}</td>
-                    <td className="px-4 py-3 text-xs"><div>{pi.plannedPaymentDate ? `Planned: ${fmtDate(pi.plannedPaymentDate)}` : "Not planned"}</div><div className="text-muted-foreground">Due: {pi.dueDate ? fmtDate(pi.dueDate) : "—"}</div></td>
-                    <td className="px-4 py-3">{statusBadge(pi.status)}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5 font-mono font-medium">{pi.piNumber}</td>
+                    <td className="px-4 py-3.5">{pi.vendorName}</td>
+                    <td className="px-4 py-3.5 text-muted-foreground">{pi.poNumbers || "—"}</td>
+                    <td className="px-4 py-3.5 font-medium">{pi.piDate ? fmtDate(pi.piDate) : "—"}</td>
+                    <td className="px-4 py-3.5 text-right font-medium">{fmt(pi.totalAmount, pi.currency)}</td>
+                    <td className="px-4 py-3.5 text-right text-emerald-600">{fmt(pi.paidAmount, pi.currency)}</td>
+                    <td className="px-4 py-3.5 text-right font-medium text-orange-600">{fmt(pi.balance, pi.currency)}</td>
+                    <td className="px-4 py-3.5 text-xs">
+                      <div>{pi.plannedPaymentDate ? `Planned: ${fmtDate(pi.plannedPaymentDate)}` : "Not planned"}</div>
+                      <div className="text-muted-foreground">Due: {pi.dueDate ? fmtDate(pi.dueDate) : "—"}</div>
+                    </td>
+                    <td className="px-4 py-3.5">{statusBadge(pi.status)}</td>
+                    <td className="px-4 py-3.5">
                       <Button
                         variant="ghost" size="icon" className="h-7 w-7"
-                        onClick={e => { e.stopPropagation(); setLocation(`/vendor-invoices/${pi.id}`); }}
+                        onClick={(e) => { e.stopPropagation(); setLocation(`/vendor-invoices/${pi.id}`); }}
                       >
                         <ArrowUpRight className="h-4 w-4" />
                       </Button>
@@ -359,33 +375,34 @@ export default function VendorInvoiceList() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ManagementTableContainer>
         )}
-        <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </Card>
+      </ManagementTableCard>
 
       <ListBulkEmailDialog
         open={bulk.emailOpen}
         onOpenChange={bulk.setEmailOpen}
         companyName={companyName}
-        partyName={bulk.partyFilter !== "all" ? bulk.partyFilter : (bulk.selectedDocs[0]?.vendorName || "vendor")}
-        contactName={bulk.selectedDocs.find(d => d.vendorContact)?.vendorContact || "Sir/Madam"}
-        email={bulk.selectedDocs.map(d => d.vendorEmail || d.vendorContactEmail).find(Boolean) || ""}
+        partyLabel="Vendor"
         docLabel="Vendor Invoices"
-        numbers={bulk.selectedDocs.map(d => d.piNumber)}
-        generateAttachments={async () => {
-          const attachments: { filename: string; content: string }[] = [];
-          for (const doc of bulk.selectedDocs) {
-            const full = await fetchDocJson("vendor-invoices", doc.id).catch(() => doc);
-            const content = await generateVendorInvoice_PDF(full, selectedCompany, { returnBase64: true });
-            if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.piNumber}.`);
-            attachments.push({ filename: `${doc.piNumber}.pdf`, content });
-          }
-          return attachments;
-        }}
-        onSuccess={async () => {
-          bulk.setSelectedIds(new Set());
-        }}
+        partyGroups={bulk.partyGroups}
+        getGroupProps={(group) => ({
+          contactName: group.docs.find((d: any) => d.vendorContact)?.vendorContact || "Sir/Madam",
+          email: group.docs.map((d: any) => d.vendorEmail || d.vendorContactEmail).find(Boolean) || "",
+          numbers: group.docs.map((d: any) => d.piNumber),
+          generateAttachments: async () => {
+            const attachments: { filename: string; content: string }[] = [];
+            for (const doc of group.docs) {
+              const full = await fetchDocJson("vendor-invoices", doc.id).catch(() => doc);
+              const content = await generateVendorInvoice_PDF(full, selectedCompany, { returnBase64: true });
+              if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.piNumber}.`);
+              attachments.push({ filename: `${doc.piNumber}.pdf`, content });
+            }
+            return attachments;
+          },
+          onSuccess: async () => {},
+        })}
+        onAllDone={() => bulk.setSelectedIds(new Set())}
       />
     </div>
   );

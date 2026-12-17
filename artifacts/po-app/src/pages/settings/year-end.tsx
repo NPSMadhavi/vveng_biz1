@@ -11,6 +11,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useDateRangeOptional } from "@/contexts/date-range-context";
+import { cn } from "@/lib/utils";
+import { usePagination } from "@/hooks/use-pagination";
+import { ListPagination } from "@/components/list-pagination";
+import { ManagementPageHeader } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryThClass,
+  inventoryTrClass,
+} from "@/pages/inventory/inventory-page-ui";
 
 type Fy = {
   id: number;
@@ -142,6 +152,7 @@ export default function YearEndProcessPage() {
   const blockers = review.filter((item) => !item.ok);
   const allClear = !!active && active.status !== "closed" && blockers.length === 0 && !checklistQuery.isLoading;
   const lines: GlLine[] = (previewQuery.data?.glLines || []).filter((line: GlLine) => Math.abs(line.balance) > 0.005);
+  const { page, setPage, totalPages, paginatedItems } = usePagination(lines, 10);
   const currentSpan = active ? yearSpan(active.startDate, active.endDate) : "—";
   const nextSpan = nextBounds ? yearSpan(nextBounds.startDate, nextBounds.endDate) : "—";
 
@@ -202,9 +213,7 @@ export default function YearEndProcessPage() {
 
   return (
     <div className="space-y-5 pb-10" data-allow-when-closed>
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Financial Year Closing & Opening</h1>
-      </div>
+      <ManagementPageHeader title="Financial Year Closing & Opening" />
 
       {yearsQuery.isLoading ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -316,31 +325,36 @@ export default function YearEndProcessPage() {
                 Balance Sheet accounts will be carried forward to the next financial year as opening balances.
               </p>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full border-collapse text-sm">
                   <thead>
-                    <tr className="border-b text-left text-xs text-slate-500">
-                      <th className="py-2 pr-3 font-medium">Account</th>
-                      <th className="py-2 pr-3 font-medium">Type</th>
-                      <th className="py-2 pr-3 text-right font-medium">Closing Balance ({currentSpan})</th>
-                      <th className="py-2 text-right font-medium">Opening Balance ({nextSpan})</th>
+                    <tr className="border-0">
+                      <th className={cn(inventoryThClass, "rounded-l-xl text-[14px] whitespace-nowrap")}>Account</th>
+                      <th className={cn(inventoryThClass, "text-[14px] whitespace-nowrap")}>Type</th>
+                      <th className={cn(inventoryThClass, "text-right text-[14px] whitespace-nowrap")}>Closing Balance ({currentSpan})</th>
+                      <th className={cn(inventoryThClass, "rounded-r-xl text-right text-[14px] whitespace-nowrap")}>Opening Balance ({nextSpan})</th>
                     </tr>
                   </thead>
                   <tbody>
                     {lines.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-muted-foreground">No balance sheet balances to carry forward.</td>
+                        <td colSpan={4} className="px-4 py-6 text-center text-[#6B7280]">No balance sheet balances to carry forward.</td>
                       </tr>
-                    ) : lines.map((line) => (
-                      <tr key={`${line.accountCode}-${line.accountName}`} className="border-b last:border-0">
-                        <td className="py-2 pr-3">{line.accountCode} — {line.accountName}</td>
-                        <td className="py-2 pr-3 text-slate-500">{typeLabel(line)}</td>
-                        <td className="py-2 pr-3 text-right">{money(line.balance)}</td>
-                        <td className="py-2 text-right text-emerald-700">{money(line.balance)}</td>
+                    ) : paginatedItems.map((line) => (
+                      <tr key={`${line.accountCode}-${line.accountName}`} className={inventoryTrClass}>
+                        <td className="px-4 py-3.5 text-[#111827]">{line.accountCode} — {line.accountName}</td>
+                        <td className="px-4 py-3.5 text-[#64748B]">{typeLabel(line)}</td>
+                        <td className="px-4 py-3.5 text-right text-[#111827]">{money(line.balance)}</td>
+                        <td className="px-4 py-3.5 text-right text-emerald-700">{money(line.balance)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              {totalPages > 1 && (
+                <div className="mt-3">
+                  <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
+                </div>
+              )}
               <div className="mt-4 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 P&L accounts (Revenue, Expense) are not carried forward to opening balances. They are closed to Retained Earnings during the year end process.
@@ -362,7 +376,8 @@ export default function YearEndProcessPage() {
             </div>
             {!done && active.status !== "closed" && (
               <Button
-                className="bg-[#2563EB] hover:bg-[#1d4ed8]"
+                className={cn(inventoryCreateButtonClass, "px-5")}
+                style={inventoryCreateButtonStyle}
                 disabled={running || blockers.length > 0}
                 onClick={() => void closeAndCarryForward()}
               >

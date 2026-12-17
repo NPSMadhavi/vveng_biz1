@@ -4,11 +4,22 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Download, Loader2, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
 import { generateGstF7_PDF } from "@/lib/pdf";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
+
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
 
 interface F7Data {
   originalPeriod: { from: string | null; to: string | null };
@@ -60,65 +71,62 @@ interface QuarterPickerProps {
 
 function QuarterPicker({ label, years, year, setYear, quarter, setQuarter, useCustom, setUseCustom, customFrom, setCustomFrom, customTo, setCustomTo }: QuarterPickerProps) {
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">{label}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="border rounded-md px-3 py-1.5 text-sm bg-background"
-            value={year}
-            onChange={e => { setYear(Number(e.target.value)); setUseCustom(false); }}
-          >
-            {years.map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
-          <div className="flex gap-1.5">
+    <ManagementTableCard>
+      <div className="border-b border-[#E8EDF5] bg-[#E8F0FE] px-4 py-2.5">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">{label}</p>
+      </div>
+      <div className="space-y-3 px-4 py-3">
+        <div className="flex flex-nowrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Label className={acctFilterLabelClass}>Year</Label>
+            <select
+              className={cn(acctInputClass, "h-9 w-20 px-2")}
+              value={year}
+              onChange={e => { setYear(Number(e.target.value)); setUseCustom(false); }}
+            >
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <div className="flex flex-nowrap items-center gap-1.5">
             {QUARTERS.map((q, i) => (
               <button
                 key={i}
+                type="button"
                 onClick={() => { setQuarter(i); setUseCustom(false); }}
-                className={cn(
-                  "flex flex-col items-center px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors",
-                  !useCustom && quarter === i
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "hover:bg-muted border-border text-muted-foreground",
-                )}
+                className={cn(!useCustom && quarter === i ? acctPillActiveClass : acctPillIdleClass, "whitespace-nowrap px-2.5 py-1.5 text-xs")}
               >
-                <span className="font-bold">{q.label}</span>
-                <span className="text-[9px] opacity-70">{q.sublabel}</span>
+                {q.label}
+                <span className="font-normal opacity-70">{q.sublabel}</span>
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setUseCustom(true)}
+              className={useCustom ? acctPillActiveClass : acctPillIdleClass}
+            >
+              Custom
+            </button>
           </div>
-          <button
-            onClick={() => setUseCustom(true)}
-            className={cn(
-              "px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors",
-              useCustom ? "bg-primary text-primary-foreground border-primary" : "hover:bg-muted border-border text-muted-foreground",
-            )}
-          >
-            Custom
-          </button>
         </div>
         {useCustom && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-end gap-2.5">
             <div className="space-y-1">
-              <Label className="text-xs">From</Label>
-              <Input type="date" className="w-40 text-sm" value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
+              <Label className={acctFilterLabelClass}>From</Label>
+              <Input type="date" className={cn(acctInputClass, "w-40")} value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">To</Label>
-              <Input type="date" className="w-40 text-sm" value={customTo} onChange={e => setCustomTo(e.target.value)} />
+              <Label className={acctFilterLabelClass}>To</Label>
+              <Input type="date" className={cn(acctInputClass, "w-40")} value={customTo} onChange={e => setCustomTo(e.target.value)} />
             </div>
           </div>
         )}
         {!useCustom && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-[#64748B]">
             {fmtDateLong(`${year}${QUARTERS[quarter].from}`)} – {fmtDateLong(`${year}${QUARTERS[quarter].to}`)}
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </ManagementTableCard>
   );
 }
 
@@ -165,6 +173,7 @@ export default function GstF7Page() {
     },
     enabled,
     staleTime: 30_000,
+    placeholderData: (prev) => prev,
   });
 
   async function handleDownloadPDF() {
@@ -178,24 +187,19 @@ export default function GstF7Page() {
   }
 
   return (
-    <div className="space-y-6 pb-12">
-
-      {/* Header */}
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-border">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB]">GST F7 — Amended Return</h1>
-        </div>
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>GST F7 — Amended Return</h1>
         {data && (
-          <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading}>
-            {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+          <Button variant="outline" className={highlightBtnClass} onClick={handleDownloadPDF} disabled={pdfLoading}>
+            {pdfLoading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
             Download PDF
           </Button>
         )}
       </div>
 
-      {/* Info banner */}
-      <div className="flex items-start gap-3 p-3.5 bg-blue-50 border border-blue-100 rounded-lg text-sm text-blue-700">
-        <Info className="h-4 w-4 mt-0.5 shrink-0" />
+      <div className="flex items-start gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-3.5 text-sm text-[#1E3A8A]">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
         <p>Select the <strong>original period</strong> as it was submitted, and the <strong>amended period</strong> with the corrected data. The F7 shows the difference between what was originally reported and what should have been.</p>
       </div>
 
@@ -229,7 +233,7 @@ export default function GstF7Page() {
         <div className="space-y-6">
           {/* Company + period strip */}
           <div className="border rounded-lg overflow-hidden">
-            <div className="bg-[#1a365d] text-white px-5 py-3">
+            <div className="bg-[#1E3A8A] text-white px-5 py-3">
               <p className="text-[10px] tracking-widest uppercase opacity-70 mb-0.5">Inland Revenue Authority of Singapore</p>
               <p className="text-base font-bold tracking-wide">GST RETURN F7 — Disclosure of Errors / Omissions</p>
             </div>
@@ -271,7 +275,7 @@ export default function GstF7Page() {
                   ].map(({ section, boxes: sboxes }) => (
                     <Fragment key={section}>
                       <tr>
-                        <td colSpan={5} className="px-4 py-2.5 bg-[#1a365d] text-white text-xs font-bold uppercase tracking-wider">{section}</td>
+                        <td colSpan={5} className="px-4 py-2.5 bg-[#1E3A8A] text-white text-xs font-bold uppercase tracking-wider">{section}</td>
                       </tr>
                       {sboxes.map(n => {
                         const orig  = data.original?.[`box${n}`] ?? 0;
@@ -282,7 +286,7 @@ export default function GstF7Page() {
                         return (
                           <tr key={n} className={cn("border-b border-border", isB8 ? "bg-muted/30" : n % 2 === 0 ? "bg-background" : "bg-muted/10")}>
                             <td className="px-3 py-3 text-center">
-                              <span className={cn("inline-flex items-center justify-center w-7 h-7 rounded text-xs font-bold", isB8 ? "bg-[#1a365d] text-white" : "bg-[#1a365d]/10 text-[#1a365d]")}>{n}</span>
+                              <span className={cn("inline-flex items-center justify-center w-7 h-7 rounded text-xs font-bold", isB8 ? "bg-[#1E3A8A] text-white" : "bg-[#1E3A8A]/10 text-[#1E3A8A]")}>{n}</span>
                             </td>
                             <td className={cn("px-4 py-3", isB8 ? "font-bold" : "font-medium")}>{BOX_LABELS[n]}</td>
                             <td className="text-right px-4 py-3 font-mono text-sm tabular-nums text-muted-foreground">{fmtAmt(orig)}</td>
@@ -297,7 +301,7 @@ export default function GstF7Page() {
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="bg-[#1a365d] text-white">
+                  <tr className="bg-[#1E3A8A] text-white">
                     <td colSpan={4} className="px-4 py-3 text-xs font-bold uppercase tracking-wider opacity-70">Net Adjustment (Box 8 difference)</td>
                     <td className={cn("text-right px-4 py-3 font-mono text-base font-bold tabular-nums",
                       Math.abs(data.delta.box8 ?? 0) < 0.005 ? "text-white/40" : "text-white"

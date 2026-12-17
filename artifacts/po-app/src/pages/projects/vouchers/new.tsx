@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -347,7 +348,7 @@ export default function VoucherNew() {
           </div>
 
           <div className="bg-card border border-border rounded-xl p-5">
-            <Label>Notes (optional)</Label>
+            <Label>Notes <OptionalMark /></Label>
             <Textarea className="mt-1" rows={2} placeholder="Any additional notes..." value={form.notes} onChange={e => set("notes", e.target.value)} />
           </div>
 

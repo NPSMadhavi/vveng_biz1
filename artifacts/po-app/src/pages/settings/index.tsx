@@ -1,5 +1,5 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState, useEffect } from "react";
-import { useSearch } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LogOut, User, Shield, Percent, Save, Mail, CheckCircle2, XCircle, Wifi, Hash, Building2, FileText, Wrench, ToggleLeft, ToggleRight, AlertTriangle, Info, Plus, Trash2, Barcode, Bot } from "lucide-react";
+import { LogOut, User, Shield, Percent, Save, Mail, CheckCircle2, XCircle, Wifi, Hash, Building2, FileText, Wrench, ToggleLeft, ToggleRight, AlertTriangle, Info, Plus, Trash2, Barcode, Bot, Upload, FileSignature, ScrollText, Unlock, MapPin, Phone, Calendar, Zap, UploadCloud, RotateCcw, ChevronRight } from "lucide-react";
 import { AiAssistantSettings } from "@/pages/settings/ai-assistant-settings";
 import { Badge } from "@/components/ui/badge";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
@@ -17,12 +17,44 @@ import { Switch } from "@/components/ui/switch";
 import { useGetSettings, useUpdateSettings, getGetSettingsQueryKey, useListCompanies, getListCompaniesQueryKey, getGetMeQueryKey } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { useSearch } from "wouter";
+import { cn } from "@/lib/utils";
+import { ManagementPageHeader } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventorySelectTriggerClass,
+} from "@/pages/inventory/inventory-page-ui";
+
+const settingsFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+const settingsModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
+const settingsCancelBtnClass =
+  "h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[17px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
 
 type RunningNumberConfig = {
   prefix: string;
   counter: string;
   suffix: string;
 };
+
+function formatCountryLabel(country?: string | null) {
+  const raw = String(country || "").trim();
+  if (!raw) return "Singapore";
+  const compact = raw.replace(/\s+/g, " ");
+  if (/^(sg|singapore|sg singapore)$/i.test(compact)) return "Singapore";
+  if (/^(in|india)$/i.test(compact)) return "India";
+  if (/^(my|malaysia)$/i.test(compact)) return "Malaysia";
+  return compact.replace(/^sg\s+/i, "");
+}
 
 function formatFinancialYear(fy: { startDate?: string; endDate?: string } | null | undefined) {
   if (!fy?.startDate || !fy?.endDate) return "";
@@ -35,15 +67,8 @@ function formatFinancialYear(fy: { startDate?: string; endDate?: string } | null
       year: "numeric",
     });
   };
-  return `${fmt(fy.startDate)} – ${fmt(fy.endDate)}`;
+  return `${fmt(fy.startDate)} â€“ ${fmt(fy.endDate)}`;
 }
-
-/** This page's tabs (the address may name one: /settings?tab=email). Admin-only tabs are marked. */
-const SETTINGS_TABS: Array<{ value: string; adminOnly?: boolean }> = [
-  { value: "tax" }, { value: "running-numbers" }, { value: "email" }, { value: "companies", adminOnly: true },
-  { value: "documents" }, { value: "profile" }, { value: "account" }, { value: "maintenance", adminOnly: true },
-  { value: "ai-assistant" }, { value: "letters" },
-];
 
 export default function Settings() {
   const { user, logout, isAdmin, selectedCompany } = useAuth();
@@ -51,14 +76,17 @@ export default function Settings() {
   const queryClient = useQueryClient();
 
   // The open tab follows the address (/settings?tab=ai-assistant), so a link or the assistant
-  // ("open AI assistant settings") can open a tab directly. Admin-only tabs fall back to Tax.
+  // ("open AI assistant settings") can open a tab directly. Admin-only tabs fall back to Companies.
   const search = useSearch();
   const tabFromUrl = (() => {
-    const wanted = new URLSearchParams(search).get("tab");
+    const wantedRaw = new URLSearchParams(search).get("tab");
+    // Tax tab was moved into Companies (next to GST Registered).
+    const wanted = wantedRaw === "tax" ? "companies" : wantedRaw;
+    const SETTINGS_TABS = [{ value: "companies", adminOnly: true }, { value: "running-numbers", adminOnly: false }, { value: "currencies", adminOnly: true }, { value: "terms", adminOnly: true }, { value: "financial-years", adminOnly: true }, { value: "ai-assistant", adminOnly: true }, { value: "account", adminOnly: false }, { value: "letters", adminOnly: false }];
     const known = SETTINGS_TABS.find((t) => t.value === wanted);
     return known && (!known.adminOnly || isAdmin) ? known.value : null;
   })();
-  const [activeTab, setActiveTab] = useState<string>(tabFromUrl || "tax");
+  const [activeTab, setActiveTab] = useState<string>(tabFromUrl || (isAdmin ? "companies" : "running-numbers"));
   useEffect(() => {
     if (tabFromUrl) setActiveTab(tabFromUrl);
   }, [tabFromUrl]);
@@ -70,10 +98,12 @@ export default function Settings() {
   };
 
   const [gstInput, setGstInput] = useState<string>("");
-  const [gstEditing, setGstEditing] = useState(false);
-  const [gstPasswordOpen, setGstPasswordOpen] = useState(false);
+  const [gstUnlocked, setGstUnlocked] = useState(false);
+  const [gstPasswordMode, setGstPasswordMode] = useState<"unlock" | "save" | null>(null);
   const [gstPassword, setGstPassword] = useState("");
   const [gstSaving, setGstSaving] = useState(false);
+  const [gstUnlocking, setGstUnlocking] = useState(false);
+  const gstPasswordBusy = gstSaving || gstUnlocking;
 
   const [smtpHost, setSmtpHost] = useState("");
   const [smtpPort, setSmtpPort] = useState("587");
@@ -110,29 +140,46 @@ export default function Settings() {
     }));
   };
 
+  const resolveCompanyGstOn = (company: { id: number; gstRegistered?: boolean | null; gstRegNo?: string | null }) => {
+    if (companyGstOn[company.id] !== undefined) return companyGstOn[company.id];
+    if (typeof (company as any).gstRegistered === "boolean") return (company as any).gstRegistered;
+    return !!(company as any).gstRegNo;
+  };
+
+  const persistCompanyGst = async (
+    company: { id: number; name: string; address?: string | null; phone?: string | null; email?: string | null; registrationNo?: string | null; gstRegNo?: string | null; logoUrl?: string | null },
+    gstOn: boolean,
+  ) => {
+    const payload = {
+      name: getCompanyField(company.id, "name", company.name),
+      address: getCompanyField(company.id, "address", company.address || ""),
+      phone: getCompanyField(company.id, "phone", company.phone || ""),
+      email: getCompanyField(company.id, "email", company.email || ""),
+      registrationNo: getCompanyField(company.id, "registrationNo", company.registrationNo || ""),
+      gstRegistered: gstOn,
+      gstRegNo: gstOn ? getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || "") : "",
+      logoUrl: getCompanyField(company.id, "logoUrl", (company as any).logoUrl || ""),
+    };
+    const res = await fetch(`/api/companies/${company.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Failed to save");
+    // Keep local override in sync; after logout/login the server value is the source of truth.
+    setCompanyGstOn((prev) => ({ ...prev, [company.id]: gstOn }));
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: getListCompaniesQueryKey() }),
+      queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() }),
+      queryClient.invalidateQueries({ queryKey: ["report-company-data"] }),
+    ]);
+  };
+
   const handleSaveCompany = async (company: { id: number; name: string; address?: string | null; phone?: string | null; email?: string | null; registrationNo?: string | null }) => {
     setSavingCompany(company.id);
     try {
-      const payload = {
-        name: getCompanyField(company.id, "name", company.name),
-        address: getCompanyField(company.id, "address", company.address || ""),
-        phone: getCompanyField(company.id, "phone", company.phone || ""),
-        email: getCompanyField(company.id, "email", company.email || ""),
-        registrationNo: getCompanyField(company.id, "registrationNo", company.registrationNo || ""),
-        gstRegistered: companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo),
-        gstRegNo: getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || ""),
-        logoUrl: getCompanyField(company.id, "logoUrl", (company as any).logoUrl || ""),
-      };
-      const res = await fetch(`/api/companies/${company.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error("Failed to save");
-      queryClient.invalidateQueries({ queryKey: getListCompaniesQueryKey() });
-      queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
-      queryClient.invalidateQueries({ queryKey: ["report-company-data"] });
+      await persistCompanyGst(company as any, resolveCompanyGstOn(company as any));
       toast({ title: "Saved", description: "Company info updated successfully." });
     } catch {
       toast({ title: "Error", description: "Failed to update company info.", variant: "destructive" });
@@ -207,6 +254,7 @@ export default function Settings() {
   const [rnPO, setRnPO] = useState<RunningNumberConfig>({ prefix: "PO", counter: "0", suffix: "" });
   const [rnPQ, setRnPQ] = useState<RunningNumberConfig>({ prefix: "PQ", counter: "0", suffix: "" });
   const [rnQT, setRnQT] = useState<RunningNumberConfig>({ prefix: "QT", counter: "0", suffix: "" });
+  const [rnSO, setRnSO] = useState<RunningNumberConfig>({ prefix: "SO", counter: "0", suffix: "" });
   const [rnINV, setRnINV] = useState<RunningNumberConfig>({ prefix: "INV", counter: "0", suffix: "" });
   const [rnDO, setRnDO] = useState<RunningNumberConfig>({ prefix: "DO", counter: "0", suffix: "" });
   const [rnGRN, setRnGRN] = useState<RunningNumberConfig>({ prefix: "GRN", counter: "0", suffix: "" });
@@ -283,7 +331,7 @@ export default function Settings() {
   });
 
   useEffect(() => {
-    if (settings && !gstEditing) {
+    if (settings && !gstUnlocked) {
       setGstInput(String(settings.gstRate));
     }
     if (settings && !smtpEditing) {
@@ -296,6 +344,7 @@ export default function Settings() {
       setRnPO({ prefix: (settings as any).poPrefix ?? "PO", counter: String((settings as any).poCounter ?? 0), suffix: (settings as any).poSuffix ?? "" });
       setRnPQ({ prefix: (settings as any).pqPrefix ?? "PQ", counter: String((settings as any).pqCounter ?? 0), suffix: (settings as any).pqSuffix ?? "" });
       setRnQT({ prefix: (settings as any).qtPrefix ?? "QT", counter: String((settings as any).qtCounter ?? 0), suffix: (settings as any).qtSuffix ?? "" });
+      setRnSO({ prefix: (settings as any).soPrefix ?? "SO", counter: String((settings as any).soCounter ?? 0), suffix: (settings as any).soSuffix ?? "" });
       setRnINV({ prefix: (settings as any).invPrefix ?? "INV", counter: String((settings as any).invCounter ?? 0), suffix: (settings as any).invSuffix ?? "" });
       setRnDO({ prefix: (settings as any).doPrefix ?? "DO", counter: String((settings as any).doCounter ?? 0), suffix: (settings as any).doSuffix ?? "" });
       setRnGRN({ prefix: (settings as any).grnPrefix ?? "GRN", counter: String((settings as any).grnCounter ?? 0), suffix: (settings as any).grnSuffix ?? "" });
@@ -332,20 +381,67 @@ export default function Settings() {
 
   const updateSettings = useUpdateSettings();
 
+  const openGstPassword = (mode: "unlock" | "save") => {
+    setGstPassword("");
+    setGstPasswordMode(mode);
+  };
+
+  const handleUnlockGst = () => {
+    openGstPassword("unlock");
+  };
+
+  const handleCancelGstUnlock = () => {
+    setGstUnlocked(false);
+    setGstInput(String(settings?.gstRate ?? 9));
+  };
+
   const handleSaveGst = () => {
     const rate = parseFloat(gstInput);
     if (isNaN(rate) || rate < 0 || rate > 100) {
       toast({ title: "Invalid rate", description: "GST rate must be between 0 and 100.", variant: "destructive" });
       return;
     }
-    setGstPassword("");
-    setGstPasswordOpen(true);
+    openGstPassword("save");
+  };
+
+  const confirmGstUnlock = async () => {
+    if (!gstPassword) {
+      toast({ title: "Password required", description: "Enter your admin password to unlock GST.", variant: "destructive" });
+      return;
+    }
+    setGstUnlocking(true);
+    try {
+      const response = await fetch("/api/auth/verify-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ password: gstPassword }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast({
+          title: response.status === 401 ? "Incorrect password" : "Error",
+          description: data.error || "Could not verify password.",
+          variant: "destructive",
+        });
+        return;
+      }
+      setGstUnlocked(true);
+      setGstInput(String(settings?.gstRate ?? 9));
+      setGstPassword("");
+      setGstPasswordMode(null);
+      toast({ title: "Unlocked", description: "You can change the GST rate. Save to apply it." });
+    } catch {
+      toast({ title: "Error", description: "Failed to verify password.", variant: "destructive" });
+    } finally {
+      setGstUnlocking(false);
+    }
   };
 
   const confirmGstSave = async () => {
     const rate = parseFloat(gstInput);
     if (!gstPassword) {
-      toast({ title: "Password required", description: "Enter your login password to update GST.", variant: "destructive" });
+      toast({ title: "Password required", description: "Enter your admin password to update GST.", variant: "destructive" });
       return;
     }
     setGstSaving(true);
@@ -367,15 +463,20 @@ export default function Settings() {
       }
       queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() });
       queryClient.invalidateQueries({ queryKey: ["report-company-data"] });
-      setGstEditing(false);
+      setGstUnlocked(false);
       setGstPassword("");
-      setGstPasswordOpen(false);
-      toast({ title: "Saved", description: "GST rate updated successfully." });
+      setGstPasswordMode(null);
+      toast({ title: "Saved", description: "GST rate updated and applied across the application." });
     } catch {
       toast({ title: "Error", description: "Failed to update settings.", variant: "destructive" });
     } finally {
       setGstSaving(false);
     }
+  };
+
+  const confirmGstPassword = () => {
+    if (gstPasswordMode === "unlock") return confirmGstUnlock();
+    if (gstPasswordMode === "save") return confirmGstSave();
   };
 
   const handleSaveSmtp = () => {
@@ -410,6 +511,7 @@ export default function Settings() {
           poPrefix: rnPO.prefix, poCounter: parseInt(rnPO.counter) || 0, poSuffix: rnPO.suffix,
           pqPrefix: rnPQ.prefix, pqCounter: parseInt(rnPQ.counter) || 0, pqSuffix: rnPQ.suffix,
           qtPrefix: rnQT.prefix, qtCounter: parseInt(rnQT.counter) || 0, qtSuffix: rnQT.suffix,
+          soPrefix: rnSO.prefix, soCounter: parseInt(rnSO.counter) || 0, soSuffix: rnSO.suffix,
           invPrefix: rnINV.prefix, invCounter: parseInt(rnINV.counter) || 0, invSuffix: rnINV.suffix,
           doPrefix: rnDO.prefix, doCounter: parseInt(rnDO.counter) || 0, doSuffix: rnDO.suffix,
           grnPrefix: rnGRN.prefix, grnCounter: parseInt(rnGRN.counter) || 0, grnSuffix: rnGRN.suffix,
@@ -427,6 +529,7 @@ export default function Settings() {
           depPrefix: rnED.prefix, depCounter: parseInt(rnED.counter) || 0, depSuffix: rnED.suffix,
           tsPrefix: rnTS.prefix, tsCounter: parseInt(rnTS.counter) || 0, tsSuffix: rnTS.suffix,
           empPrefix: rnEMP.prefix, empCounter: parseInt(rnEMP.counter) || 0, empSuffix: rnEMP.suffix,
+          bcPrefix: rnBC.prefix, bcCounter: parseInt(rnBC.counter) || 0, bcSuffix: rnBC.suffix,
         } as any,
       },
       {
@@ -532,38 +635,11 @@ export default function Settings() {
   };
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Settings</h1>
-      </div>
-
-      {selectedCompany && (
-        <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 mb-6">
-          <Building2 className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-blue-900">
-              Configuring: <span className="font-bold">{selectedCompany.name}</span>
-            </p>
-            <p className="text-xs text-blue-700 mt-0.5">
-              Tax rate, SMTP email, running numbers, and document defaults on this page apply to <strong>{selectedCompany.name}</strong> only.
-              To configure another company, switch the active company from the sidebar first.
-            </p>
-          </div>
-          <Badge variant="outline" className="shrink-0 border-blue-300 text-blue-700 bg-white text-xs">
-            {selectedCompany.country ?? "Singapore"}
-          </Badge>
-        </div>
-      )}
+    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 pb-8">
+      <ManagementPageHeader title="Settings" />
 
       <Tabs value={activeTab} onValueChange={changeTab}>
         <TabsList className="w-full justify-start border-b rounded-none bg-transparent h-auto p-0 mb-6 gap-0">
-          <TabsTrigger
-            value="tax"
-            className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-4 pb-3 pt-1 text-sm font-medium gap-2"
-          >
-            <Percent className="h-4 w-4" />
-            Tax
-          </TabsTrigger>
           <TabsTrigger
             value="running-numbers"
             className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-4 pb-3 pt-1 text-sm font-medium gap-2"
@@ -633,61 +709,6 @@ export default function Settings() {
           </TabsTrigger>
         </TabsList>
 
-        {/* TAX */}
-        <TabsContent value="tax">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Percent className="h-5 w-5 text-primary" />
-                Tax Settings
-              </CardTitle>
-              <CardDescription>
-                Configure the GST rate applied to all Purchase Orders, Quotations, and Invoices.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {settingsLoading ? (
-                <div className="h-10 bg-muted animate-pulse rounded-md" />
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-end gap-3">
-                    <div className="max-w-xs space-y-1.5">
-                      <Label htmlFor="gstRate">GST Rate (%)</Label>
-                      <div className="relative">
-                        <Input
-                          id="gstRate"
-                          type="text" inputMode="decimal"
-                          min="0"
-                          max="100"
-                          step="0.1"
-                          value={gstEditing ? gstInput : (settings?.gstRate ?? 9)}
-                          onChange={(e) => { setGstEditing(true); setGstInput(e.target.value); }}
-                          onFocus={() => { setGstEditing(true); setGstInput(String(settings?.gstRate ?? 9)); }}
-                          disabled={!isAdmin}
-                          className="pr-8"
-                        />
-                        <Percent className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                      </div>
-                    </div>
-                    {isAdmin && (
-                      <Button onClick={handleSaveGst} disabled={gstSaving} className="gap-2">
-                        <Save className="h-4 w-4" />
-                        {gstSaving ? "Saving..." : "Save"}
-                      </Button>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Current rate: <strong>{settings?.gstRate ?? 9}%</strong> {(settings as any)?.taxLabel ?? "GST"}
-                  </p>
-                </div>
-              )}
-              {!isAdmin && (
-                <p className="text-xs text-muted-foreground">Only administrators can change the GST rate.</p>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
         {/* RUNNING NUMBERS */}
         <TabsContent value="running-numbers">
           <Card>
@@ -710,21 +731,24 @@ export default function Settings() {
                   {([
                     { label: "Purchase Quotation", state: rnPQ, setter: setRnPQ },
                     { label: "Purchase Order", state: rnPO, setter: setRnPO },
+                    { label: "Vendor Proforma Invoice", state: rnVPI, setter: setRnVPI },
+                    { label: "Goods Receipt Note (PO GRN)", state: rnGRN, setter: setRnGRN },
+                    { label: "Debit Note", state: rnDN, setter: setRnDN },
                     { label: "Quotation", state: rnQT, setter: setRnQT },
+                    { label: "Sales Order", state: rnSO, setter: setRnSO },
+                    { label: "Proforma Invoice", state: rnPI, setter: setRnPI },
                     { label: "Invoice (Tax Invoice)", state: rnINV, setter: setRnINV },
-                    // Hidden running numbers:
-                    // { label: "Delivery Order", state: rnDO, setter: setRnDO },
-                    // { label: "Goods Receipt Note (PO GRN)", state: rnGRN, setter: setRnGRN },
-                    // { label: "Credit Note", state: rnCN, setter: setRnCN },
-                    // { label: "Debit Note", state: rnDN, setter: setRnDN },
-                    // { label: "Proforma Invoice / Vendor PI", state: rnPI, setter: setRnPI },
-                    // { label: "Vendor Proforma Invoice", state: rnVPI, setter: setRnVPI },
+                    { label: "Delivery Order", state: rnDO, setter: setRnDO },
+                    { label: "Credit Note", state: rnCN, setter: setRnCN },
                     { label: "Payment / Project Voucher", state: rnPV, setter: setRnPV },
-                    // { label: "Inventory Goods Receipt (IGR)", state: rnIGR, setter: setRnIGR },
-                    // { label: "Goods Issue Note (GIN)", state: rnGIN, setter: setRnGIN },
-                    // { label: "Stock Adjustment", state: rnSA, setter: setRnSA },
-                    // { label: "Stock Item Code", state: rnSI, setter: setRnSI },
+                    { label: "Inventory Goods Receipt (IGR)", state: rnIGR, setter: setRnIGR },
+                    { label: "Goods Issue Note (GIN)", state: rnGIN, setter: setRnGIN },
+                    { label: "Stock Transfer", state: rnST, setter: setRnST },
+                    { label: "Stock Adjustment", state: rnSA, setter: setRnSA },
+                    { label: "Stock Item Code", state: rnSI, setter: setRnSI },
+                    { label: "Barcode", state: rnBC, setter: setRnBC },
                     { label: "Fixed Asset Tag", state: rnFA, setter: setRnFA },
+                    { label: "Employee Deployment", state: rnED, setter: setRnED },
                     { label: "Timesheet", state: rnTS, setter: setRnTS },
                     { label: "Employee ID", state: rnEMP, setter: setRnEMP },
                   ] as { label: string; state: RunningNumberConfig; setter: (v: RunningNumberConfig) => void }[]).map(({ label, state, setter }) => (
@@ -774,7 +798,12 @@ export default function Settings() {
                   ))}
                   <div className="flex items-center gap-3">
                     {isAdmin && (
-                      <Button onClick={handleSaveRunningNumbers} disabled={updateSettings.isPending} className="gap-2">
+                      <Button
+                        onClick={handleSaveRunningNumbers}
+                        disabled={updateSettings.isPending}
+                        className={cn("gap-2", inventoryCreateButtonClass)}
+                        style={inventoryCreateButtonStyle}
+                      >
                         <Save className="h-4 w-4" />
                         {updateSettings.isPending ? "Saving..." : "Save Running Numbers"}
                       </Button>
@@ -789,29 +818,70 @@ export default function Settings() {
           </Card>
         </TabsContent>
 
-        <Dialog open={gstPasswordOpen} onOpenChange={(open) => { if (!gstSaving) setGstPasswordOpen(open); }}>
-          <DialogContent className="max-w-sm">
-            <DialogHeader>
-              <DialogTitle>Confirm GST update</DialogTitle>
-              <DialogDescription>
-                Enter your login password. GST changes only when the password is correct.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-1.5">
-              <Label htmlFor="gst-password">Password</Label>
+        <Dialog
+          open={gstPasswordMode !== null}
+          onOpenChange={(open) => {
+            if (!open && !gstPasswordBusy) setGstPasswordMode(null);
+          }}
+        >
+          <DialogContent className={cn(settingsModalShellClass, "sm:max-w-md")}>
+            <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+              <div
+                className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                aria-hidden
+              />
+              <DialogHeader className="relative space-y-0 text-left">
+                <div className="flex items-start gap-3 pr-10">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                    {gstPasswordMode === "unlock" ? (
+                      <Unlock className="h-5 w-5" strokeWidth={2.1} />
+                    ) : (
+                      <Percent className="h-5 w-5" strokeWidth={2.1} />
+                    )}
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      {gstPasswordMode === "unlock" ? "Unlock GST rate" : "Confirm GST update"}
+                    </DialogTitle>
+                    <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                      {gstPasswordMode === "unlock"
+                        ? "Enter your admin password to unlock the GST rate field."
+                        : "Enter your admin password. The new GST rate applies across the application only when the password is correct."}
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+            </div>
+            <div className="space-y-1.5 px-6 py-5">
+              <Label htmlFor="gst-password" className={settingsFieldLabelClass}>Admin Password</Label>
               <Input
                 id="gst-password"
                 type="password"
                 autoComplete="current-password"
                 value={gstPassword}
                 onChange={(e) => setGstPassword(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") confirmGstSave(); }}
+                onKeyDown={(e) => { if (e.key === "Enter") confirmGstPassword(); }}
+                className={inventoryFieldClass}
               />
             </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setGstPasswordOpen(false)} disabled={gstSaving}>Cancel</Button>
-              <Button onClick={confirmGstSave} disabled={gstSaving || !gstPassword}>
-                {gstSaving ? "Saving..." : "Update GST"}
+            <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setGstPasswordMode(null)}
+                disabled={gstPasswordBusy}
+                className={settingsCancelBtnClass}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={confirmGstPassword}
+                disabled={gstPasswordBusy}
+                className={cn(inventoryCreateButtonClass, "px-5")}
+                style={inventoryCreateButtonStyle}
+              >
+                {gstPasswordMode === "unlock"
+                  ? (gstUnlocking ? "Verifying..." : "Unlock")
+                  : (gstSaving ? "Saving..." : "Update GST")}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -883,7 +953,7 @@ export default function Settings() {
                       name="smtp_app_password"
                       type="text"
                       autoComplete="nope"
-                      placeholder={settings?.smtpConfigured ? "••••••••  (leave blank to keep current)" : "Enter password"}
+                      placeholder={settings?.smtpConfigured ? "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢  (leave blank to keep current)" : "Enter password"}
                       value={smtpPass}
                       onChange={e => { setSmtpEditing(true); setSmtpPass(e.target.value); }}
                       disabled={!isAdmin}
@@ -903,7 +973,12 @@ export default function Settings() {
                   </div>
                   <div className="flex items-center gap-3 flex-wrap pt-1">
                     {isAdmin && (
-                      <Button onClick={handleSaveSmtp} disabled={updateSettings.isPending} className="gap-2">
+                      <Button
+                        onClick={handleSaveSmtp}
+                        disabled={updateSettings.isPending}
+                        className={cn("gap-2", inventoryCreateButtonClass)}
+                        style={inventoryCreateButtonStyle}
+                      >
                         <Save className="h-4 w-4" />
                         {updateSettings.isPending ? "Saving..." : "Save Email Settings"}
                       </Button>
@@ -960,49 +1035,75 @@ export default function Settings() {
         </TabsContent>
 
         {/* COMPANIES */}
+        {/* COMPANIES */}
         <TabsContent value="companies">
           <div className="space-y-6">
-            <div className="flex items-start justify-between mb-2">
-              <div>
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                  <Building2 className="h-5 w-5 text-primary" />
-                  Company Information
-                </h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Edit details for each registered company. These appear on all generated PDF documents.
-                </p>
+            <div className="relative overflow-hidden rounded-2xl border border-[#DCE7F7] bg-gradient-to-r from-[#F4F8FF] via-white to-[#EAF2FF] px-6 py-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#3B82F6] text-white shadow-[0_8px_18px_rgba(37,99,235,0.28)]">
+                    <Building2 className="h-6 w-6" />
+                  </span>
+                  <div>
+                    <h2 className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                      Company Information
+                    </h2>
+                    <p className="mt-0.5 text-[13px] text-[#64748B]">
+                      Enter details for each registered company. These appear on all generated PDF documents.
+                    </p>
+                  </div>
+                </div>
+                {isAdmin && (
+                  <Button
+                    onClick={() => setAddCompanyOpen(true)}
+                    className={cn("h-10 gap-2 rounded-xl px-4 text-[14px] font-semibold shrink-0", inventoryCreateButtonClass)}
+                    style={inventoryCreateButtonStyle}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add Company
+                  </Button>
+                )}
               </div>
-              {isAdmin && (
-                <Button onClick={() => setAddCompanyOpen(true)} className="gap-2 shrink-0">
-                  <Plus className="h-4 w-4" />
-                  Add Company
-                </Button>
-              )}
             </div>
             {companiesLoading ? (
               <div className="space-y-4">
-                {[1, 2, 3].map(i => <div key={i} className="h-48 bg-muted animate-pulse rounded-lg" />)}
+                {[1, 2, 3].map(i => <div key={i} className="h-48 bg-muted animate-pulse rounded-2xl" />)}
               </div>
             ) : (
-              (companies || []).map(company => (
-                <Card key={company.id}>
-                  <CardHeader className="pb-3">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <CardTitle className="text-base">{company.name}</CardTitle>
-                        <CardDescription>
-                          {company.country === "SG" ? "🇸🇬 Singapore" : company.country === "IN" ? "🇮🇳 India" : company.country}
-                        </CardDescription>
+              (companies || []).map(company => {
+                const isActiveCompany = selectedCompany?.id === company.id;
+                const gstOn = resolveCompanyGstOn(company as any);
+                const taxLabel = String((settings as any)?.taxLabel ?? "GST").replace(/\s*\(SG\)/gi, "").trim() || "GST";
+                const logoSrc = companyEdits[company.id]?.logoUrl ?? (company as any).logoUrl;
+                return (
+                <Card key={company.id} className="overflow-hidden rounded-2xl border border-[#DCE6F5] bg-white shadow-[0_4px_18px_rgba(15,23,42,0.04)]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6EEF9] bg-gradient-to-r from-[#F6F9FF] via-[#F9FBFF] to-[#F2F7FF] px-6 py-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h3 className="text-[18px] font-bold tracking-tight text-[#0F172A]">{company.name}</h3>
+                        {isActiveCompany && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BBF7D0] bg-[#DCFCE7] px-2.5 py-0.5 text-[12px] font-semibold text-[#15803D]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                            Active
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm text-muted-foreground whitespace-nowrap">
-                          Financial Year: {formatFinancialYear((company as { financialYear?: { startDate?: string; endDate?: string } | null }).financialYear) || "—"}
-                        </span>
-                        {isAdmin && (
+                      <div className="mt-1 flex items-center gap-1.5 text-[13px] font-medium text-[#64748B]">
+                        <MapPin className="h-3.5 w-3.5 text-[#64748B]" />
+                        <span>{formatCountryLabel(company.country)}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#334155] shadow-xs whitespace-nowrap">
+                        <Calendar className="h-3.5 w-3.5 text-[#2563EB]" />
+                        Financial Year: {formatFinancialYear((company as { financialYear?: { startDate?: string; endDate?: string } | null }).financialYear) || "—"}
+                        <Info className="h-3.5 w-3.5 text-[#64748B]" />
+                      </span>
+                      {isAdmin && (
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                          className="h-9 w-9 rounded-xl text-[#DC2626] hover:bg-red-50 hover:text-[#DC2626]"
                           aria-label="Delete company"
                           onClick={() => {
                             setDeletePassword("");
@@ -1012,244 +1113,432 @@ export default function Settings() {
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}
-                      </div>
                     </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
+                  </div>
+                  <CardContent className="space-y-5 p-6">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <div className="space-y-1.5">
-                        <Label>Company Name</Label>
+                        <Label className="flex items-center gap-1.5">
+                          <Building2 className="h-4 w-4 text-[#1E3A8A]" />
+                          Company Name <span className="text-red-500">*</span>
+                        </Label>
                         <Input
                           value={getCompanyField(company.id, "name", company.name)}
                           onChange={e => setCompanyField(company.id, "name", e.target.value)}
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label>Registration No.</Label>
+                        <Label className="flex items-center gap-1.5">
+                          <FileText className="h-4 w-4 text-[#1E3A8A]" />
+                          Company Registration No.
+                        </Label>
                         <Input
                           value={getCompanyField(company.id, "registrationNo", (company as any).registrationNo || "")}
                           onChange={e => setCompanyField(company.id, "registrationNo", e.target.value)}
-                          placeholder="e.g. 200812581D"
+                          placeholder="e.g. 2020812581D"
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
                         />
                       </div>
-                      <div className="space-y-1.5">
-                        <Label>GST Registered</Label>
-                        <div className="flex items-center gap-3 pt-1">
+                    </div>
+
+                    <div className="grid grid-cols-1 items-end gap-4 md:grid-cols-12">
+                      <div className="space-y-1.5 md:col-span-3">
+                        <Label className="flex items-center gap-1.5">
+                          <CheckCircle2 className="h-4 w-4 text-[#2563EB]" />
+                          GST Registered
+                        </Label>
+                        <div className="flex h-11 items-center gap-3">
                           <Switch
-                            checked={companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)}
-                            onCheckedChange={val => {
-                              setCompanyGstOn(prev => ({ ...prev, [company.id]: val }));
+                            checked={gstOn}
+                            disabled={savingCompany === company.id}
+                            onCheckedChange={async (val) => {
+                              const prev = gstOn;
+                              setCompanyGstOn((p) => ({ ...p, [company.id]: val }));
                               if (!val) setCompanyField(company.id, "gstRegNo", "");
+                              setSavingCompany(company.id);
+                              try {
+                                await persistCompanyGst(company as any, val);
+                                toast({
+                                  title: val ? "GST turned on" : "GST turned off",
+                                  description: "Saved. This stays the same after logout/login.",
+                                });
+                              } catch {
+                                setCompanyGstOn((p) => ({ ...p, [company.id]: prev }));
+                                toast({
+                                  title: "Error",
+                                  description: "Could not save GST setting.",
+                                  variant: "destructive",
+                                });
+                              } finally {
+                                setSavingCompany(null);
+                              }
                             }}
                           />
-                          <span className="text-sm text-muted-foreground">
-                            {(companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)) ? "Yes — GST registered" : "No GST"}
+                          <span className="whitespace-nowrap text-[14px] font-medium text-[#334155]">
+                            {gstOn ? "Yes — GST registered" : "No GST"}
                           </span>
                         </div>
-                        {(companyGstOn[company.id] ?? (Boolean((company as any).gstRegistered) || !!(company as any).gstRegNo)) && (
-                          <Input
-                            className="mt-2"
-                            value={getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || "")}
-                            onChange={e => setCompanyField(company.id, "gstRegNo", e.target.value)}
-                            placeholder="GST Reg. No. e.g. M90365727T"
-                          />
+                      </div>
+
+                      <div className="space-y-1.5 md:col-span-3">
+                        <Label htmlFor={`gst-reg-${company.id}`} className="flex items-center gap-1.5">
+                          <Percent className="h-4 w-4 text-[#2563EB]" />
+                          GST Reg. No.
+                        </Label>
+                        <Input
+                          id={`gst-reg-${company.id}`}
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
+                          disabled={!gstOn}
+                          value={gstOn ? getCompanyField(company.id, "gstRegNo", (company as any).gstRegNo || "") : ""}
+                          onChange={e => setCompanyField(company.id, "gstRegNo", e.target.value)}
+                          placeholder="e.g. M90355277T"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 md:col-span-2">
+                        <Label htmlFor={isActiveCompany ? "gstRate" : undefined} className="flex items-center gap-1.5">
+                          <Percent className="h-4 w-4 text-[#2563EB]" />
+                          GST Rate (%)
+                        </Label>
+                        {isActiveCompany ? (
+                          settingsLoading ? (
+                            <div className="h-11 w-full bg-muted animate-pulse rounded-xl" />
+                          ) : (
+                            <div className="flex h-11 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white focus-within:border-[#2B7BE8] focus-within:ring-1 focus-within:ring-[#3B82F6]/25">
+                              <Input
+                                id="gstRate"
+                                type="text"
+                                inputMode="decimal"
+                                min="0"
+                                max="100"
+                                step="0.1"
+                                value={gstUnlocked ? gstInput : (settings?.gstRate ?? 9)}
+                                onChange={(e) => setGstInput(e.target.value)}
+                                disabled={!isAdmin || !gstUnlocked}
+                                className="h-full border-0 bg-transparent px-3 shadow-none focus-visible:ring-0"
+                              />
+                              <span className="flex items-center justify-center border-l border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#64748B]">
+                                %
+                              </span>
+                            </div>
+                          )
+                        ) : (
+                          <div className="flex h-11 items-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3">
+                            <p className="text-sm text-muted-foreground">Switch company</p>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="md:col-span-4">
+                        {isActiveCompany && !settingsLoading && (
+                          <div className="flex min-h-[58px] items-center justify-between gap-3 rounded-xl border border-[#DCE7F7] bg-[#F4F8FF] px-3.5 py-2.5">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <Zap className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                              <div className="min-w-0 text-xs leading-tight">
+                                <p className="font-semibold text-[#0F172A]">
+                                  Current: {settings?.gstRate ?? 9}% {taxLabel}
+                                </p>
+                                <p className="mt-0.5 text-[#64748B]">
+                                  {isAdmin && !gstUnlocked ? "— Unlock with admin password to change." : null}
+                                  {!isAdmin ? "Only administrators can change the GST rate." : null}
+                                  {isAdmin && gstUnlocked ? "Unlocked — enter new rate and save." : null}
+                                </p>
+                              </div>
+                            </div>
+                            {isAdmin && !gstUnlocked && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={handleUnlockGst}
+                                disabled={gstPasswordBusy}
+                                className="h-9 shrink-0 gap-1.5 rounded-xl border-[#BFDBFE] bg-white px-3 text-[13px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                              >
+                                <Unlock className="h-3.5 w-3.5" />
+                                Unlock
+                              </Button>
+                            )}
+                            {isAdmin && gstUnlocked && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  onClick={handleSaveGst}
+                                  disabled={gstPasswordBusy}
+                                  className={cn("h-9 shrink-0 gap-1 px-2.5 text-xs", inventoryCreateButtonClass)}
+                                  style={inventoryCreateButtonStyle}
+                                >
+                                  <Save className="h-3.5 w-3.5" />
+                                  {gstSaving ? "Saving..." : "Save"}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={handleCancelGstUnlock}
+                                  disabled={gstPasswordBusy}
+                                  className="h-9 shrink-0 rounded-xl border-[#E2E8F0] bg-white px-2.5 text-xs font-semibold text-[#334155]"
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
-                    <div className="space-y-1.5">
-                      <Label>Address</Label>
-                      <Input
-                        value={getCompanyField(company.id, "address", (company as any).address || "")}
-                        onChange={e => setCompanyField(company.id, "address", e.target.value)}
-                        placeholder="Full address"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
+
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                       <div className="space-y-1.5">
-                        <Label>Phone</Label>
+                        <Label className="flex items-center gap-1.5">
+                          <MapPin className="h-4 w-4 text-[#2563EB]" />
+                          Address
+                        </Label>
+                        <Input
+                          value={getCompanyField(company.id, "address", (company as any).address || "")}
+                          onChange={e => setCompanyField(company.id, "address", e.target.value)}
+                          placeholder="Full address"
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="flex items-center gap-1.5">
+                          <Phone className="h-4 w-4 text-[#1E3A8A]" />
+                          Phone
+                        </Label>
                         <Input
                           value={getCompanyField(company.id, "phone", company.phone || "")}
                           onChange={e => setCompanyField(company.id, "phone", e.target.value)}
                           placeholder="+65 6123 4567"
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label>Email</Label>
+                        <Label className="flex items-center gap-1.5">
+                          <Mail className="h-4 w-4 text-[#2563EB]" />
+                          Email
+                        </Label>
                         <Input
                           value={getCompanyField(company.id, "email", company.email || "")}
                           onChange={e => setCompanyField(company.id, "email", e.target.value)}
                           placeholder="info@example.com"
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white"
                         />
                       </div>
                     </div>
-                    {/* Logo upload */}
-                    <div className="space-y-2">
-                      <Label>Company Logo <span className="text-xs text-muted-foreground font-normal">(shown in sidebar)</span></Label>
-                      <div className="flex items-center gap-4">
-                        {(companyEdits[company.id]?.logoUrl ?? (company as any).logoUrl) ? (
-                          <div className="relative group">
-                            <img
-                              src={companyEdits[company.id]?.logoUrl ?? (company as any).logoUrl}
-                              alt="Logo preview"
-                              className="h-12 w-auto object-contain rounded border bg-white p-1 max-w-[120px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setCompanyField(company.id, "logoUrl", "")}
-                              className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-destructive text-white text-[10px] font-bold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Remove logo"
-                            >×</button>
-                          </div>
-                        ) : (
-                          <div className="h-12 w-24 rounded border border-dashed bg-muted/40 flex items-center justify-center text-xs text-muted-foreground">No logo</div>
-                        )}
-                        <label className="cursor-pointer">
-                          <span className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted transition-colors">
-                            <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                            Upload Logo
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={e => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const reader = new FileReader();
-                              reader.onload = ev => setCompanyField(company.id, "logoUrl", ev.target?.result as string);
-                              reader.readAsDataURL(file);
-                              e.target.value = "";
-                            }}
-                          />
-                        </label>
-                        <span className="text-xs text-muted-foreground">PNG, JPG, SVG — max 2 MB</span>
-                      </div>
-                    </div>
 
-                    <div className="flex justify-end pt-1">
-                      <Button
-                        onClick={() => handleSaveCompany(company as any)}
-                        disabled={savingCompany === company.id}
-                        className="gap-2"
-                      >
-                        <Save className="h-4 w-4" />
-                        {savingCompany === company.id ? "Saving..." : "Save Changes"}
-                      </Button>
+                    <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
+                      <div className="space-y-2">
+                        <Label className="flex items-center gap-1.5">
+                          <FileText className="h-4 w-4 text-[#2563EB]" />
+                          Company Logo <span className="text-xs font-normal text-[#64748B]">(JPG, PNG, SVG — max 2 MB)</span>
+                        </Label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div className="flex h-16 min-w-[300px] items-center justify-between gap-4 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFCFF] px-4">
+                            <div className="flex items-center gap-2.5 text-[13px] font-medium text-[#64748B]">
+                              <UploadCloud className="h-5 w-5 text-[#2563EB]" />
+                              <span>{logoSrc ? "Logo selected" : "No logo selected"}</span>
+                            </div>
+                            <label className="cursor-pointer">
+                              <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-[13px] font-semibold text-[#0F172A] shadow-xs transition-colors hover:bg-[#F8FAFC]">
+                                <Upload className="h-3.5 w-3.5" />
+                                Upload Logo
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={e => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  const reader = new FileReader();
+                                  reader.onload = ev => setCompanyField(company.id, "logoUrl", ev.target?.result as string);
+                                  reader.readAsDataURL(file);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                          </div>
+
+                          {logoSrc && (
+                            <div className="relative group flex h-16 w-16 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1.5">
+                              <img
+                                src={logoSrc}
+                                alt="Logo preview"
+                                className="max-h-full max-w-full object-contain"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setCompanyField(company.id, "logoUrl", "")}
+                                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-[11px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100"
+                                title="Remove logo"
+                              >×</button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <Button
+                          onClick={() => handleSaveCompany(company as any)}
+                          disabled={savingCompany === company.id}
+                          className={cn("h-10 gap-2 rounded-xl px-5 text-[14px] font-semibold", inventoryCreateButtonClass)}
+                          style={inventoryCreateButtonStyle}
+                        >
+                          <Save className="h-4 w-4" />
+                          {savingCompany === company.id ? "Saving..." : "Save Changes"}
+                          <ChevronRight className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
-              ))
+                );
+              })
             )}
           </div>
 
           {/* Add Company Dialog */}
           <Dialog open={addCompanyOpen} onOpenChange={setAddCompanyOpen}>
-            <DialogContent className="max-w-lg">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <Building2 className="h-5 w-5 text-primary" />
-                  Add New Company
-                </DialogTitle>
-                <DialogDescription>
-                  Creates a new company with its own isolated settings, SMTP, running numbers, GST rate, and documents. All admin users will be automatically assigned to it.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 py-2">
+            <DialogContent className={cn(settingsModalShellClass, "sm:max-w-lg")}>
+              <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+                <div
+                  className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+                  aria-hidden
+                />
+                <DialogHeader className="relative space-y-0 text-left">
+                  <div className="flex items-start gap-3 pr-10">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                      <Building2 className="h-5 w-5" strokeWidth={2.1} />
+                    </span>
+                    <div className="min-w-0 pt-0.5">
+                      <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                        Add New Company
+                      </DialogTitle>
+                      <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                        Creates a new company with its own isolated settings, SMTP, running numbers, GST rate, and documents. All admin users will be automatically assigned to it.
+                      </DialogDescription>
+                    </div>
+                  </div>
+                </DialogHeader>
+              </div>
+              <div className="space-y-4 px-6 py-5">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5 col-span-2">
-                    <Label htmlFor="nc-name">Company Name <span className="text-destructive">*</span></Label>
+                    <Label htmlFor="nc-name" className={settingsFieldLabelClass}>Company Name <span className="text-destructive">*</span></Label>
                     <Input
                       id="nc-name"
                       placeholder="e.g. My Company Pte. Ltd."
                       value={newCompany.name}
                       onChange={e => setNewCompany(p => ({ ...p, name: e.target.value }))}
+                      className={inventoryFieldClass}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="nc-country">Country <span className="text-destructive">*</span></Label>
+                    <Label htmlFor="nc-country" className={settingsFieldLabelClass}>Country <span className="text-destructive">*</span></Label>
                     <Select value={newCompany.country} onValueChange={v => setNewCompany(p => ({ ...p, country: v }))}>
-                      <SelectTrigger id="nc-country">
+                      <SelectTrigger id="nc-country" className={inventorySelectTriggerClass}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="SG">🇸🇬 Singapore</SelectItem>
-                        <SelectItem value="IN">🇮🇳 India</SelectItem>
-                        <SelectItem value="MY">🇲🇾 Malaysia</SelectItem>
-                        <SelectItem value="US">🇺🇸 United States</SelectItem>
-                        <SelectItem value="GB">🇬🇧 United Kingdom</SelectItem>
-                        <SelectItem value="AU">🇦🇺 Australia</SelectItem>
+                        <SelectItem value="SG">ðŸ‡¸ðŸ‡¬ Singapore</SelectItem>
+                        <SelectItem value="IN">ðŸ‡®ðŸ‡³ India</SelectItem>
+                        <SelectItem value="MY">ðŸ‡²ðŸ‡¾ Malaysia</SelectItem>
+                        <SelectItem value="US">ðŸ‡ºðŸ‡¸ United States</SelectItem>
+                        <SelectItem value="GB">ðŸ‡¬ðŸ‡§ United Kingdom</SelectItem>
+                        <SelectItem value="AU">ðŸ‡¦ðŸ‡º Australia</SelectItem>
                         <SelectItem value="OTHER">Other</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="nc-reg">Registration No.</Label>
+                    <Label htmlFor="nc-reg" className={settingsFieldLabelClass}>Company Registration No.</Label>
                     <Input
                       id="nc-reg"
                       placeholder="e.g. 200812581D"
                       value={newCompany.registrationNo}
                       onChange={e => setNewCompany(p => ({ ...p, registrationNo: e.target.value }))}
+                      className={inventoryFieldClass}
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>GST Registered</Label>
-                    <div className="flex items-center gap-3 pt-1">
-                      <Switch
-                        checked={newCompany.gstRegistered}
-                        onCheckedChange={val => setNewCompany(p => ({ ...p, gstRegistered: val, gstRegNo: val ? p.gstRegNo : "" }))}
-                      />
-                      <span className="text-sm text-muted-foreground">
-                        {newCompany.gstRegistered ? "Yes — GST registered" : "No GST"}
-                      </span>
+                  <div className="col-span-2 space-y-1.5">
+                    <div className="flex flex-wrap items-end gap-4">
+                      <div className="space-y-1.5">
+                        <Label className={settingsFieldLabelClass}>GST Registered</Label>
+                        <div className="flex h-10 items-center gap-3">
+                          <Switch
+                            checked={newCompany.gstRegistered}
+                            onCheckedChange={val => setNewCompany(p => ({ ...p, gstRegistered: val, gstRegNo: val ? p.gstRegNo : "" }))}
+                          />
+                          <span className="whitespace-nowrap text-sm text-muted-foreground">
+                            {newCompany.gstRegistered ? "Yes â€” GST registered" : "No GST"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="w-[200px] space-y-1.5">
+                        <Label htmlFor="nc-gstreg" className={settingsFieldLabelClass}>GST Reg. No.</Label>
+                        <Input
+                          className={cn(inventoryFieldClass, "h-10")}
+                          id="nc-gstreg"
+                          disabled={!newCompany.gstRegistered}
+                          placeholder="e.g. M90365727T"
+                          value={newCompany.gstRegistered ? newCompany.gstRegNo : ""}
+                          onChange={e => setNewCompany(p => ({ ...p, gstRegNo: e.target.value }))}
+                        />
+                      </div>
+                      <div className="w-[88px] space-y-1.5">
+                        <Label className={settingsFieldLabelClass}>GST Rate (%)</Label>
+                        <div className="relative">
+                          <Input
+                            value={newCompany.country === "IN" ? "18" : "9"}
+                            disabled
+                            className={cn(inventoryFieldClass, "h-10 pr-8")}
+                          />
+                          <Percent className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        </div>
+                      </div>
                     </div>
-                    {newCompany.gstRegistered && (
-                      <Input
-                        className="mt-2"
-                        id="nc-gstreg"
-                        placeholder="GST Reg. No. e.g. M90365727T"
-                        value={newCompany.gstRegNo}
-                        onChange={e => setNewCompany(p => ({ ...p, gstRegNo: e.target.value }))}
-                      />
-                    )}
+                    <p className="text-xs leading-5 text-muted-foreground">Default GST rate for selected country â€” change after create.</p>
                   </div>
                   <div className="space-y-1.5 col-span-2">
-                    <Label htmlFor="nc-address">Address</Label>
+                    <Label htmlFor="nc-address" className={settingsFieldLabelClass}>Address</Label>
                     <Input
                       id="nc-address"
                       placeholder="Full registered address"
                       value={newCompany.address}
                       onChange={e => setNewCompany(p => ({ ...p, address: e.target.value }))}
+                      className={inventoryFieldClass}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="nc-email">Email</Label>
+                    <Label htmlFor="nc-email" className={settingsFieldLabelClass}>Email</Label>
                     <Input
                       id="nc-email"
                       type="email"
                       placeholder="info@company.com"
                       value={newCompany.email}
                       onChange={e => setNewCompany(p => ({ ...p, email: e.target.value }))}
+                      className={inventoryFieldClass}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="nc-phone">Phone</Label>
+                    <Label htmlFor="nc-phone" className={settingsFieldLabelClass}>Phone</Label>
                     <Input
                       id="nc-phone"
                       placeholder="+65 6123 4567"
                       value={newCompany.phone}
                       onChange={e => setNewCompany(p => ({ ...p, phone: e.target.value }))}
+                      className={inventoryFieldClass}
                     />
                   </div>
                 </div>
                 {/* Logo upload for new company */}
                 <div className="space-y-2">
-                  <Label>Company Logo <span className="text-xs text-muted-foreground font-normal">optional — shown in sidebar</span></Label>
+                  <Label className={settingsFieldLabelClass}>Company Logo <span className="text-xs text-muted-foreground font-normal">optional â€” shown in sidebar</span></Label>
                   <div className="flex items-center gap-3">
                     {newCompany.logoUrl ? (
                       <div className="relative group">
                         <img src={newCompany.logoUrl} alt="Logo preview" className="h-10 w-auto object-contain rounded border bg-white p-1 max-w-[100px]" />
                         <button type="button" onClick={() => setNewCompany(p => ({ ...p, logoUrl: "" }))}
-                          className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-destructive text-white text-[10px] font-bold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">×</button>
+                          className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-destructive text-white text-[10px] font-bold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">Ã—</button>
                       </div>
                     ) : (
                       <div className="h-10 w-20 rounded border border-dashed bg-muted/40 flex items-center justify-center text-xs text-muted-foreground">No logo</div>
@@ -1270,12 +1559,17 @@ export default function Settings() {
                 </div>
 
                 <p className="text-xs text-muted-foreground bg-muted rounded p-2">
-                  Default GST rate will be set to <strong>{newCompany.country === "IN" ? "18%" : "9%"}</strong> based on the selected country. You can change it afterwards in Settings → Tax.
+                  Default GST rate will be set to <strong>{newCompany.country === "IN" ? "18%" : "9%"}</strong> based on the selected country. You can change it afterwards in Settings â†’ Companies.
                 </p>
               </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setAddCompanyOpen(false)} disabled={addingCompany}>Cancel</Button>
-                <Button onClick={handleAddCompany} disabled={addingCompany || !newCompany.name.trim()} className="gap-2">
+              <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+                <Button variant="outline" onClick={() => setAddCompanyOpen(false)} disabled={addingCompany} className={settingsCancelBtnClass}>Cancel</Button>
+                <Button
+                  onClick={handleAddCompany}
+                  disabled={addingCompany}
+                  className={cn("gap-2", inventoryCreateButtonClass)}
+                  style={inventoryCreateButtonStyle}
+                >
                   <Plus className="h-4 w-4" />
                   {addingCompany ? "Creating..." : "Create Company"}
                 </Button>
@@ -1285,18 +1579,26 @@ export default function Settings() {
 
           {/* Delete Confirmation Dialog */}
           <Dialog open={deleteConfirmId !== null} onOpenChange={open => { if (!open && deletingCompany === null) { setDeleteConfirmId(null); setDeletePassword(""); } }}>
-            <DialogContent className="max-w-sm">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2 text-destructive">
-                  <Trash2 className="h-5 w-5" />
-                  Delete Company
-                </DialogTitle>
-                <DialogDescription>
-                  This will permanently delete <strong>{(companies || []).find(c => c.id === deleteConfirmId)?.name}</strong> and all its documents, settings, vendors, customers, and stock data. Enter your login password to confirm.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-1.5">
-                <Label htmlFor="delete-company-password">Password</Label>
+            <DialogContent className={cn(settingsModalShellClass, "sm:max-w-md")}>
+              <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+                <DialogHeader className="relative space-y-0 text-left">
+                  <div className="flex items-start gap-3 pr-10">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EF4444] text-white shadow-[0_8px_18px_rgba(239,68,68,0.35)]">
+                      <Trash2 className="h-5 w-5" strokeWidth={2.1} />
+                    </span>
+                    <div className="min-w-0 pt-0.5">
+                      <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                        Delete Company
+                      </DialogTitle>
+                      <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                        This will permanently delete <strong>{(companies || []).find(c => c.id === deleteConfirmId)?.name}</strong> and all its documents, settings, vendors, customers, and stock data. Enter your login password to confirm.
+                      </DialogDescription>
+                    </div>
+                  </div>
+                </DialogHeader>
+              </div>
+              <div className="space-y-1.5 px-6 py-5">
+                <Label htmlFor="delete-company-password" className={settingsFieldLabelClass}>Password</Label>
                 <Input
                   id="delete-company-password"
                   type="password"
@@ -1304,18 +1606,19 @@ export default function Settings() {
                   value={deletePassword}
                   onChange={(e) => setDeletePassword(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && deleteConfirmId && deletePassword) handleDeleteCompany(deleteConfirmId);
+                    if (e.key === "Enter" && deleteConfirmId) handleDeleteCompany(deleteConfirmId);
                   }}
                   placeholder="Enter your login password"
+                  className={inventoryFieldClass}
                 />
               </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => { setDeleteConfirmId(null); setDeletePassword(""); }} disabled={deletingCompany !== null}>Cancel</Button>
+              <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+                <Button variant="outline" onClick={() => { setDeleteConfirmId(null); setDeletePassword(""); }} disabled={deletingCompany !== null} className={settingsCancelBtnClass}>Cancel</Button>
                 <Button
                   variant="destructive"
                   onClick={() => deleteConfirmId && handleDeleteCompany(deleteConfirmId)}
-                  disabled={deletingCompany !== null || !deletePassword}
-                  className="gap-2"
+                  disabled={deletingCompany !== null}
+                  className="h-10 gap-2 rounded-xl px-5"
                 >
                   {deletingCompany !== null ? "Deleting..." : "OK"}
                 </Button>
@@ -1392,7 +1695,11 @@ export default function Settings() {
 
             {isAdmin && (
               <div className="flex justify-end">
-                <Button onClick={handleSaveDocs} className="gap-2">
+                <Button
+                  onClick={handleSaveDocs}
+                  className={cn("gap-2", inventoryCreateButtonClass)}
+                  style={inventoryCreateButtonStyle}
+                >
                   <Save className="h-4 w-4" />
                   Save Document Settings
                 </Button>
@@ -1486,7 +1793,7 @@ export default function Settings() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="maintContact">Support Email (optional)</Label>
+                    <Label htmlFor="maintContact">Support Email <OptionalMark /></Label>
                     <Input
                       id="maintContact"
                       type="email"
@@ -1498,7 +1805,12 @@ export default function Settings() {
                   </div>
 
                   <div className="flex justify-end pt-1">
-                    <Button onClick={handleSaveMaintenance} disabled={maintSaving} className="gap-2">
+                    <Button
+                      onClick={handleSaveMaintenance}
+                      disabled={maintSaving}
+                      className={cn("gap-2", inventoryCreateButtonClass)}
+                      style={inventoryCreateButtonStyle}
+                    >
                       <Save className="h-4 w-4" />
                       {maintSaving ? "Saving..." : "Save Maintenance Settings"}
                     </Button>
@@ -1511,93 +1823,175 @@ export default function Settings() {
 
         {/* LETTERS */}
         <TabsContent value="letters">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-primary" />
-                Letters
-              </CardTitle>
-              <CardDescription>
-                Upload your company&apos;s Employee Demobilization Letter template (.docx). This exact format will be auto-filled with employee details when generating demobilization letters.
-              </CardDescription>
+          <Card className="overflow-hidden border-[#D8E3F4] shadow-[0_8px_24px_rgba(30,58,138,0.06)]">
+            <CardHeader className="relative border-b border-[#E6EDF8] bg-gradient-to-br from-[#F7F9FD] via-white to-[#EEF4FC] pb-5">
+              <div className="min-w-0 space-y-2">
+                <CardTitle className="flex items-center gap-2.5 text-xl font-semibold tracking-tight text-[#0F1C33]">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FB] text-[#2B7BE8] ring-1 ring-[#D7E3F5]">
+                    <FileText className="h-5 w-5" />
+                  </span>
+                  Letters
+                </CardTitle>
+                <CardDescription className="max-w-2xl text-sm leading-relaxed text-[#64748B]">
+                  Upload .docx templates once. BizOne fills employee details automatically when you generate
+                  contracts or demobilization letters.
+                </CardDescription>
+              </div>
             </CardHeader>
-            <CardContent className="space-y-6">
+            <CardContent className="space-y-5 p-5 md:p-6">
               {settingsLoading ? (
-                <div className="h-24 bg-muted animate-pulse rounded-md" />
+                <div className="h-40 animate-pulse rounded-2xl bg-muted" />
               ) : (
                 <>
-                  <div className="rounded-lg border p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-sm">Demobilization Letter Template</span>
-                      {demobLetterName && (
-                        <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded font-medium">
-                          {demobLetterName}
+                  {/* 1. Employee Work Contract */}
+                  <div className="rounded-2xl border border-[#DCE5F5] bg-white p-5 shadow-sm md:p-6">
+                    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FB] text-[#2B7BE8] ring-1 ring-[#D7E3F5]">
+                          <FileSignature className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-md bg-[#EEF3FB] px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-[#2F4FC4]">
+                              01
+                            </span>
+                            <h3 className="text-base font-semibold text-[#0F1C33]">Employee Work Contract</h3>
+                          </div>
+                          <p className="text-sm leading-relaxed text-[#64748B]">
+                            Used on the Employee page for contract download. Placeholders are filled from employee and company data.
+                          </p>
+                        </div>
+                      </div>
+                      {workContractName ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{workContractName}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-500">
+                          No file uploaded
                         </span>
                       )}
                     </div>
-                    <Input
-                      type="file"
-                      accept=".docx,.doc,.html,.txt"
-                      disabled={!isAdmin}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === "string") {
-                            setDemobLetterTemplate(reader.result);
-                            setDemobLetterName(file.name);
-                            setLettersEditing(true);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Supported placeholders in .docx: [COMPANY NAME], [Company Address], [Contact Number], [Email Address], [DD/MM/YYYY], [Employee Full Name], [Employee Name], [Employee ID], [FIN / Work Pass Number], [Job Designation], [Last Working Date].
-                    </p>
+                    <label
+                      className={`flex cursor-pointer flex-col gap-2.5 rounded-xl border border-dashed px-4 py-4 transition-colors ${
+                        isAdmin
+                          ? "border-[#C5D4EE] bg-[#F8FAFD] hover:border-[#2B7BE8]/50 hover:bg-[#F0F5FC]"
+                          : "cursor-not-allowed border-slate-200 bg-slate-50 opacity-70"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A8A]">
+                        <Upload className="h-4 w-4" />
+                        {workContractName ? "Replace contract template" : "Choose contract template"}
+                      </div>
+                      <Input
+                        type="file"
+                        accept=".docx,.doc,.html,.txt"
+                        disabled={!isAdmin}
+                        className="h-10 cursor-pointer border-0 bg-transparent p-0 text-sm shadow-none file:mr-3 file:rounded-md file:border-0 file:bg-[#EEF3FB] file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-[#1E3A8A]"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              setWorkContractTemplate(reader.result);
+                              setWorkContractName(file.name);
+                              setLettersEditing(true);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                      <p className="text-sm text-[#7B8BA5]">Accepted: .docx, .doc, .html, .txt</p>
+                    </label>
                   </div>
-                  <div className="rounded-lg border p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-sm">Employee Work Contract</span>
-                      {workContractName && (
-                        <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded font-medium">
-                          {workContractName}
+
+                  {/* 2. Demobilization Letter */}
+                  <div className="rounded-2xl border border-[#DCE5F5] bg-white p-5 shadow-sm md:p-6">
+                    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FB] text-[#2B7BE8] ring-1 ring-[#D7E3F5]">
+                          <ScrollText className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-md bg-[#EEF3FB] px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-[#2F4FC4]">
+                              02
+                            </span>
+                            <h3 className="text-base font-semibold text-[#0F1C33]">Demobilization Letter Template</h3>
+                          </div>
+                          <p className="text-sm leading-relaxed text-[#64748B]">
+                            Auto-filled when generating demobilization letters from the Employee page.
+                          </p>
+                        </div>
+                      </div>
+                      {demobLetterName ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{demobLetterName}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-500">
+                          No file uploaded
                         </span>
                       )}
                     </div>
-                    <Input
-                      type="file"
-                      accept=".docx,.doc,.html,.txt"
-                      disabled={!isAdmin}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === "string") {
-                            setWorkContractTemplate(reader.result);
-                            setWorkContractName(file.name);
-                            setLettersEditing(true);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Upload Employee Work Contract template (.docx). It will be auto-filled with employee details and available for download in the Employee page.
-                    </p>
+                    <label
+                      className={`flex cursor-pointer flex-col gap-2.5 rounded-xl border border-dashed px-4 py-4 transition-colors ${
+                        isAdmin
+                          ? "border-[#C5D4EE] bg-[#F8FAFD] hover:border-[#2B7BE8]/50 hover:bg-[#F0F5FC]"
+                          : "cursor-not-allowed border-slate-200 bg-slate-50 opacity-70"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A8A]">
+                        <Upload className="h-4 w-4" />
+                        {demobLetterName ? "Replace demobilization template" : "Choose demobilization template"}
+                      </div>
+                      <Input
+                        type="file"
+                        accept=".docx,.doc,.html,.txt"
+                        disabled={!isAdmin}
+                        className="h-10 cursor-pointer border-0 bg-transparent p-0 text-sm shadow-none file:mr-3 file:rounded-md file:border-0 file:bg-[#EEF3FB] file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-[#1E3A8A]"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              setDemobLetterTemplate(reader.result);
+                              setDemobLetterName(file.name);
+                              setLettersEditing(true);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                      <p className="text-sm text-[#7B8BA5]">Accepted: .docx, .doc, .html, .txt</p>
+                    </label>
                   </div>
-                  <div className="flex items-center gap-3">
-                    {isAdmin && (
-                      <Button onClick={handleSaveLetters} disabled={updateSettings.isPending || (!demobLetterTemplate && !workContractTemplate)} className="gap-2">
-                        <Save className="h-4 w-4" />
-                        {updateSettings.isPending ? "Saving..." : "Save Letter Template"}
-                      </Button>
-                    )}
-                    {!isAdmin && (
-                      <p className="text-xs text-muted-foreground">Only administrators can update letter templates.</p>
-                    )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E6EDF8] pt-4">
+                    <p className="text-sm text-[#7B8BA5]">
+                      {lettersEditing
+                        ? "You have unsaved template changes."
+                        : "Templates are applied company-wide after you save."}
+                    </p>
+                    <div className="flex items-center gap-3">
+                      {isAdmin ? (
+                        <Button
+                          onClick={handleSaveLetters}
+                          disabled={updateSettings.isPending}
+                          className={cn("gap-2", inventoryCreateButtonClass)}
+                          style={inventoryCreateButtonStyle}
+                        >
+                          <Save className="h-4 w-4" />
+                          {updateSettings.isPending ? "Saving..." : "Save Letter Templates"}
+                        </Button>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">Only administrators can update letter templates.</p>
+                      )}
+                    </div>
                   </div>
                 </>
               )}

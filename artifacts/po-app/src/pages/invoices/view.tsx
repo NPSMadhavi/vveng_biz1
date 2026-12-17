@@ -14,7 +14,7 @@ import { ArrowLeft, Pencil, Eye, Lock, Ban, CheckCircle2, Trash2, Plus, DollarSi
 import { fmtDate, cn } from "@/lib/utils";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
 import { generateInvoice_PDF } from "@/lib/pdf";
-import { generateInvoicePdfSmart, listInvoiceReportTemplates } from "@/lib/report-designer/api";
+import { listInvoiceReportTemplates } from "@/lib/report-designer/api";
 import { deliveryOrderAttachmentNames, deliveryOrderPdfAttachments, invoiceEmailBody, markDeliveryOrdersSent, useInvoiceDeliveryOrders } from "@/lib/invoice-delivery-order-email";
 import { PdfPreviewModal, SENT_TO_EXTERNAL } from "@/components/pdf-preview-modal";
 import { ManpowerCustomerBillingRatesViewCard } from "@/components/manpower-quotation-fields";
@@ -89,7 +89,7 @@ function withTimesheetSnapshot(invoice: any, companyId?: number | null) {
   return { ...invoice, manpowerDetails: md };
 }
 
-/** Same as save-time preview: manpower + timesheet must use built-in PDF (GST + attached timesheet). */
+/** Match SO / PI: built-in Tax Invoice layout (Invoice Number, dd-mm-yyyy, refs). */
 function generateInvoiceViewPdf(
   invoice: any,
   company: any,
@@ -97,16 +97,9 @@ function generateInvoiceViewPdf(
   opts?: { returnBase64?: boolean; filename?: string; templateId?: number | null },
 ) {
   const enriched = withTimesheetSnapshot(invoice, company?.id ?? null);
-  const fallback = () => generateInvoice_PDF(enriched, company, settings, opts);
-  const md = enriched?.manpowerDetails;
-  const hasTimesheet =
-    Array.isArray(md?.timesheetSnapshot?.entries) && md.timesheetSnapshot.entries.length > 0;
-  const hasBillingRates =
-    Array.isArray(md?.customerBillingRates) && md.customerBillingRates.length > 0;
-  if (hasTimesheet || hasBillingRates) return fallback();
-  return generateInvoicePdfSmart(enriched?.id, fallback, {
+  return generateInvoice_PDF(enriched, company, settings, {
     ...opts,
-    filename: opts?.filename || `${enriched?.invNumber || "invoice"}.pdf`,
+    numberLabel: "Invoice Number",
   });
 }
 import { useToast } from "@/hooks/use-toast";
@@ -169,7 +162,6 @@ function buildInvoiceCopyPrefill(doc: any) {
     termsAndConditions: doc.termsAndConditions || "",
     deliveryInstructions: doc.deliveryInstructions || "",
     customerNote: doc.customerNote || "",
-    authorisedSignature: doc.authorisedSignature || "",
     deliveryDate: doc.deliveryDate || "",
     tax: taxPct,
     discountAmount: disc,
@@ -636,10 +628,10 @@ export default function InvoiceView() {
           <CardHeader><CardTitle className="text-base">Invoice Details</CardTitle></CardHeader>
           <CardContent className="space-y-3 text-sm">
             {doc.paymentTerms && <div className="flex justify-between"><span className="text-muted-foreground">Payment Terms</span><span>{doc.paymentTerms}</span></div>}
-            {(doc as any).poRefNo && <div className="flex justify-between"><span className="text-muted-foreground">PO Reference</span><span className="font-mono">{(doc as any).poRefNo}</span></div>}
+            {(doc as any).poRefNo && <div className="flex justify-between"><span className="text-muted-foreground">Customer PO Ref</span><span className="font-mono">{(doc as any).poRefNo}</span></div>}
             {isManpower && (doc as any).manpowerDetails?.workLocation && <div className="flex justify-between gap-4"><span className="text-muted-foreground">Work Location / Site</span><span className="text-right">{(doc as any).manpowerDetails.workLocation}</span></div>}
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Sales Order</span>
+              <span className="text-muted-foreground">Sales Order Ref No.</span>
               {(doc as any).soNumber ? (
                 <button
                   type="button"
@@ -658,14 +650,6 @@ export default function InvoiceView() {
               <div className="border-t pt-2 mt-2">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Additional Notes</span>
                 <p className="mt-1 text-sm text-foreground whitespace-pre-line">{(doc as any).termsAndConditions}</p>
-              </div>
-            )}
-            {(doc as any).authorisedSignature && (
-              <div className="border-t pt-2 mt-2">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide block mb-1">Authorised Signature</span>
-                <div className="border rounded bg-white p-2 w-fit max-w-[200px]">
-                  <img src={(doc as any).authorisedSignature} alt="Signature" className="max-h-16 object-contain" />
-                </div>
               </div>
             )}
           </CardContent>

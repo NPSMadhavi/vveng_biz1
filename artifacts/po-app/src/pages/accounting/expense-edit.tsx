@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState, useCallback, useEffect } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -18,12 +19,24 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
-import { ArrowLeft, Upload, Trash2 } from "lucide-react";
+import { Upload, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
 import { BankAccountField } from "@/components/bank-account-field";
 import { LedgerCombobox, type LedgerAccount } from "@/components/ledger-combobox";
 import { VendorPayeeField } from "@/components/vendor-payee-field";
+import {
+  ManagementPageHeader,
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventorySelectTriggerClass,
+} from "@/pages/inventory/inventory-page-ui";
+import { FormStickyActions } from "@/components/form-sticky-actions";
+
+const fieldClass = cn(inventoryFieldClass, "h-12 text-[15px]");
+const selectClass = cn(inventorySelectTriggerClass, "h-12 text-[15px]");
+const sectionCardClass = "rounded-2xl border border-[#E8EEF5] bg-white shadow-sm";
 
 interface ExpenseForm {
   expenseDate: string;
@@ -343,34 +356,30 @@ export default function ExpenseEdit() {
   if (isLoading || !loaded) return <div className="max-w-[1600px] mx-auto px-4 py-12 text-center text-muted-foreground">Loading…</div>;
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" type="button" onClick={() => setLocation(withReturnTo(`/accounting/expenses/${id}`))}>
-            <ArrowLeft className="h-4 w-4" />
+    <div className="space-y-6">
+      <ManagementPageHeader
+        title="Edit Expense"
+        onBack={() => setLocation(withReturnTo(`/accounting/expenses/${id}`))}
+        action={
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon"
+            className="h-11 w-11 rounded-xl"
+            onClick={() => setDeleteOpen(true)}
+            disabled={saving || deleteMutation.isPending}
+            title="Delete"
+          >
+            <Trash2 className="h-4 w-4" />
           </Button>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Edit Expense</h1>
-        </div>
+        }
+      />
 
-        <Button
-          type="button"
-          variant="destructive"
-          size="icon"
-          className="h-9 w-9"
-          onClick={() => setDeleteOpen(true)}
-          disabled={saving || deleteMutation.isPending}
-          title="Delete"
-        >
-          <Trash2 className="h-4 w-4" />
-        </Button>
-      </div>
-
-      <form onSubmit={handleSubmit(d => onSubmit(d))} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <Card>
-            <CardHeader><CardTitle className="text-base">Expense Details</CardTitle></CardHeader>
+      <form onSubmit={handleSubmit(d => onSubmit(d))} className="space-y-6">
+          <Card className={sectionCardClass}>
+            <CardHeader><CardTitle className="text-lg font-bold text-[#1E3A8A]">Expense Details</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="expenseDate">Expense Date <span className="text-destructive">*</span></Label>
                   <Input
@@ -378,16 +387,16 @@ export default function ExpenseEdit() {
                     type="date"
                     value={expenseDate || ""}
                     onChange={(e) => setValue("expenseDate", e.target.value, { shouldDirty: true, shouldValidate: true })}
+                    className={fieldClass}
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label>Currency</Label>
                   <Select value={currency} onValueChange={v => setValue("currency", v)}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger className={selectClass}><SelectValue /></SelectTrigger>
                     <SelectContent>{CURRENCIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
-
                 <div className="space-y-1.5">
                   <Label htmlFor="vendorName">Vendor / Payee Name <span className="text-destructive">*</span></Label>
                   <VendorPayeeField
@@ -396,24 +405,22 @@ export default function ExpenseEdit() {
                     onChange={(value) => setValue("vendorName", value, { shouldDirty: true, shouldValidate: true })}
                   />
                 </div>
-
                 <div className="space-y-1.5">
                   <Label>Ledger <span className="text-destructive">*</span></Label>
                   <LedgerCombobox accounts={accounts} value={accountId} onChange={onLedgerChange} />
                 </div>
-              </div>
-
-              <BankAccountField
-                paymentMethod={watch("paymentMethod")}
-                onPaymentMethodChange={(v) => setValue("paymentMethod", v)}
-                selectedBankAccount={selectedBank}
-                onBankAccountChange={setSelectedBank}
-                paymentMethods={PAYMENT_METHODS}
-              />
-
-              <div className="space-y-1.5">
-                <Label>Description <span className="text-destructive">*</span></Label>
-                <Input {...register("description", { required: true })} />
+                <BankAccountField
+                  className="contents"
+                  paymentMethod={watch("paymentMethod")}
+                  onPaymentMethodChange={(v) => setValue("paymentMethod", v)}
+                  selectedBankAccount={selectedBank}
+                  onBankAccountChange={setSelectedBank}
+                  paymentMethods={PAYMENT_METHODS}
+                />
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label>Description <span className="text-destructive">*</span></Label>
+                  <Input {...register("description", { required: true })} />
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -421,7 +428,7 @@ export default function ExpenseEdit() {
           <Card>
             <CardHeader><CardTitle className="text-base">Amounts & GST</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
                   <div className="flex min-h-6 items-center justify-between gap-2">
                     <Label htmlFor="amount" className="leading-none">Taxable Amount <span className="text-destructive">*</span></Label>
@@ -459,9 +466,6 @@ export default function ExpenseEdit() {
                     readOnly={showIncludingTax || (gstClaimable && isStandardRated)}
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label>GST Treatment</Label>
                   <Select value={gstTreatment} onValueChange={onGstTreatmentChange}>
@@ -472,6 +476,24 @@ export default function ExpenseEdit() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="flex items-center justify-between rounded-lg border p-3">
+                  <div>
+                    <p className="text-sm font-medium">GST Input Tax Claimable</p>
+                    <p className="text-xs text-muted-foreground">Claim GST back from IRAS if vendor is GST-registered</p>
+                  </div>
+                  <Switch checked={gstClaimable} onCheckedChange={onGstClaimableChange} />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border p-3">
+                  <div>
+                    <p className="text-sm font-medium">Tax Deductible</p>
+                    <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
+                  </div>
+                  <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -490,36 +512,18 @@ export default function ExpenseEdit() {
                   </Select>
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="flex items-center justify-between rounded-lg border p-3">
-                  <div>
-                    <p className="text-sm font-medium">GST Input Tax Claimable</p>
-                    <p className="text-xs text-muted-foreground">Claim GST back from IRAS if vendor is GST-registered</p>
-                  </div>
-                  <Switch checked={gstClaimable} onCheckedChange={onGstClaimableChange} />
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border p-3">
-                  <div>
-                    <p className="text-sm font-medium">Tax Deductible</p>
-                    <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
-                  </div>
-                  <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
-                </div>
-              </div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader><CardTitle className="text-base">Notes & Receipt</CardTitle></CardHeader>
-            <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Internal Notes</Label>
                 <Textarea rows={3} {...register("notes")} />
               </div>
               <div className="space-y-1.5">
-                <Label>Replace Receipt (optional)</Label>
+                <Label>Replace Receipt <OptionalMark /></Label>
                 <label className="flex h-[88px] items-center gap-2 border-2 border-dashed rounded-lg p-4 cursor-pointer hover:bg-muted/30 transition-colors">
                   <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
                   <span className="text-sm text-muted-foreground">{receiptFileName ?? "Click to upload new receipt (PDF, PNG, JPG)"}</span>
@@ -531,56 +535,65 @@ export default function ExpenseEdit() {
               </div>
             </CardContent>
           </Card>
-        </div>
 
-        <div className="space-y-4">
-          <Card className={!isDeductible ? "border-red-200 bg-red-50/30" : deductiblePct === 50 ? "border-amber-200 bg-amber-50/30" : "border-green-200 bg-green-50/30"}>
-            <CardHeader><CardTitle className="text-sm">IRAS Summary</CardTitle></CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Net Amount</span>
+          <Card className={cn(sectionCardClass, !isDeductible ? "border-red-200 bg-red-50/30" : deductiblePct === 50 ? "border-amber-200 bg-amber-50/30" : "border-green-200 bg-green-50/30")}>
+            <CardHeader><CardTitle className="text-lg font-bold text-[#1E3A8A]">IRAS Summary</CardTitle></CardHeader>
+            <CardContent className="grid grid-cols-1 gap-4 text-[15px] sm:grid-cols-2 lg:grid-cols-3">
+              <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                <span className="text-[#64748B]">Net Amount</span>
                 <span className="font-mono font-medium">{currency} {netValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">GST ({gstRate}%)</span>
+              <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                <span className="text-[#64748B]">GST ({gstRate}%)</span>
                 <span className="font-mono text-blue-600">{currency} {gstValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
-              <div className="flex justify-between border-t pt-2 font-medium">
-                <span>Total (incl. GST)</span>
-                <span className="font-mono">{currency} {totalValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                <span className="font-medium text-[#0F172A]">Total (incl. GST)</span>
+                <span className="font-mono font-semibold">{currency} {totalValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">GST Input Tax</span>
-                <Badge variant="outline" className={gstClaimable ? "text-blue-700 border-blue-300" : "text-muted-foreground"}>
+              <div className="flex items-center justify-between gap-3 sm:block sm:space-y-1">
+                <span className="text-[#64748B]">GST Input Tax</span>
+                <Badge variant="outline" className={gstClaimable ? "border-blue-300 text-blue-700" : "text-[#64748B]"}>
                   {gstClaimable ? "Claimable" : "Not claimable"}
                 </Badge>
               </div>
-              <div className="flex justify-between items-center border-t pt-2">
-                <span className="text-muted-foreground">Tax Deductible</span>
+              <div className="flex items-center justify-between gap-3 sm:block sm:space-y-1">
+                <span className="text-[#64748B]">Tax Deductible</span>
                 {isDeductible ? (
                   <Badge className="bg-green-100 text-green-800 hover:bg-green-100">{deductiblePct}%</Badge>
                 ) : (
-                  <Badge variant="outline" className="text-red-600 border-red-300">Non-deductible</Badge>
+                  <Badge variant="outline" className="border-red-300 text-red-600">Non-deductible</Badge>
                 )}
               </div>
-              <div className="flex justify-between border-t pt-2">
-                <span className="font-medium">Allowable Deduction</span>
+              <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                <span className="font-medium text-[#0F172A]">Allowable Deduction</span>
                 <span className="font-mono font-bold text-green-700">{currency} {calcDeductibleAmount().toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
             </CardContent>
           </Card>
 
-          <div className="flex flex-col gap-2">
-            <Button type="button" variant="outline" disabled={saving}
-              onClick={handleSubmit(d => onSubmit(d, "draft"))}>
-              Save as Draft
+          <FormStickyActions>
+            <Button type="button" variant="outline" onClick={() => setLocation(withReturnTo(`/accounting/expenses/${id}`))}>
+              Cancel
             </Button>
-            <Button type="button" disabled={saving}
-              onClick={handleSubmit(d => onSubmit(d, "confirmed"))}>
-              Save & Confirm
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={handleSubmit(d => onSubmit(d, "draft"))}
+            >
+              {saving ? "Saving..." : "Save as Draft"}
             </Button>
-          </div>
-        </div>
+            <Button
+              type="button"
+              disabled={saving}
+              className={inventoryCreateButtonClass}
+              style={inventoryCreateButtonStyle}
+              onClick={handleSubmit(d => onSubmit(d, "confirmed"))}
+            >
+              {saving ? "Saving..." : "Confirm & Post"}
+            </Button>
+          </FormStickyActions>
       </form>
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>

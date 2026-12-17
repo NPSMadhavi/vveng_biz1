@@ -8,4 +8,4 @@ export const payrollCancelButtonClass =
 export const payrollOutlineButtonClass =
   "border border-[#2563EB] bg-white text-[#2563EB] hover:bg-[#2563EB] hover:text-white";
 
-export const payrollFormLabelClass = "text-sm font-medium text-[#111827]";
+export const payrollFormLabelClass = "text-[17px] font-semibold text-[#334155]";

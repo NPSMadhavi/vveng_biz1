@@ -1,13 +1,11 @@
 import { useState, useEffect, Fragment, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import { useAiAgentActions } from "@/hooks/useAiAgentActions";
-import { registerSampleImport } from "@/lib/ai-agent-page-action";
 import {
   ManagementPageHeader,
   ManagementTableCard,
   ManagementTableContainer,
   ManagementEmptyState,
-  ManagementSearchBar,
 } from "@/operations-8june/components/layout/ManagementPageUI";
 import { 
   Table, 
@@ -29,6 +27,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Employee } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
 import { usePagination } from "@/hooks/use-pagination";
+import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import {
   exportEmployeesToExcel,
@@ -49,6 +48,7 @@ import {
   Upload,
   ChevronDown,
   KeyRound,
+  Wrench,
   Copy,
   Check,
   ShieldCheck,
@@ -57,15 +57,22 @@ import {
   Mail,
   Send,
   CheckCircle2,
+  Users,
+  Briefcase,
+  Search,
+  Layers,
+  Calendar,
 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   EntityViewDialog,
   EntityViewField,
@@ -83,6 +90,15 @@ export default function EmployeesPage() {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [searchTerm, setSearchTerm] = useState("");
+  const [statusTab, setStatusTab] = useState<"all" | "active" | "inactive">("all");
+  const [cardFilter, setCardFilter] = useState<"all" | "departments" | "designations" | "newJoinings">("all");
+
+  const isJoinedThisMonth = (employee: Employee) => {
+    if (!employee.joinDate) return false;
+    const d = new Date(employee.joinDate);
+    const now = new Date();
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  };
   const [isDocumentFormOpen, setIsDocumentFormOpen] = useState(false);
   const [documentFormPending, setDocumentFormPending] = useState(false);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
@@ -124,9 +140,43 @@ export default function EmployeesPage() {
     documentEmployee: handleAddDocument,
   });
 
+  const isActiveEmployee = (employee: Employee) => {
+    const status = String(employee.status ?? "active").toLowerCase();
+    return status === "active" || status === "";
+  };
+
+  const employeeStats = useMemo(() => {
+    const departments = new Set(
+      employees.map((e) => String(e.department ?? "").trim()).filter(Boolean),
+    );
+    const designations = new Set(
+      employees.map((e) => String(e.designation ?? "").trim()).filter(Boolean),
+    );
+    const now = new Date();
+    const newJoinings = employees.filter((e) => {
+      if (!e.joinDate) return false;
+      const d = new Date(e.joinDate);
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }).length;
+    const activeCount = employees.filter(isActiveEmployee).length;
+    const inactiveCount = employees.length - activeCount;
+    return {
+      total: employees.length,
+      departments: departments.size,
+      designations: designations.size,
+      newJoinings,
+      activeCount,
+      inactiveCount,
+    };
+  }, [employees]);
+
   const filteredEmployees = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    const filtered = employees.filter((employee) => {
+    let filtered = employees.filter((employee) => {
+      const active = isActiveEmployee(employee);
+      if (statusTab === "active" && !active) return false;
+      if (statusTab === "inactive" && active) return false;
+      if (cardFilter === "newJoinings" && !isJoinedThisMonth(employee)) return false;
       if (!q) return true;
       return [
         employee.employeeId,
@@ -151,15 +201,38 @@ export default function EmployeesPage() {
       return s.replace(/(\d+)/g, (n) => n.padStart(12, "0"));
     };
 
-    return [...filtered].sort((a, b) => {
+    filtered = [...filtered].sort((a, b) => {
       const tb = ts(b) - ts(a);
       if (tb !== 0) return tb;
       if (b.id !== a.id) return b.id - a.id;
       return naturalId(a.employeeId).localeCompare(naturalId(b.employeeId));
     });
-  }, [employees, searchTerm]);
+
+    // Departments / Designations cards: one employee row per unique value
+    if (cardFilter === "departments" || cardFilter === "designations") {
+      const seen = new Set<string>();
+      const unique: Employee[] = [];
+      for (const emp of filtered) {
+        const key =
+          cardFilter === "departments"
+            ? String(emp.department ?? "").trim().toLowerCase()
+            : String(emp.designation ?? "").trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        unique.push(emp);
+      }
+      return unique;
+    }
+
+    return filtered;
+  }, [employees, searchTerm, statusTab, cardFilter]);
 
   const { page, setPage, totalPages, paginatedItems } = usePagination(filteredEmployees);
+
+  useEffect(() => {
+    setPage(1);
+  }, [statusTab, searchTerm, cardFilter, setPage]);
+
 
   const handleExport = (formatType: "excel" | "pdf") => {
     if (filteredEmployees.length === 0) {
@@ -236,14 +309,6 @@ export default function EmployeesPage() {
 
   /** The built-in 3-row sample CSV, without the computer's file window. */
   const loadSampleImport = () => loadImportFile(sampleEmployeeCsvFile());
-
-  // The assistant's "import sample employees" (pageAction import, source sample) loads it here.
-  const loadImportFileRef = useRef(loadImportFile);
-  loadImportFileRef.current = loadImportFile;
-  useEffect(() => registerSampleImport(async () => {
-    const rows = await loadImportFileRef.current(sampleEmployeeCsvFile());
-    return { ok: rows > 0, rows, label: "sample employee CSV" };
-  }), []);
 
   const confirmImport = async () => {
     if (importPreviewRows.length === 0) return;
@@ -362,24 +427,24 @@ export default function EmployeesPage() {
       <ManagementPageHeader
         title="Employees"
         action={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+              className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
               onClick={() => downloadEmployeeImportTemplate()}
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4 text-[#2563EB]" />
               Download Template
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+                  className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
                   disabled={importing}
                 >
-                  <Upload className="h-4 w-4" />
+                  <Upload className="h-4 w-4 text-[#2563EB]" />
                   {importing ? "Importing..." : "Import"}
                   <ChevronDown className="h-4 w-4 opacity-60" />
                 </Button>
@@ -403,10 +468,10 @@ export default function EmployeesPage() {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+                  className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
                   disabled={filteredEmployees.length === 0}
                 >
-                  <Download className="h-4 w-4" />
+                  <Download className="h-4 w-4 text-[#2563EB]" />
                   Export
                   <ChevronDown className="h-4 w-4 opacity-60" />
                 </Button>
@@ -427,7 +492,12 @@ export default function EmployeesPage() {
               </DropdownMenuContent>
             </DropdownMenu>
             <Button
-              className="bg-[#2563EB] text-white shadow-sm hover:bg-[#2563EB]"
+              className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={{
+                backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                backgroundColor: "#2B7BE8",
+                borderColor: "transparent",
+              }}
               onClick={() => setLocation("/employees/new")}
             >
               <Plus className="mr-2 h-4 w-4" /> Create Employee
@@ -436,13 +506,123 @@ export default function EmployeesPage() {
         }
       />
 
-      <ManagementSearchBar
-        value={searchTerm}
-        onChange={setSearchTerm}
-        placeholder="Search..."
-      />
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          {
+            key: "all" as const,
+            label: "Total Employees",
+            value: employeeStats.total,
+            icon: Users,
+            iconWrap: "bg-[#E8F1FF]",
+            iconColor: "text-[#2563EB]",
+          },
+          {
+            key: "departments" as const,
+            label: "Departments",
+            value: employeeStats.departments,
+            icon: Layers,
+            iconWrap: "bg-[#E7F8EF]",
+            iconColor: "text-[#16A34A]",
+          },
+          {
+            key: "designations" as const,
+            label: "Designations",
+            value: employeeStats.designations,
+            icon: Briefcase,
+            iconWrap: "bg-[#E8F1FF]",
+            iconColor: "text-[#2563EB]",
+          },
+          {
+            key: "newJoinings" as const,
+            label: "New Joinings (This Month)",
+            value: employeeStats.newJoinings,
+            icon: Calendar,
+            iconWrap: "bg-[#F3E8FF]",
+            iconColor: "text-[#9333EA]",
+          },
+        ].map((stat) => (
+          <button
+            key={stat.key}
+            type="button"
+            onClick={() => {
+              setCardFilter(stat.key);
+              if (stat.key === "all") setStatusTab("all");
+            }}
+            className={cn(
+              "rounded-2xl border bg-white px-5 py-4 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-all",
+              cardFilter === stat.key
+                ? "border-[#93C5FD] ring-2 ring-[#BFDBFE]"
+                : "border-[#E8EEF5] hover:border-[#BFDBFE]",
+            )}
+          >
+            <div className="flex items-center gap-3.5">
+              <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full", stat.iconWrap)}>
+                <stat.icon className={cn("h-5 w-5", stat.iconColor)} strokeWidth={2} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-[#64748B]">{stat.label}</p>
+                <p className="mt-0.5 text-[28px] font-bold leading-none tracking-tight text-[#0F172A]">{stat.value}</p>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
 
       <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+          <div className="flex flex-col gap-3 border-b border-[#E8EDF5] px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStatusTab("all")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+                  statusTab === "all"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+                    : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+                )}
+              >
+                <Users className="h-4 w-4" />
+                All Employees ({employeeStats.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("active")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+                  statusTab === "active"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+                    : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-[#22C55E]" />
+                Active ({employeeStats.activeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("inactive")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+                  statusTab === "inactive"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+                    : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-[#94A3B8]" />
+                Inactive ({employeeStats.inactiveCount})
+              </button>
+            </div>
+
+            <div className="relative w-full min-w-[260px] max-w-md lg:w-[380px]">
+              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <Input
+                placeholder="Search by ID, name, department or designation..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-white pl-10 pr-3 text-sm text-gray-700 shadow-none outline-none transition-all duration-200 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </div>
+
           {isLoading ? (
             <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
           ) : isError ? (
@@ -451,22 +631,39 @@ export default function EmployeesPage() {
             </p>
           ) : employees.length > 0 && filteredEmployees.length > 0 ? (
             <ManagementTableContainer>
-              <Table>
+              <Table className="w-full border-collapse">
                 <TableHeader>
-                  <TableRow>
-                    <TableHead>Employee ID</TableHead>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Department</TableHead>
-                    <TableHead>Designation</TableHead>
-                    <TableHead>Joining Date</TableHead>
-                    <TableHead>Nationality</TableHead>
-                    <TableHead className="w-px text-left">Actions</TableHead>
+                  <TableRow className="border-0 hover:bg-transparent">
+                    {[
+                      "Employee ID",
+                      "Name",
+                      "Department",
+                      "Designation",
+                      "Joining Date",
+                      "Nationality",
+                      "Actions",
+                    ].map((label, index, arr) => (
+                      <TableHead
+                        key={label}
+                        className={cn(
+                          "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                          index === 0 && "rounded-l-xl",
+                          index === arr.length - 1 && "rounded-r-xl",
+                          label === "Actions" && "w-px",
+                        )}
+                      >
+                        {label}
+                      </TableHead>
+                    ))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {paginatedItems.map((employee) => (
-                    <TableRow key={employee.id}>
-                      <TableCell className="font-medium text-[#111827]">
+                    <TableRow
+                      key={employee.id}
+                      className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]"
+                    >
+                      <TableCell className="px-4 py-3.5 text-left text-[16px] font-semibold text-[#111827]">
                         <button
                           type="button"
                           onClick={() => handleViewEmployee(employee.id)}
@@ -475,9 +672,9 @@ export default function EmployeesPage() {
                           {employee.employeeId}
                         </button>
                       </TableCell>
-                      <TableCell className="text-[#444651]">
+                      <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#475569]">
                         <div className="flex items-center gap-2.5">
-                          <div className="h-8 w-8 rounded-full border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center font-bold text-xs text-slate-500 shadow-xs">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-xs font-bold text-[#64748B]">
                             {(employee as any).profilePhoto ? (
                               <img
                                 src={
@@ -493,21 +690,26 @@ export default function EmployeesPage() {
                               (employee.name || "E").charAt(0).toUpperCase()
                             )}
                           </div>
-                          <span className="font-medium text-[#111827]">{employee.name}</span>
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-[#475569]">{employee.name}</div>
+                            <div className="truncate text-xs text-[#94A3B8]">{employee.designation || "—"}</div>
+                          </div>
                         </div>
                       </TableCell>
-                      <TableCell className="text-[#444651]">{employee.department}</TableCell>
-                      <TableCell className="text-[#444651]">{employee.designation}</TableCell>
-                      <TableCell className="whitespace-nowrap text-[#444651]">
+                      <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#475569]">
+                        {employee.department || "—"}
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#475569]">{employee.designation || "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap px-4 py-3.5 text-left text-[16px] text-[#475569]">
                         {employee.joinDate
                           ? format(new Date(employee.joinDate), "MMM d, yyyy")
                           : "—"}
                       </TableCell>
-                      <TableCell className="text-[#444651]">
+                      <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#475569]">
                         {employee.nationality?.trim() || "—"}
                       </TableCell>
-                      <TableCell className="w-px whitespace-nowrap">
-                        <div className="flex items-center justify-start gap-2">
+                      <TableCell className="w-px whitespace-nowrap px-4 py-3.5">
+                        <div className="flex items-center justify-start gap-0.5">
                           <button
                             type="button"
                             title="View employee"
@@ -515,9 +717,9 @@ export default function EmployeesPage() {
                             data-veda-action="view"
                             data-veda-row-id={employee.id}
                             onClick={() => handleViewEmployee(employee.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 active:scale-95"
+                            className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#64748B] shadow-none hover:text-[#0F172A]"
                           >
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" strokeWidth={1.8} />
                           </button>
                           <button
                             type="button"
@@ -526,9 +728,9 @@ export default function EmployeesPage() {
                             data-veda-action="edit"
                             data-veda-row-id={employee.id}
                             onClick={() => handleEditEmployee(employee.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-[#2563EB] transition-colors hover:bg-blue-100 active:scale-95"
+                            className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#2B7BE8] shadow-none hover:text-[#1D4ED8]"
                           >
-                            <Edit2 className="h-4 w-4" />
+                            <Edit2 className="h-4 w-4" strokeWidth={1.8} />
                           </button>
                           <button
                             type="button"
@@ -537,9 +739,9 @@ export default function EmployeesPage() {
                             data-veda-action="credentials"
                             data-veda-row-id={employee.id}
                             onClick={() => handleOpenCredentials(employee)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 active:scale-95"
+                            className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#C2783B] shadow-none hover:text-[#9A5B20]"
                           >
-                            <KeyRound className="h-4 w-4" />
+                            <Wrench className="h-4 w-4" strokeWidth={1.8} />
                           </button>
                           <button
                             type="button"
@@ -548,9 +750,9 @@ export default function EmployeesPage() {
                             data-veda-action="document"
                             data-veda-row-id={employee.id}
                             onClick={() => handleAddDocument(employee.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-colors hover:bg-emerald-100 active:scale-95"
+                            className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#2F8F4E] shadow-none hover:text-[#166534]"
                           >
-                            <FileText className="h-4 w-4" />
+                            <FileText className="h-4 w-4" strokeWidth={1.8} />
                           </button>
                         </div>
                       </TableCell>
@@ -561,16 +763,25 @@ export default function EmployeesPage() {
             </ManagementTableContainer>
           ) : (
             <ManagementEmptyState
-              title={searchTerm ? "No results found" : "No employees found"}
+              title={
+                searchTerm || statusTab !== "all" || cardFilter !== "all"
+                  ? "No results found"
+                  : "No employees found"
+              }
               description={
-                searchTerm
-                  ? "Try adjusting your search terms."
+                searchTerm || statusTab !== "all" || cardFilter !== "all"
+                  ? "Try adjusting your search, status, or card filter."
                   : "Get started by creating a new employee."
               }
               action={
-                !searchTerm ? (
+                !searchTerm && statusTab === "all" && cardFilter === "all" ? (
                   <Button
-                    className="bg-[#2563EB] text-white shadow-sm hover:bg-[#2563EB]"
+                    className="border-0 text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+                    style={{
+                      backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                      backgroundColor: "#2B7BE8",
+                      borderColor: "transparent",
+                    }}
                     onClick={() => setLocation("/employees/new")}
                   >
                     <Plus className="mr-2 h-4 w-4" /> Add Employee
@@ -1081,31 +1292,54 @@ function AttendanceCredentialsModal({
   const employeeEmail = creds?.email || employee?.email || "";
   const photo = creds?.profilePhoto || (employee as any)?.profilePhoto;
 
+  const fieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+  const inputClass =
+    "h-11 rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25";
+  const modalShellClass = cn(
+    "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+    "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+    "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+    "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+    "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+    "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+  );
+  const iconBtnClass =
+    "h-10 w-10 shrink-0 rounded-xl border-[#E2E8F0] bg-white p-0 text-[#334155] hover:bg-[#F8FAFC]";
+  const actionBtnClass =
+    "h-10 shrink-0 gap-1.5 rounded-xl border-[#E2E8F0] bg-white px-3 text-[12px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
+
   return (
     <Dialog open={isOpen} onOpenChange={(open) => {
       if (!open) {
         onClose();
       }
     }}>
-      <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl border-0 shadow-2xl">
-        <div className="bg-gradient-to-br from-blue-600 via-blue-700 to-blue-800 p-6 text-white">
-          <div className="flex items-center gap-3.5">
-            <div className="h-12 w-12 rounded-full bg-white/20 backdrop-blur border border-white/30 flex items-center justify-center shrink-0">
-              <KeyRound className="h-6 w-6 text-white" />
+      <DialogContent className={cn(modalShellClass, "sm:max-w-[560px]")}>
+        <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+          <div
+            className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+            aria-hidden
+          />
+          <DialogHeader className="relative space-y-0 text-left">
+            <div className="flex items-start gap-3 pr-10">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                <KeyRound className="h-5 w-5" strokeWidth={2.1} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                  Attendance Login Credentials
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                  Credentials for BizOne Attendance Mobile Application
+                </DialogDescription>
+              </div>
             </div>
-            <div>
-              <h3 className="text-lg font-bold">Attendance Login Credentials</h3>
-              <p className="text-xs text-blue-100">
-                Credentials for BizOne Attendance Mobile Application
-              </p>
-            </div>
-          </div>
+          </DialogHeader>
         </div>
 
-        <div className="p-6 space-y-4 bg-white">
-          {/* Employee Summary Card */}
-          <div className="flex items-center gap-3.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="h-12 w-12 rounded-full border border-slate-300 bg-white overflow-hidden shrink-0 flex items-center justify-center text-slate-500 font-bold text-sm shadow-xs">
+        <div className="space-y-4 px-6 py-5">
+          <div className="flex items-center gap-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-white text-sm font-bold text-[#64748B]">
               {photo ? (
                 <img
                   src={
@@ -1120,56 +1354,48 @@ function AttendanceCredentialsModal({
                 (employee?.name || "E").charAt(0).toUpperCase()
               )}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-sm text-slate-900 truncate">{employee?.name}</span>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="truncate text-sm font-bold text-[#0F172A]">{employee?.name}</span>
+                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
                   {creds?.attendanceStatus === "suspended" ? "Suspended" : "Active"}
                 </span>
               </div>
-              <div className="text-xs text-slate-500 font-mono mt-0.5">
+              <div className="mt-0.5 font-mono text-xs text-[#64748B]">
                 ID: {employee?.employeeId} • {employee?.department || "Department"} • {employee?.designation || "Staff"}
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-blue-700 mt-1 font-medium">
-                <Mail className="h-3.5 w-3.5 text-blue-500" />
+              <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#3B82F6]">
+                <Mail className="h-3.5 w-3.5" />
                 <span className="truncate">{employeeEmail || "No email provided"}</span>
               </div>
             </div>
           </div>
 
-          {/* Attendance Username Section */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">Attendance App Username</label>
-              <span className="text-[11px] text-slate-500">Unique mobile login ID</span>
-            </div>
+            <Label className={fieldLabelClass}>Username</Label>
             <div className="flex items-center gap-2">
               <Input
                 value={isLoading ? "Loading..." : username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter attendance username"
-                className="font-mono text-xs bg-white border-slate-300 text-slate-900 font-semibold"
+                placeholder="Enter username"
+                className={cn(inputClass, "font-mono")}
               />
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 disabled={!username}
+                title="Copy username"
+                aria-label="Copy username"
                 onClick={() => handleCopy(username, "username", "Username")}
-                className="h-9 px-3 gap-1.5 text-xs shrink-0 border-slate-300 hover:bg-slate-50 font-medium"
+                className={iconBtnClass}
               >
-                {copiedField === "username" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-600" />}
-                {copiedField === "username" ? "Copied" : "Copy"}
+                {copiedField === "username" ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
               </Button>
             </div>
           </div>
 
-          {/* Attendance Password Section */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">Attendance App Password</label>
-              <span className="text-[11px] text-amber-700 font-medium">Auto-generated & emailed</span>
-            </div>
+            <Label className={fieldLabelClass}>Password</Label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Input
@@ -1177,12 +1403,12 @@ function AttendanceCredentialsModal({
                   value={isLoading ? "Loading..." : password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
-                  className="font-mono text-xs bg-amber-50/50 border-amber-300 text-slate-900 font-bold pr-9"
+                  className={cn(inputClass, "pr-9 font-mono")}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-3 text-[#94A3B8] hover:text-[#64748B]"
                   title={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -1191,93 +1417,58 @@ function AttendanceCredentialsModal({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 disabled={!password}
+                title="Copy password"
+                aria-label="Copy password"
                 onClick={() => handleCopy(password, "password", "Password")}
-                className="h-9 px-3 gap-1.5 text-xs shrink-0 border-slate-300 hover:bg-slate-50 font-medium"
+                className={iconBtnClass}
               >
-                {copiedField === "password" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-600" />}
-                {copiedField === "password" ? "Copied" : "Copy"}
+                {copiedField === "password" ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={handleGeneratePassword}
                 title="Generate new random password"
-                className="h-9 px-3 gap-1.5 text-xs shrink-0 border-amber-400 text-amber-800 hover:bg-amber-50 font-medium"
+                className={actionBtnClass}
               >
-                <RefreshCw className="h-3.5 w-3.5 text-amber-600" />
+                <RefreshCw className="h-3.5 w-3.5" />
                 Generate
               </Button>
             </div>
           </div>
+        </div>
 
-          {/* Email Delivery Info Box */}
-          <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900 space-y-1">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Mail className="h-4 w-4 text-blue-600" />
-                <span>Email Delivery: {employeeEmail || "No email configured"}</span>
-              </div>
-              {employeeEmail && (
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-blue-100 text-blue-800 font-medium">
-                  Auto-sent on create
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-blue-700 leading-relaxed">
-              Login credentials are automatically emailed to this address. You can update credentials or resend the email at any time.
-            </p>
-          </div>
-
-          {/* Quick Copy Full Details Button */}
-          <Button
+        <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+          <button
             type="button"
-            variant="outline"
-            className="w-full gap-2 text-xs border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-medium"
-            onClick={() => {
-              const message = `BizOne Attendance App Login Credentials\nEmployee: ${employee?.name} (${employee?.employeeId})\nEmail: ${employeeEmail}\nUsername: ${username}\nPassword: ${password}\n\nPlease download and log in to the BizOne Attendance Mobile Application.`;
-              handleCopy(message, "all", "All credentials");
+            onClick={onClose}
+            className="h-10 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[13px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!employeeEmail || isSendingEmail || isSaving}
+            onClick={handleSendEmail}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[13px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC] disabled:opacity-50"
+          >
+            <Send className={`h-3.5 w-3.5 ${isSendingEmail ? "animate-spin" : ""}`} />
+            {isSendingEmail ? "Sending..." : "Resend Email"}
+          </button>
+          <button
+            type="button"
+            disabled={isSaving || isSendingEmail}
+            onClick={() => handleSave(true)}
+            className="h-10 rounded-xl border-0 px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95 disabled:opacity-50"
+            style={{
+              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+              backgroundColor: "#2B7BE8",
             }}
           >
-            {copiedField === "all" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-600" />}
-            {copiedField === "all" ? "All Credentials Copied!" : "Copy Full Details for WhatsApp / Email"}
-          </Button>
-
-          {/* Action Buttons */}
-          <div className="pt-2 border-t flex items-center justify-between gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onClose}
-              className="text-xs px-4"
-            >
-              Close
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!employeeEmail || isSendingEmail || isSaving}
-                onClick={handleSendEmail}
-                className="gap-1.5 text-xs border-blue-300 text-blue-700 hover:bg-blue-50 font-medium"
-              >
-                <Send className={`h-3.5 w-3.5 ${isSendingEmail ? "animate-spin" : ""}`} />
-                {isSendingEmail ? "Sending..." : "Resend Email"}
-              </Button>
-              <Button
-                type="button"
-                disabled={isSaving || isSendingEmail}
-                onClick={() => handleSave(true)}
-                className="gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
-              >
-                <Check className="h-3.5 w-3.5" />
-                {isSaving ? "Saving..." : "Save & Send Email"}
-              </Button>
-            </div>
-          </div>
-        </div>
+            {isSaving ? "Saving..." : "Save & Send Email"}
+          </button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -7,6 +7,14 @@ import { useAuth } from "@/contexts/auth-context";
 import { Download, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generateCashFlow_PDF } from "@/lib/pdf";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
 
 interface WC {
   changeAR: number; changeOtherReceivables: number; changeGstInput: number;
@@ -25,6 +33,9 @@ interface CashFlowData {
   netChange: number; openingCash: number; closingCash: number;
 }
 
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
+
 function fmtAmt(n: number) {
   const abs = Math.abs(n);
   const s = new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(abs);
@@ -39,27 +50,27 @@ function fmtDate(d: string) {
 function CfRow({ label, amount, indent = false }: { label: string; amount: number; indent?: boolean }) {
   if (Math.abs(amount) < 0.005) return null;
   return (
-    <div className={cn("flex items-baseline justify-between py-2 border-b border-gray-100 hover:bg-gray-50/60", indent ? "px-10" : "px-5")}>
-      <span className="text-sm text-gray-600">{label}</span>
-      <span className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(amount)}</span>
+    <div className={cn("flex items-baseline justify-between border-b border-[#E8EDF5] py-2.5 hover:bg-[#F8FAFC]", indent ? "px-10" : "px-5")}>
+      <span className="text-[15px] text-[#475569]">{label}</span>
+      <span className="ml-6 shrink-0 font-mono text-[15px] tabular-nums text-[#111827]">{fmtAmt(amount)}</span>
     </div>
   );
 }
 
 function GroupLabel({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-3 px-5 py-2 bg-gray-50 border-b border-gray-100">
-      <div className="w-0.5 h-3 bg-gray-300 rounded-full" />
-      <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">{label}</span>
+    <div className="flex items-center gap-3 border-b border-[#E8EDF5] bg-[#F8FAFC] px-5 py-2.5">
+      <div className="h-4 w-0.5 rounded-full bg-[#BFDBFE]" />
+      <span className="text-xs font-bold uppercase tracking-widest text-[#64748B]">{label}</span>
     </div>
   );
 }
 
 function SectionTotal({ label, amount, dark = false }: { label: string; amount: number; dark?: boolean }) {
   return (
-    <div className={cn("flex items-baseline justify-between px-5 py-3", dark ? "bg-[#1a365d]" : "bg-gray-50 border-t border-gray-200")}>
-      <span className={cn("text-xs font-bold uppercase tracking-wider", dark ? "text-blue-200" : "text-gray-500")}>{label}</span>
-      <span className={cn("font-mono tabular-nums shrink-0 ml-6", dark ? "text-white text-base font-bold" : "text-gray-900 text-sm font-semibold")}>
+    <div className={cn("flex items-baseline justify-between px-5 py-3", dark ? "bg-[#1E3A8A]" : "border-t border-[#E8EDF5] bg-[#F8FAFC]")}>
+      <span className={cn("text-xs font-bold uppercase tracking-wider", dark ? "text-blue-200" : "text-[#64748B]")}>{label}</span>
+      <span className={cn("ml-6 shrink-0 font-mono tabular-nums", dark ? "text-base font-bold text-white" : "text-[15px] font-semibold text-[#111827]")}>
         {fmtAmt(amount)}
       </span>
     </div>
@@ -67,7 +78,18 @@ function SectionTotal({ label, amount, dark = false }: { label: string; amount: 
 }
 
 function EmptyNote({ text }: { text: string }) {
-  return <div className="px-5 py-3 text-xs text-gray-300 italic">{text}</div>;
+  return <div className="px-5 py-3 text-sm italic text-[#94A3B8]">{text}</div>;
+}
+
+function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <ManagementTableCard>
+      <div className="border-b border-[#E8EDF5] bg-[#E8F0FE] px-5 py-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-[#1E3A8A]">{title}</h2>
+      </div>
+      {children}
+    </ManagementTableCard>
+  );
 }
 
 const QUARTERS = [
@@ -102,70 +124,67 @@ export default function CashFlowStatement() {
   const isActive = (f: string, t: string) => fromDate === f && toDate === t;
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      <div className="flex items-start justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Cash Flow Statement</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">All amounts in SGD</p>
-        </div>
-        <Button onClick={handleDownload} disabled={!data || downloading} className="gap-2">
-          {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          Download PDF
-        </Button>
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Cash Flow</h1>
       </div>
 
-      {/* Period selector */}
-      <div className="bg-card border rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap gap-6 items-end">
-          <div className="space-y-1.5">
-            <Label>From</Label>
-            <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="w-40" />
+      <ManagementTableCard>
+        <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>From</Label>
+            <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
           </div>
-          <div className="space-y-1.5">
-            <Label>To</Label>
-            <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="w-40" />
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>To</Label>
+            <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pb-0.5">
+            {[yr, yr - 1].map(y => (
+              <button
+                key={y}
+                type="button"
+                onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}
+                className={isActive(`${y}-01-01`, `${y}-12-31`) ? acctPillActiveClass : acctPillIdleClass}
+              >
+                FY {y}
+              </button>
+            ))}
+            {QUARTERS.map(q => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => { setFromDate(q.from(yr)); setToDate(q.to(yr)); }}
+                className={isActive(q.from(yr), q.to(yr)) ? acctPillActiveClass : acctPillIdleClass}
+              >
+                {q.label} {yr}
+              </button>
+            ))}
+          </div>
+          <div className="ml-auto flex items-end pb-0.5">
+            <Button
+              variant="outline"
+              className={highlightBtnClass}
+              onClick={handleDownload}
+              disabled={!data || downloading}
+            >
+              {downloading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
+              Download PDF
+            </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {[yr, yr - 1].map(y => (
-            <button key={y} type="button"
-              onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}
-              className={cn("px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                isActive(`${y}-01-01`, `${y}-12-31`) ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}
-            >
-              FY {y}
-            </button>
-          ))}
-          {QUARTERS.map(q => (
-            <button key={q.label} type="button"
-              onClick={() => { setFromDate(q.from(yr)); setToDate(q.to(yr)); }}
-              className={cn("px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                isActive(q.from(yr), q.to(yr)) ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}
-            >
-              {q.label} {yr}
-            </button>
-          ))}
-        </div>
-      </div>
+      </ManagementTableCard>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-24">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        <p className="py-16 text-center text-sm text-[#6B7280]">Loading…</p>
       ) : data ? (
         <div className="space-y-4">
-
-          {/* Period stripe */}
-          <div className="bg-[#1a365d] text-white rounded-xl px-5 py-4">
-            <p className="text-xs text-blue-300 uppercase tracking-wider mb-0.5">Period</p>
-            <p className="font-semibold">{fmtDate(data.period.from)} – {fmtDate(data.period.to)}</p>
+          <div className="rounded-xl border border-[#E4E4E4] bg-[#1E3A8A] px-5 py-4 text-white shadow-sm">
+            <p className="mb-0.5 text-xs uppercase tracking-wider text-blue-200">Period</p>
+            <p className="text-[15px] font-semibold">{fmtDate(data.period.from)} – {fmtDate(data.period.to)}</p>
           </div>
 
-          {/* ── A: Operating ── */}
-          <div className="bg-card border rounded-xl overflow-hidden">
-            <div className="px-5 py-3 bg-blue-50 dark:bg-blue-950/30 border-b border-blue-100">
-              <h2 className="font-semibold text-blue-900 dark:text-blue-200 text-sm uppercase tracking-wider">A · Operating Activities</h2>
-            </div>
+          <SectionCard title="A · Operating Activities">
             <CfRow label="Net Profit for the period" amount={data.netProfit} />
             {data.addBackDepreciation > 0 && (
               <CfRow label="Add back: Depreciation (non-cash expense)" amount={data.addBackDepreciation} />
@@ -183,13 +202,9 @@ export default function CashFlowStatement() {
             <CfRow label="Staff Salaries Payable" amount={data.workingCapital.changeStaffPayable} indent />
             <CfRow label="CPF Contributions Payable" amount={data.workingCapital.changeCPF} indent />
             <SectionTotal label="Net Cash from Operating Activities" amount={data.netOperating} />
-          </div>
+          </SectionCard>
 
-          {/* ── B: Investing ── */}
-          <div className="bg-card border rounded-xl overflow-hidden">
-            <div className="px-5 py-3 bg-amber-50 dark:bg-amber-950/30 border-b border-amber-100">
-              <h2 className="font-semibold text-amber-900 dark:text-amber-200 text-sm uppercase tracking-wider">B · Investing Activities</h2>
-            </div>
+          <SectionCard title="B · Investing Activities">
             <CfRow label="Fixed Assets — Equipment (purchases / disposals)" amount={data.investing.equipment} />
             <CfRow label="Fixed Assets — Furniture & Fittings (purchases / disposals)" amount={data.investing.furniture} />
             <CfRow label="Fixed Assets — Office Renovation (additions / write-offs)" amount={data.investing.renovation} />
@@ -197,13 +212,9 @@ export default function CashFlowStatement() {
               <EmptyNote text="No fixed asset movements in this period" />
             )}
             <SectionTotal label="Net Cash from Investing Activities" amount={data.netInvesting} />
-          </div>
+          </SectionCard>
 
-          {/* ── C: Financing ── */}
-          <div className="bg-card border rounded-xl overflow-hidden">
-            <div className="px-5 py-3 bg-emerald-50 dark:bg-emerald-950/30 border-b border-emerald-100">
-              <h2 className="font-semibold text-emerald-900 dark:text-emerald-200 text-sm uppercase tracking-wider">C · Financing Activities</h2>
-            </div>
+          <SectionCard title="C · Financing Activities">
             <CfRow label="Director's Loan — drawdown / repayment" amount={data.financing.directorsLoan} />
             <CfRow label="Bank Loan — proceeds / repayment" amount={data.financing.bankLoan} />
             <CfRow label="Share Capital — new injection" amount={data.financing.shareCapital} />
@@ -211,28 +222,24 @@ export default function CashFlowStatement() {
               <EmptyNote text="No financing activity in this period" />
             )}
             <SectionTotal label="Net Cash from Financing Activities" amount={data.netFinancing} />
-          </div>
+          </SectionCard>
 
-          {/* ── Reconciliation ── */}
-          <div className="bg-card border rounded-xl overflow-hidden">
+          <ManagementTableCard>
             <SectionTotal label="Net Change in Cash & Equivalents (A + B + C)" amount={data.netChange} dark />
-            <div className="flex items-baseline justify-between px-5 py-2.5 border-b border-gray-100">
-              <span className="text-sm text-gray-600">Opening Cash Balance (start of period)</span>
-              <span className="font-mono text-sm tabular-nums ml-6 text-gray-800">{fmtAmt(data.openingCash)}</span>
+            <div className="flex items-baseline justify-between border-b border-[#E8EDF5] px-5 py-2.5">
+              <span className="text-[15px] text-[#475569]">Opening Cash Balance (start of period)</span>
+              <span className="ml-6 font-mono text-[15px] tabular-nums text-[#111827]">{fmtAmt(data.openingCash)}</span>
             </div>
-            <div className="flex items-baseline justify-between px-5 py-3 bg-gray-900">
-              <span className="text-xs font-bold uppercase tracking-wider text-gray-300">Closing Cash Balance (end of period)</span>
-              <span className="font-mono text-base font-bold tabular-nums ml-6 text-white">
+            <div className="flex items-baseline justify-between bg-[#1E3A8A] px-5 py-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-100">Closing Cash Balance (end of period)</span>
+              <span className="ml-6 font-mono text-base font-bold tabular-nums text-white">
                 SGD {fmtAmt(data.closingCash)}
               </span>
             </div>
-          </div>
-
+          </ManagementTableCard>
         </div>
       ) : (
-        <div className="text-center py-20 text-muted-foreground text-sm">
-          Select a period above to generate the statement.
-        </div>
+        <p className="py-16 text-center text-sm text-[#6B7280]">Select a period above to generate the statement.</p>
       )}
     </div>
   );

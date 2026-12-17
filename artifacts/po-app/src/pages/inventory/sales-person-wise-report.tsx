@@ -34,6 +34,13 @@ import {
   ManagementTableContainer,
   ManagementEmptyState,
 } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  InventoryPageHeader,
+  InventoryKpiCard,
+  inventorySelectTriggerClass,
+  inventoryOutlineButtonClass,
+  inventoryThClass,
+} from "./inventory-page-ui";
 import { usePagination } from "@/hooks/use-pagination";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -129,34 +136,8 @@ function inDateRange(ymd: string, from: string, to: string) {
 function FilterField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <Label className="text-xs font-medium text-[#6B7280]">{label}</Label>
+      <Label className="text-[17px] font-semibold text-[#334155]">{label}</Label>
       {children}
-    </div>
-  );
-}
-
-function KpiCard({
-  label,
-  value,
-  icon: Icon,
-  iconBg,
-  iconColor,
-}: {
-  label: string;
-  value: string;
-  icon: typeof Users;
-  iconBg: string;
-  iconColor: string;
-}) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 shadow-sm">
-      <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", iconBg)}>
-        <Icon className={cn("h-5 w-5", iconColor)} />
-      </div>
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-[#6B7280]">{label}</p>
-        <p className="truncate text-lg font-semibold text-[#111827]">{value}</p>
-      </div>
     </div>
   );
 }
@@ -755,12 +736,10 @@ ${styles}
 
   return (
     <div className="min-h-full space-y-5 bg-[#F6F8FC] p-1">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Sales Person Wise Stock Report</h1>
-      </div>
+      <InventoryPageHeader title="Sales Person Wise Stock Report" />
 
       {/* Filters */}
-      <section className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-[#E8EDF5] bg-white p-5 shadow-sm">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <FilterField label="From Date">
             <SyncBridgeDatePicker
@@ -780,7 +759,7 @@ ${styles}
           </FilterField>
           <FilterField label="Sales Person">
             <Select value={filters.salesPerson} onValueChange={(v) => setFilters((f) => ({ ...f, salesPerson: v }))}>
-              <SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger className={cn(inventorySelectTriggerClass, "w-full")}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 {salesPersons.map((sp) => (
@@ -791,7 +770,7 @@ ${styles}
           </FilterField>
           <FilterField label="Warehouse">
             <Select value={filters.warehouseId} onValueChange={(v) => setFilters((f) => ({ ...f, warehouseId: v }))}>
-              <SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger className={cn(inventorySelectTriggerClass, "w-full")}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 {warehouses.map((w) => (
@@ -802,7 +781,7 @@ ${styles}
           </FilterField>
           <FilterField label="Item Category">
             <Select value={filters.category} onValueChange={(v) => setFilters((f) => ({ ...f, category: v }))}>
-              <SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger className={cn(inventorySelectTriggerClass, "w-full")}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 {categories.map((c) => (
@@ -813,7 +792,7 @@ ${styles}
           </FilterField>
           <FilterField label="Item">
             <Select value={filters.itemId} onValueChange={(v) => setFilters((f) => ({ ...f, itemId: v }))}>
-              <SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger className={cn(inventorySelectTriggerClass, "w-full")}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 {activeItems.map((i) => (
@@ -825,16 +804,16 @@ ${styles}
         </div>
 
         <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button type="button" className="gap-2 bg-[#16A34A] hover:bg-[#15803D]" onClick={exportExcel}>
-              <FileSpreadsheet className="h-4 w-4" /> Excel
+            <Button type="button" variant="outline" className={inventoryOutlineButtonClass} onClick={exportExcel}>
+              <FileSpreadsheet className="h-4 w-4 text-[#2563EB]" /> Excel
             </Button>
-            <Button type="button" className="gap-2 bg-[#DC2626] hover:bg-[#B91C1C]" onClick={exportPdf}>
-              <FileText className="h-4 w-4" /> PDF
+            <Button type="button" variant="outline" className={inventoryOutlineButtonClass} onClick={exportPdf}>
+              <FileText className="h-4 w-4 text-[#2563EB]" /> PDF
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button type="button" variant="secondary" className="gap-2">
-              <Printer className="h-4 w-4" /> Print
+                <Button type="button" variant="outline" className={inventoryOutlineButtonClass}>
+              <Printer className="h-4 w-4 text-[#2563EB]" /> Print
                   <ChevronDown className="h-3.5 w-3.5 opacity-70" />
             </Button>
               </DropdownMenuTrigger>
@@ -855,12 +834,12 @@ ${styles}
 
       {/* KPIs */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard label="Sales Persons" value={String(kpis.persons)} icon={Users} iconBg="bg-[#DBEAFE]" iconColor="text-[#2563EB]" />
-        <KpiCard label="Total Qty Sold" value={qtyFmt(kpis.qtySold)} icon={Package} iconBg="bg-[#DCFCE7]" iconColor="text-[#16A34A]" />
-        <KpiCard label="Gross Sales" value={money(kpis.grossSales)} icon={CircleDollarSign} iconBg="bg-[#EDE9FE]" iconColor="text-[#7C3AED]" />
-        <KpiCard label="Discount" value={money(kpis.discount)} icon={Percent} iconBg="bg-[#FFEDD5]" iconColor="text-[#EA580C]" />
-        <KpiCard label="GST" value={money(kpis.gst)} icon={Receipt} iconBg="bg-[#FEF3C7]" iconColor="text-[#D97706]" />
-        <KpiCard label="Invoice Value" value={money(kpis.invoiceValue)} icon={Wallet} iconBg="bg-[#CCFBF1]" iconColor="text-[#0D9488]" />
+        <InventoryKpiCard label="Sales Persons" value={String(kpis.persons)} icon={Users} tone="blue" />
+        <InventoryKpiCard label="Total Qty Sold" value={qtyFmt(kpis.qtySold)} icon={Package} tone="green" />
+        <InventoryKpiCard label="Gross Sales" value={money(kpis.grossSales)} icon={CircleDollarSign} tone="purple" />
+        <InventoryKpiCard label="Discount" value={money(kpis.discount)} icon={Percent} tone="orange" />
+        <InventoryKpiCard label="GST" value={money(kpis.gst)} icon={Receipt} tone="orange" />
+        <InventoryKpiCard label="Invoice Value" value={money(kpis.invoiceValue)} icon={Wallet} tone="green" />
       </div>
 
       {/* Summary table */}
@@ -883,17 +862,17 @@ ${styles}
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>#</TableHead>
-                    <TableHead>Sales Person</TableHead>
-                    <TableHead className="text-right">No. of Invoices</TableHead>
-                    <TableHead className="text-right">Qty Sold</TableHead>
-                    <TableHead className="text-right">Gross Sales</TableHead>
-                    <TableHead className="text-right">Discount</TableHead>
-                    <TableHead className="text-right">GST</TableHead>
-                    <TableHead className="text-right">Invoice Value</TableHead>
-                    <TableHead className="text-right">Cost Value</TableHead>
-                    <TableHead className="text-right">Gross Profit</TableHead>
-                    <TableHead className="text-right">Margin %</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-l-xl")}>#</TableHead>
+                    <TableHead className={inventoryThClass}>Sales Person</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>No. of Invoices</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Qty Sold</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Gross Sales</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Discount</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>GST</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Invoice Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Cost Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Gross Profit</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-r-xl text-right")}>Margin %</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -967,18 +946,18 @@ ${styles}
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>#</TableHead>
-                    <TableHead>Sales Person</TableHead>
-                    <TableHead>Item Code</TableHead>
-                    <TableHead>Item Name</TableHead>
-                    <TableHead className="text-right">Qty Sold</TableHead>
-                    <TableHead className="text-right">Sales Value</TableHead>
-                    <TableHead className="text-right">Discount</TableHead>
-                    <TableHead className="text-right">GST</TableHead>
-                    <TableHead className="text-right">Invoice Value</TableHead>
-                    <TableHead className="text-right">Cost Value</TableHead>
-                    <TableHead className="text-right">Profit</TableHead>
-                    <TableHead className="text-right">Margin %</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-l-xl")}>#</TableHead>
+                    <TableHead className={inventoryThClass}>Sales Person</TableHead>
+                    <TableHead className={inventoryThClass}>Item Code</TableHead>
+                    <TableHead className={inventoryThClass}>Item Name</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Qty Sold</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Sales Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Discount</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>GST</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Invoice Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Cost Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Profit</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-r-xl text-right")}>Margin %</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1084,18 +1063,18 @@ ${styles}
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>#</TableHead>
-                    <TableHead>Invoice No</TableHead>
-                    <TableHead>Invoice Date</TableHead>
-                    <TableHead>Customer Name</TableHead>
-                    <TableHead>Sales Person</TableHead>
-                    <TableHead>Item</TableHead>
-                    <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right">Unit Price</TableHead>
-                    <TableHead className="text-right">Sales Value</TableHead>
-                    <TableHead className="text-right">Discount</TableHead>
-                    <TableHead className="text-right">GST</TableHead>
-                    <TableHead className="text-right">Invoice Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-l-xl")}>#</TableHead>
+                    <TableHead className={inventoryThClass}>Invoice No</TableHead>
+                    <TableHead className={inventoryThClass}>Invoice Date</TableHead>
+                    <TableHead className={inventoryThClass}>Customer Name</TableHead>
+                    <TableHead className={inventoryThClass}>Sales Person</TableHead>
+                    <TableHead className={inventoryThClass}>Item</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Qty</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Unit Price</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Sales Value</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>Discount</TableHead>
+                    <TableHead className={cn(inventoryThClass, "text-right")}>GST</TableHead>
+                    <TableHead className={cn(inventoryThClass, "rounded-r-xl text-right")}>Invoice Value</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

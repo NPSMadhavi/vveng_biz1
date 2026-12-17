@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -410,7 +411,7 @@ export default function ProjectList() {
                 </Select>
               </div>
               <div>
-                <Label>Project <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                <Label>Project <OptionalMark /></Label>
                 <Select value={selectedProject} onValueChange={setSelectedProject}>
                   <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                   <SelectContent>

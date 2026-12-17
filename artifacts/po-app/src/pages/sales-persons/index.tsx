@@ -322,8 +322,16 @@ export default function SalesPersonsPage() {
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-[#2563EB] hover:bg-[#2563EB]">
-                {editingId ? "Update Sales Person" : "Save Sales Person"}
+              <Button
+                type="submit"
+                className="h-10 rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+                style={{
+                  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                  backgroundColor: "#2B7BE8",
+                  borderColor: "transparent",
+                }}
+              >
+                {editingId ? "Update" : "Save"}
               </Button>
             </DialogFooter>
           </form>

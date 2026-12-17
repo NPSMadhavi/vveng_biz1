@@ -39,6 +39,73 @@ export function formatAssetRegisterId(asset: Pick<Asset, "id" | "tag">): string 
   return `FA-${String(asset.id).padStart(4, "0")}`;
 }
 
+/** Disposal type from column or description notes (Type: Sale / Scrap / Write-off). */
+export function resolveAssetDisposalTypeKey(asset: {
+  status?: string | null;
+  description?: string | null;
+  disposalType?: string | null;
+  disposal_type?: string | null;
+}): "sale" | "scrap" | "write_off" | "donation" | null {
+  const fromCol = String(asset.disposalType || asset.disposal_type || "")
+    .toLowerCase()
+    .trim()
+    .replace(/-/g, "_")
+    .replace(/\s+/g, "_");
+  if (fromCol.includes("sale")) return "sale";
+  if (fromCol.includes("scrap")) return "scrap";
+  if (fromCol.includes("write")) return "write_off";
+  if (fromCol.includes("donat")) return "donation";
+
+  const desc = String(asset.description || "").toLowerCase();
+  if (desc.includes("type: sale")) return "sale";
+  if (desc.includes("type: scrap")) return "scrap";
+  if (desc.includes("type: write")) return "write_off";
+  if (desc.includes("type: donat")) return "donation";
+  return null;
+}
+
+/**
+ * Register/list status label:
+ * - Sale disposal → "Sale"
+ * - Write-off / Scrap / other disposal → "Disposed"
+ * - available/assigned → "Active"
+ * Never show "Retired" (legacy status maps to Disposed/Sale via disposal type).
+ */
+export function resolveAssetRegisterStatus(asset: {
+  status?: string | null;
+  description?: string | null;
+  disposalType?: string | null;
+  disposal_type?: string | null;
+}): { key: string; label: string; tone: "active" | "sale" | "disposed" | "other" } {
+  const status = String(asset.status || "available").toLowerCase().trim();
+  if (status === "available" || status === "assigned") {
+    return { key: "active", label: "Active", tone: "active" };
+  }
+  if (status === "maintenance") {
+    return { key: "maintenance", label: "Maintenance", tone: "other" };
+  }
+
+  const typeKey = resolveAssetDisposalTypeKey(asset);
+  const isClosed =
+    status === "disposed" ||
+    status === "retired" ||
+    status === "sale" ||
+    typeKey != null;
+
+  if (isClosed) {
+    if (typeKey === "sale" || status === "sale") {
+      return { key: "sale", label: "Sale", tone: "sale" };
+    }
+    return { key: "disposed", label: "Disposed", tone: "disposed" };
+  }
+
+  return {
+    key: status,
+    label: status.replace(/\b\w/g, (c) => c.toUpperCase()),
+    tone: "other",
+  };
+}
+
 export function calcAssetBookValues(asset: Asset, asOf: Date = new Date()) {
   const cost = toNum(asset.cost);
   const residual = Math.max(0, toNum((asset as any).residualValue ?? (asset as any).residual_value));

@@ -29,7 +29,7 @@ export function IssueDateField({ value, onChange, label = "Document Date", class
 
   return (
     <div className={cn("space-y-1.5", className)}>
-      <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+      <label className="text-base font-semibold leading-none text-[#334155] peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
         {label}
       </label>
       <SyncBridgeDatePicker

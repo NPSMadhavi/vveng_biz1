@@ -73,9 +73,16 @@ export function InvoiceRefPicker({
   const { selectedCompany } = useAuth();
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  /** When open, filter by this ("" = show all). Avoids locking the list to the selected inv no. */
+  const [listQuery, setListQuery] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurCommit = useRef(false);
+  const blurTimerRef = useRef<number | null>(null);
+  const openRef = useRef(false);
   const isVendor = source === "vendor";
+
+  openRef.current = open;
 
   const { data: invoices = [], isLoading } = useQuery<InvoiceRefOption[]>({
     queryKey: [isVendor ? "vendor-invoices-for-dn-ref" : "invoices-for-cn-ref", selectedCompany?.id],
@@ -98,34 +105,57 @@ export function InvoiceRefPicker({
   });
 
   const filtered = useMemo(() => {
-    const q = value.trim().toLowerCase();
+    const q = (listQuery !== null ? listQuery : "").trim().toLowerCase();
     if (!q) return invoices;
     return invoices.filter(
       (inv) =>
         inv.invNumber.toLowerCase().includes(q) ||
         (inv.customerName || "").toLowerCase().includes(q)
     );
-  }, [invoices, value]);
+  }, [invoices, listQuery]);
 
   useEffect(() => {
     setHighlighted(0);
-  }, [filtered.length, value]);
+  }, [filtered.length, listQuery]);
 
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
+    function handlePointerDown(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        clearBlurTimer();
+        skipBlurCommit.current = false;
         setOpen(false);
+        setListQuery(null);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
   }, []);
 
+  function clearBlurTimer() {
+    if (blurTimerRef.current != null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+  }
+
+  function openList() {
+    clearBlurTimer();
+    setListQuery("");
+    setOpen(true);
+  }
+
+  function closeList() {
+    clearBlurTimer();
+    setListQuery(null);
+    setOpen(false);
+  }
+
   function pick(inv: InvoiceRefOption) {
+    clearBlurTimer();
     skipBlurCommit.current = true;
     onChange(inv.invNumber);
     onSelectInvoice(inv);
-    setOpen(false);
+    closeList();
   }
 
   function commitTyped() {
@@ -142,7 +172,7 @@ export function InvoiceRefPicker({
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setOpen(true);
+      openList();
       if (filtered.length > 0) {
         setHighlighted((h) => Math.min(h + 1, filtered.length - 1));
       }
@@ -160,56 +190,81 @@ export function InvoiceRefPicker({
       if (open && filtered[highlighted]) {
         pick(filtered[highlighted]);
       } else {
-        setOpen(false);
+        closeList();
         commitTyped();
       }
       return;
     }
     if (e.key === "Escape") {
-      setOpen(false);
+      closeList();
     }
   }
 
   const emptyLabel = isVendor ? "No vendor invoices found" : "No invoices found";
   const loadingLabel = isVendor ? "Loading vendor invoices…" : "Loading invoices…";
+  // Never disable the toggle while loading — only disable typing if parent asks.
+  const inputDisabled = !!disabled;
 
   return (
     <div ref={containerRef} className="relative w-full">
       <div className="relative w-full">
         <Input
+          ref={inputRef}
           value={value}
-          disabled={disabled || loading}
+          disabled={inputDisabled}
           placeholder={placeholder}
           className="h-10 w-full pr-10 text-sm"
           autoComplete="nope"
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            // Always open on focus (first click / tab-in).
+            openList();
+          }}
+          onClick={() => {
+            // Second click while input already focused does not re-fire onFocus —
+            // reopen the list explicitly so the dropdown always comes back.
+            if (!openRef.current) openList();
+          }}
           onChange={(e) => {
             onChange(e.target.value);
+            setListQuery(e.target.value);
             setOpen(true);
           }}
           onBlur={() => {
-            // Allow click on list item before blur commit
-            window.setTimeout(() => {
+            clearBlurTimer();
+            blurTimerRef.current = window.setTimeout(() => {
+              blurTimerRef.current = null;
               if (skipBlurCommit.current) {
                 skipBlurCommit.current = false;
                 return;
               }
               setOpen(false);
+              setListQuery(null);
               commitTyped();
-            }, 150);
+            }, 180);
           }}
           onKeyDown={handleKeyDown}
         />
         <button
           type="button"
           tabIndex={-1}
-          disabled={disabled || loading}
+          disabled={inputDisabled}
           className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-muted-foreground hover:text-foreground disabled:opacity-50"
           onMouseDown={(e) => {
+            // Keep focus on the input so blur does not race the toggle.
             e.preventDefault();
-            setOpen((o) => !o);
+            e.stopPropagation();
+            clearBlurTimer();
+            skipBlurCommit.current = true;
+            if (openRef.current) {
+              closeList();
+            } else {
+              openList();
+              // Ensure input is focused so typing works after opening via chevron.
+              inputRef.current?.focus();
+            }
           }}
           aria-label={isVendor ? "Toggle vendor invoice list" : "Toggle invoice list"}
+          aria-expanded={open}
         >
           {loading || isLoading ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -225,7 +280,7 @@ export function InvoiceRefPicker({
             <div className="px-3 py-2 text-xs text-muted-foreground">{loadingLabel}</div>
           ) : filtered.length === 0 ? (
             <div className="px-3 py-2 text-xs text-muted-foreground">
-              {value.trim()
+              {(listQuery || "").trim()
                 ? "No match — keep typing and press Enter to load"
                 : emptyLabel}
             </div>

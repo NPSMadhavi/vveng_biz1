@@ -5,13 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Building2, Users2, Search, CheckCircle2, MapPin, Plus } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useGetSettings } from "@workspace/api-client-react";
-import { VendorCreateDialog } from "@/components/vendor-create-dialog";
-import { CustomerCreateDialog } from "@/components/customer-create-dialog";
 import { isInternationalParty, isSameCountry } from "@/lib/countries";
 import { isCompanyGstRegistered } from "@/lib/gst";
 import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
@@ -68,6 +66,15 @@ interface DirectoryPickerButtonProps {
   className?: string;
 }
 
+const pickerModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#2B7BE8]/30",
+);
+
 async function fetchEntries(type: "vendor" | "customer", usage: "general" | "manpower"): Promise<DirectoryEntry[]> {
   const url = type === "vendor" ? "/api/vendors" : "/api/customers";
   const res = await fetch(url, { credentials: "include" });
@@ -93,11 +100,10 @@ function buildFullAddress(entry: { address?: string | null; country?: string | n
 }
 
 export function DirectoryPickerButton({ type, onSelect, label, className }: DirectoryPickerButtonProps) {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const usage = location.startsWith("/manpower/") ? "manpower" : "general";
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const { selectedCompany } = useAuth();
   const { data: settings } = useGetSettings({});
   const companyGstRate = settings?.gstRate ?? 9;
@@ -120,16 +126,12 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
 
   function computeEffectiveGst(entry: { country?: string | null; gstRegistered?: boolean }): number {
     if (type === "vendor") {
-      // Vendor transactions: calculate GST only when the supplier itself is GST-registered (and domestic)
       if (!entry.gstRegistered) return 0;
       if (isInternationalParty(entry.country, companyCountry)) return 0;
       return Number(companyGstRate) || 9;
     }
-    // Sales/Customer transactions: calculate GST only when the company itself is GST-registered
     if (!isCompanyGstRegistered(selectedCompany)) return 0;
-    // Overseas / export customer → 0% GST (zero-rated)
     if (isInternationalParty(entry.country, companyCountry)) return 0;
-    // Domestic (same country or country not set) → company GST rate
     return Number(companyGstRate) || 9;
   }
 
@@ -192,34 +194,15 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
     );
   }
 
-  function handleOpenCreate() {
+  function goToCreatePage() {
     setOpen(false);
     setSearch("");
-    setCreateDialogOpen(true);
+    setLocation(type === "vendor" ? "/vendors?vedaNew=1" : "/customers?vedaNew=1");
   }
 
   function handleClose(v: boolean) {
     if (!v) { setOpen(false); setSearch(""); }
     else setOpen(true);
-  }
-
-  // Called when a new vendor/customer is successfully created via the full dialog
-  function handleCreated(entry: {
-    name: string; address?: string | null; postalCode?: string | null;
-    country?: string | null; contactPerson?: string | null; contactEmail?: string | null;
-    phone?: string | null; currency?: string | null; gstRegistered?: boolean; gstNo?: string | null;
-    creditLimitEnabled?: boolean; creditLimit?: string | number | null;
-    shipToAddress?: string | null; quotationTerms?: string | null;
-    perHourAmount?: string | number | null;
-    assignedEmployees?: { id: number; name?: string | null }[];
-  }) {
-    const picked = toPickedEntry(entry);
-    onSelect(picked);
-    window.dispatchEvent(
-      new CustomEvent("veda:directory-entry-selected", {
-        detail: { type, entry: picked, raw: entry },
-      })
-    );
   }
 
   const Icon = type === "vendor" ? Building2 : Users2;
@@ -232,49 +215,69 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
         type="button"
         variant="outline"
         size="sm"
-        className={cn("h-5 shrink-0 gap-1 px-1.5 text-[10px] leading-none", className)}
+        className={cn(
+          "h-7 shrink-0 gap-1.5 rounded-lg border border-[#BFDBFE] bg-white px-2.5 text-xs font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF] hover:text-[#2563EB]",
+          className,
+        )}
         onClick={() => setOpen(true)}
       >
-        <Icon className="h-2.5 w-2.5" />
+        <Icon className="h-4 w-4" />
         {btnLabel}
       </Button>
 
       <Dialog open={open} onOpenChange={handleClose}>
-        <DialogContent data-veda-picker={type} className="max-w-md max-h-[85vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Icon className="h-4 w-4" />
-              Select {entityLabel}
-            </DialogTitle>
-          </DialogHeader>
+        <DialogContent
+          data-veda-picker={type}
+          className={cn(pickerModalShellClass, "flex max-h-[min(72vh,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] flex-col sm:max-w-md")}
+        >
+          <div className="relative shrink-0 overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-5 pb-4 pt-5">
+            <div
+              className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+              aria-hidden
+            />
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Icon className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Select {entityLabel}
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-sm text-[#64748B]">
+                    Search and pick a {entityLabel.toLowerCase()} from your directory
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
 
-          <div className="flex gap-2 mt-1">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <div className="flex shrink-0 gap-2 border-b border-[#EEF2F7] px-5 py-3">
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
               <Input
                 autoFocus
-                placeholder={`Search by name, address or postal code…`}
+                placeholder="Search by name, address or postal code…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                className="pl-8 h-9 text-sm"
+                className="h-11 rounded-xl border-[#E2E8F0] bg-white pl-10 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] shadow-none focus-visible:ring-[#3B82F6]/25"
               />
             </div>
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-9 gap-1.5 text-xs whitespace-nowrap"
-              onClick={handleOpenCreate}
+              className="h-11 shrink-0 gap-1.5 rounded-xl border border-[#BFDBFE] bg-white px-3 text-sm font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+              onClick={goToCreatePage}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
               New {entityLabel}
             </Button>
           </div>
 
-          <div className="flex-1 overflow-y-auto mt-2 space-y-1 min-h-0">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-2.5">
             {filtered.length === 0 ? (
-              <div className="text-center py-10 text-muted-foreground text-sm">
-                <Icon className="h-8 w-8 mx-auto mb-2 opacity-30" />
+              <div className="py-10 text-center text-sm text-[#64748B]">
+                <Icon className="mx-auto mb-2 h-8 w-8 text-[#CBD5E1]" />
                 {entries.length === 0
                   ? `No active ${type}s in your directory.`
                   : "No matches found."}
@@ -282,11 +285,10 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="gap-1.5 text-xs"
-                    onClick={handleOpenCreate}
+                    className="h-11 gap-1.5 rounded-xl border border-[#BFDBFE] text-sm font-semibold text-[#2563EB] hover:bg-[#F8FBFF]"
+                    onClick={goToCreatePage}
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus className="h-4 w-4" />
                     Create new {type}
                   </Button>
                 </div>
@@ -301,13 +303,13 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
                     type="button"
                     data-picker-item
                     onClick={() => handlePick(entry)}
-                    className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-accent transition-colors border border-transparent hover:border-border"
+                    className="w-full rounded-xl border border-transparent px-3 py-2.5 text-left transition-colors hover:border-[#BFDBFE] hover:bg-[#EFF6FF]"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="font-medium text-sm truncate">{entry.name}</div>
+                        <div className="truncate text-sm font-semibold text-[#0F172A]">{entry.name}</div>
                         {(entry.address || entry.postalCode) && (
-                          <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                          <div className="mt-0.5 flex items-center gap-1 text-xs text-[#64748B]">
                             <MapPin className="h-2.5 w-2.5 shrink-0" />
                             <span className="truncate">
                               {[entry.address, entry.postalCode].filter(Boolean).join(", ")}
@@ -315,20 +317,29 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
                           </div>
                         )}
                         {entry.contactEmail && (
-                          <div className="text-xs text-muted-foreground">{entry.contactEmail}</div>
+                          <div className="mt-0.5 text-xs text-[#94A3B8]">{entry.contactEmail}</div>
                         )}
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                         {entry.country && (
-                          <Badge variant="outline" className="text-xs font-normal">{entry.country}</Badge>
+                          <Badge variant="outline" className="rounded-lg border-[#E2E8F0] bg-white text-xs font-medium text-[#475569]">
+                            {entry.country}
+                          </Badge>
                         )}
                         {entry.gstRegistered ? (
-                          <Badge className={isLocal ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-100 text-xs" : "bg-orange-100 text-orange-700 hover:bg-orange-100 text-xs"}>
-                            <CheckCircle2 className="h-2.5 w-2.5 mr-1" />
+                          <Badge className={cn(
+                            "rounded-lg text-xs font-medium",
+                            isLocal
+                              ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-100"
+                              : "bg-orange-100 text-orange-700 hover:bg-orange-100",
+                          )}>
+                            <CheckCircle2 className="mr-1 h-2.5 w-2.5" />
                             GST {effectiveGst}%{!isLocal && " (overseas)"}
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs">No GST</Badge>
+                          <Badge className="rounded-lg bg-[#334155] text-xs font-medium text-white hover:bg-[#334155]">
+                            No GST
+                          </Badge>
                         )}
                       </div>
                     </div>
@@ -339,22 +350,6 @@ export function DirectoryPickerButton({ type, onSelect, label, className }: Dire
           </div>
         </DialogContent>
       </Dialog>
-
-      {type === "vendor" ? (
-        <VendorCreateDialog
-          open={createDialogOpen}
-          onOpenChange={setCreateDialogOpen}
-          onSuccess={handleCreated}
-          usageType={usage}
-        />
-      ) : (
-        <CustomerCreateDialog
-          open={createDialogOpen}
-          onOpenChange={setCreateDialogOpen}
-          onSuccess={handleCreated}
-          usageType={usage}
-        />
-      )}
     </>
   );
 }

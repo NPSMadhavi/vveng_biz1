@@ -135,11 +135,8 @@ export function buildIr8aLine(
   year: number,
   submitted: boolean,
 ): Ir8aLine {
-  // `year` is the income/calendar year (YA - 1). Fall back to YA year if empty.
-  let months = collectPayrollMonthsForYear(employee.id, records, year);
-  if (months.length === 0 && year > 0) {
-    months = collectPayrollMonthsForYear(employee.id, records, year + 1);
-  }
+  // `year` is the income / financial year (Year of Assessment − 1).
+  const months = collectPayrollMonthsForYear(employee.id, records, year);
   const { residencyType } = mapEmployeeResidency({
     nationality: employee.nationality,
     prStatus: employee.prStatus,

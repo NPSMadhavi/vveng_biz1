@@ -6,6 +6,9 @@ import {
   Package,
   Download,
   ChevronDown,
+  Search,
+  Plus,
+  Edit2,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
@@ -15,6 +18,7 @@ import type { Asset } from "@shared/schema";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -25,7 +29,6 @@ import {
 import {
   ManagementEmptyState,
   ManagementPageHeader,
-  ManagementSearchBar,
   ManagementTableCard,
   ManagementTableContainer,
 } from "@/operations-8june/components/layout/ManagementPageUI";
@@ -34,10 +37,11 @@ import {
   formatAssetDateShort,
   formatAssetRegisterId,
   formatSgd,
+  resolveAssetRegisterStatus,
 } from "@/operations-8june/lib/asset-depreciation";
 import { resolveAssetImageSrc } from "@/operations-8june/lib/asset-attachments";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
+import { cn } from "@/lib/utils";
 
 function AssetThumb({
   assetId,
@@ -139,7 +143,7 @@ export default function AssetRegisterPage() {
           "Cost (SGD)": Number(books.cost || 0),
           "Acc. Dep. (SGD)": Number(books.accDep || 0),
           "NBV (SGD)": Number(books.nbv || 0),
-          Status: String(asset.status || "available").replace(/\b\w/g, (c) => c.toUpperCase()),
+          Status: resolveAssetRegisterStatus(asset).label,
         }));
         const worksheet = XLSX.utils.json_to_sheet(data);
         worksheet["!cols"] = [
@@ -190,7 +194,7 @@ export default function AssetRegisterPage() {
             formatSgd(books.cost),
             formatSgd(books.accDep),
             formatSgd(books.nbv),
-            String(asset.status || "available").replace(/\b\w/g, (c) => c.toUpperCase()),
+            resolveAssetRegisterStatus(asset).label,
           ]),
           headStyles: {
             fillColor: [37, 99, 235],
@@ -221,74 +225,133 @@ export default function AssetRegisterPage() {
   };
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-300">
+    <div className="animate-in fade-in duration-300">
       <ManagementPageHeader
         title="Asset Register"
         action={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
-                disabled={rows.length === 0}
-              >
-                <Download className="h-4 w-4" />
-                Export
-                <ChevronDown className="h-4 w-4 opacity-60" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[var(--radix-dropdown-menu-trigger-width)] !min-w-[var(--radix-dropdown-menu-trigger-width)] p-0.5">
-              <DropdownMenuItem
-                onClick={() => handleExport("excel")}
-                className="cursor-pointer px-2.5 py-1 text-sm"
-              >
-                Excel
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => handleExport("pdf")}
-                className="cursor-pointer px-2.5 py-1 text-sm"
-              >
-                PDF
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <div className="flex flex-wrap items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+                  disabled={rows.length === 0}
+                >
+                  <Download className="h-4 w-4 text-[#2563EB]" />
+                  Export
+                  <ChevronDown className="h-4 w-4 opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[var(--radix-dropdown-menu-trigger-width)] !min-w-[var(--radix-dropdown-menu-trigger-width)] p-0.5">
+                <DropdownMenuItem
+                  onClick={() => handleExport("excel")}
+                  className="cursor-pointer px-2.5 py-1 text-sm"
+                >
+                  Excel
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleExport("pdf")}
+                  className="cursor-pointer px-2.5 py-1 text-sm"
+                >
+                  PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       />
 
-      <ManagementSearchBar value={search} onChange={setSearch} placeholder="Search assets..." />
-
-      <ManagementTableCard>
-        <ManagementTableContainer>
-          {isLoading ? (
-            <p className="p-8 text-center text-sm text-[#6B7280]">Loading...</p>
-          ) : rows.length === 0 ? (
-            <ManagementEmptyState
-              title="No assets"
-              description="Create an asset from Assets to populate the register."
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        <div className="flex flex-col gap-3 border-b border-[#E8EDF5] px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-sm font-semibold text-[#2563EB]">
+            <Package className="h-4 w-4" />
+            All Register ({rows.length})
+          </span>
+          <div className="relative w-full min-w-[260px] max-w-md lg:w-[380px]">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <Input
+              placeholder="Search assets..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-white pl-10 pr-3 text-sm text-gray-700 shadow-none outline-none transition-all duration-200 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
             />
-          ) : (
-            <Table>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+        ) : rows.length === 0 ? (
+          <ManagementEmptyState
+            title={search ? "No results found" : "No assets found"}
+            description={
+              search
+                ? "Try adjusting your search terms."
+                : "Get started by creating a new asset."
+            }
+            action={
+              !search ? (
+                <Button
+                  className="border-0 text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+                  style={{
+                    backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                    backgroundColor: "#2B7BE8",
+                    borderColor: "transparent",
+                  }}
+                  onClick={() => setLocation("/assets/register/new")}
+                >
+                  <Plus className="mr-2 h-4 w-4" /> Add Asset
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <ManagementTableContainer>
+            <Table className="w-full border-collapse">
               <TableHeader>
-                <TableRow className="bg-[#EFF6FF] hover:bg-[#EFF6FF]">
-                  <TableHead className="w-10">
-                    <Checkbox checked={allChecked} onCheckedChange={(v) => toggleAll(Boolean(v))} />
-                  </TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold">Asset ID</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold w-14">Image</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold">Asset Name</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold">Category</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold text-center">Purchase Date</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold text-right">Cost (S$)</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold text-right">Acc. Dep. (S$)</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold text-right">NBV (S$)</TableHead>
-                  <TableHead className="text-[#1E3A8A] font-semibold">Status</TableHead>
-                  <TableHead className="w-12" />
+                <TableRow className="border-0 hover:bg-transparent">
+                  {[
+                    "",
+                    "Asset ID",
+                    "Image",
+                    "Asset Name",
+                    "Category",
+                    "Purchase Date",
+                    "Cost (S$)",
+                    "Acc. Dep. (S$)",
+                    "NBV (S$)",
+                    "Status",
+                    "Actions",
+                  ].map((label, index, arr) => (
+                    <TableHead
+                      key={label || "check"}
+                      className={cn(
+                        "h-12 border-0 bg-[#E8F0FE] px-4 text-base font-semibold text-[#1E3A8A]",
+                        index === 0 && "w-10 rounded-l-xl",
+                        index === arr.length - 1 && "w-px rounded-r-xl",
+                        label === "Image" && "w-14",
+                        ["Purchase Date", "Cost (S$)", "Acc. Dep. (S$)", "NBV (S$)"].includes(label)
+                          ? label === "Purchase Date"
+                            ? "text-center"
+                            : "text-right"
+                          : "text-left",
+                      )}
+                    >
+                      {index === 0 ? (
+                        <Checkbox checked={allChecked} onCheckedChange={(v) => toggleAll(Boolean(v))} />
+                      ) : (
+                        label
+                      )}
+                    </TableHead>
+                  ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedItems.map(({ asset, books }) => (
-                  <TableRow key={asset.id} className="even:bg-[#F9FAFB]">
-                    <TableCell>
+                  <TableRow
+                    key={asset.id}
+                    className="border-b border-[#E8EDF5] bg-white hover:bg-[#F8FAFC]"
+                  >
+                    <TableCell className="px-4 py-3.5">
                       <Checkbox
                         checked={selected.has(asset.id)}
                         onCheckedChange={(v) => {
@@ -301,75 +364,90 @@ export default function AssetRegisterPage() {
                         }}
                       />
                     </TableCell>
-                    <TableCell className="font-medium text-[#111827]">
+                    <TableCell className="px-4 py-3.5 text-left text-[16px] font-semibold text-[#334155]">
                       {formatAssetRegisterId(asset)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="px-4 py-3.5">
                       <AssetThumb
                         assetId={asset.id}
                         name={asset.type}
                         assetImage={(asset as any).assetImage ?? (asset as any).asset_image}
                       />
                     </TableCell>
-                    <TableCell>
-                      <span className="truncate font-medium text-[#111827]">{asset.type}</span>
+                    <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#334155]">
+                      <span className="truncate font-medium">{asset.type}</span>
                     </TableCell>
-                    <TableCell className="text-[#4B5563]">{asset.category || "—"}</TableCell>
-                    <TableCell className="text-center text-[#4B5563] whitespace-nowrap">
+                    <TableCell className="px-4 py-3.5 text-left text-[16px] text-[#334155]">
+                      {asset.category || "—"}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap px-4 py-3.5 text-center text-[16px] text-[#334155]">
                       {formatAssetDateShort(
                         asset.purchaseDate || asset.depreciationStartDate || null,
                       )}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatSgd(books.cost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatSgd(books.accDep)}</TableCell>
-                    <TableCell className="text-right tabular-nums font-medium">{formatSgd(books.nbv)}</TableCell>
-                    <TableCell>
+                    <TableCell className="px-4 py-3.5 text-right text-[16px] tabular-nums text-[#334155]">
+                      {formatSgd(books.cost)}
+                    </TableCell>
+                    <TableCell className="px-4 py-3.5 text-right text-[16px] tabular-nums text-[#334155]">
+                      {formatSgd(books.accDep)}
+                    </TableCell>
+                    <TableCell className="px-4 py-3.5 text-right text-[16px] font-medium tabular-nums text-[#334155]">
+                      {formatSgd(books.nbv)}
+                    </TableCell>
+                    <TableCell className="px-4 py-3.5">
                       {(() => {
-                        const status = String(asset.status || "available").toLowerCase();
-                        const label = status.replace(/\b\w/g, (c) => c.toUpperCase());
-                        const isDisposed = status === "disposed" || status === "retired";
-                        return (
-                          <span
-                            className={
-                              isDisposed
-                                ? "inline-flex rounded-full bg-[#FDE8E8] px-2.5 py-0.5 text-xs font-medium text-[#E02424]"
-                                : "inline-flex rounded-full bg-[#DEF7EC] px-2.5 py-0.5 text-xs font-medium text-[#057A55]"
-                            }
-                          >
-                            {isDisposed ? label : status === "available" || status === "assigned" ? "Active" : label}
-                          </span>
-                        );
+                        const resolved = resolveAssetRegisterStatus(asset);
+                        const className =
+                          resolved.tone === "sale"
+                            ? "inline-flex rounded-full bg-[#DBEAFE] px-2.5 py-0.5 text-xs font-medium text-[#1D4ED8]"
+                            : resolved.tone === "disposed"
+                              ? "inline-flex rounded-full bg-[#FDE8E8] px-2.5 py-0.5 text-xs font-medium text-[#E02424]"
+                              : resolved.tone === "active"
+                                ? "inline-flex rounded-full bg-[#DEF7EC] px-2.5 py-0.5 text-xs font-medium text-[#057A55]"
+                                : "inline-flex rounded-full bg-[#F3F4F6] px-2.5 py-0.5 text-xs font-medium text-[#6B7280]";
+                        return <span className={className}>{resolved.label}</span>;
                       })()}
                     </TableCell>
-                    <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => setLocation(`/assets/register/${asset.id}/edit`)}
-                          >
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => setLocation(`/assets/depreciation?assetId=${asset.id}`)}
-                          >
-                            Depreciation Schedule
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                    <TableCell className="w-px whitespace-nowrap px-4 py-3.5">
+                      <div className="flex items-center justify-start gap-0.5">
+                        <button
+                          type="button"
+                          title="Edit asset"
+                          onClick={() => setLocation(`/assets/register/${asset.id}/edit`)}
+                          className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#2B7BE8] shadow-none hover:text-[#1D4ED8]"
+                        >
+                          <Edit2 className="h-4 w-4" strokeWidth={1.8} />
+                        </button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              title="More actions"
+                              className="inline-flex h-8 w-8 items-center justify-center bg-transparent p-0 text-[#64748B] shadow-none hover:text-[#0F172A]"
+                            >
+                              <MoreHorizontal className="h-4 w-4" strokeWidth={1.8} />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onClick={() => setLocation(`/assets/register/${asset.id}/edit`)}
+                            >
+                              Edit
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => setLocation(`/assets/depreciation?assetId=${asset.id}`)}
+                            >
+                              Depreciation Schedule
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          )}
-        </ManagementTableContainer>
-        {totalPages > 1 && (
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
+          </ManagementTableContainer>
         )}
       </ManagementTableCard>
     </div>

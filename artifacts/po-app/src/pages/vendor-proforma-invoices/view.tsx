@@ -255,7 +255,7 @@ export default function VendorProformaInvoiceView() {
           <CardContent className="space-y-3 text-sm">
             {doc.issueDate && <div className="flex justify-between"><span className="text-muted-foreground">Issue Date</span><span>{isoToReadable(doc.issueDate)}</span></div>}
             {doc.paymentTerms && <div className="flex justify-between"><span className="text-muted-foreground">Payment Terms</span><span>{doc.paymentTerms}</span></div>}
-            {doc.pqRefNo && <div className="flex justify-between"><span className="text-muted-foreground">PQ Reference</span><span className="font-mono">{doc.pqRefNo}</span></div>}
+            {doc.pqRefNo && <div className="flex justify-between"><span className="text-muted-foreground">PO Ref No</span><span className="font-mono">{doc.pqRefNo}</span></div>}
             {doc.deliveryDate && <div className="flex justify-between"><span className="text-muted-foreground">Delivery Date</span><span>{isoToReadable(doc.deliveryDate)}</span></div>}
             {doc.currency && <div className="flex justify-between"><span className="text-muted-foreground">Currency</span><span>{doc.currency}</span></div>}
             {doc.notes && <div><span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Notes</span><div className="mt-1 text-sm prose prose-sm max-w-none [&_p]:my-1 [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:pl-5 [&_ol]:my-1 [&_li]:my-0.5" dangerouslySetInnerHTML={{ __html: doc.notes || "" }} /></div>}

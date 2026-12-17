@@ -125,6 +125,8 @@
   --app-font-sans: 'Inter', sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: 'JetBrains Mono', Menlo, monospace;
+  /* Typed/entered text in form fields across the app */
+  --app-font-fields: 'Inter', sans-serif;
   --radius: 0.3rem; 
   
   --shadow-2xs: 0px 1px 2px rgba(0,0,0,0.05);
@@ -224,6 +226,21 @@
     @apply font-sans antialiased bg-background text-foreground;
   }
 
+  /* All data-entry fields use Inter 16px regular #334155 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]),
+  textarea,
+  select,
+  [contenteditable="true"],
+  [role="textbox"],
+  [role="combobox"],
+  [data-slot="input"],
+  [data-slot="textarea"] {
+    font-family: var(--app-font-fields);
+    font-size: 16px;
+    font-weight: 400;
+    color: #334155;
+  }
+
   /* Shell locks the viewport so only the main content pane scrolls —
      sidebar stays fixed and the document/body never gains a page scrollbar. */
   html.app-shell-lock,
@@ -234,11 +251,36 @@
     overflow: hidden;
   }
 
+  /* Sidebar nav scrollbar — thin track flush to the pane edge */
+  .sidebar-nav-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #C5D0E0 transparent;
+  }
+  .sidebar-nav-scroll::-webkit-scrollbar {
+    width: 8px;
+  }
+  .sidebar-nav-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .sidebar-nav-scroll::-webkit-scrollbar-thumb {
+    background-color: #C5D0E0;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  .sidebar-nav-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: #94A3B8;
+  }
+
   /* Keep header and cell text on the same left edge (Tailwind v4 th reverts to center). */
   table th,
   table td {
     text-align: left;
     vertical-align: middle;
+  }
+
+  table tbody td {
+    font-size: 16px;
   }
 }
 
@@ -370,6 +412,16 @@ th button.flex.h-10 {
   box-shadow: none;
 }
 
+/* All popup / dialog field headings use 16px Inter sans-serif #334155 */
+[role="dialog"] label:not(:has(input[type="checkbox"])):not(:has(input[type="radio"])):not(:has(input[type="file"])),
+[role="dialog"] [data-slot="form-label"],
+[role="alertdialog"] label:not(:has(input[type="checkbox"])):not(:has(input[type="radio"])):not(:has(input[type="file"])),
+[role="alertdialog"] [data-slot="form-label"] {
+  font-family: var(--app-font-sans);
+  font-size: 16px;
+  color: #334155;
+}
+
 /* Tailwind's image reset collapses Leaflet tiles into a blank gray map. */
 .leaflet-container {
   width: 100%;
@@ -382,3 +434,22 @@ th button.flex.h-10 {
   max-width: none !important;
   max-height: none !important;
 }
+
+/* Live inline grammar & clarity underlines (ProseMirror decorations) */
+.grammar-underline {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.grammar-underline-grammar { text-decoration-color: #2563eb; }
+.grammar-underline-grammar:hover { background-color: rgba(37, 99, 235, 0.12); }
+
+.grammar-underline-clarity { text-decoration-color: #7c3aed; }
+.grammar-underline-clarity:hover { background-color: rgba(124, 58, 237, 0.12); }
+
+.grammar-underline-spelling { text-decoration-color: #dc2626; }
+.grammar-underline-spelling:hover { background-color: rgba(220, 38, 38, 0.12); }

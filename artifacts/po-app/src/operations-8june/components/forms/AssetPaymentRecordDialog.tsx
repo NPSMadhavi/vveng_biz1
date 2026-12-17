@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Asset } from "@shared/schema";
+import { Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -22,11 +24,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { BankAccountField } from "@/components/bank-account-field";
 import { LedgerCombobox, type LedgerAccount } from "@/components/ledger-combobox";
 import { useToast } from "@/hooks/use-toast";
-import {
-  payrollCancelButtonClass,
-  payrollFormLabelClass,
-  payrollPrimaryButtonClass,
-} from "@/operations-8june/lib/payroll-ui";
+import { cn } from "@/lib/utils";
+
+const orgFieldLabelClass = "text-[16px] font-semibold text-[#334155]";
+const orgInputClass =
+  "h-11 rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25";
+const modalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
 
 const ALL_ASSETS_ID = 0;
 
@@ -445,15 +455,39 @@ export function AssetPaymentRecordDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-visible">
-        <DialogHeader>
-          <DialogTitle>Asset Payment Record</DialogTitle>
-        </DialogHeader>
+      <DialogContent
+        className={cn(
+          modalShellClass,
+          "flex max-h-[min(48rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] flex-col sm:max-w-[560px]",
+        )}
+      >
+        <div className="relative shrink-0 overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+          <div
+            className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+            aria-hidden
+          />
+          <DialogHeader className="relative space-y-0 text-left">
+            <div className="flex items-start gap-3 pr-10">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                <Wallet className="h-5 w-5" strokeWidth={2.1} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                  Asset Payment Record
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                  Record fixed asset purchase payments and update balances
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
 
-        <div className="max-h-[70vh] space-y-4 overflow-y-auto overscroll-contain py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [&_input:not([type=checkbox]):not([type=radio])]:rounded-lg [&_input:not([type=checkbox]):not([type=radio])]:border-[#E5E7EB] [&_input:not([type=checkbox]):not([type=radio])]:bg-[#F8FAFC] [&_input:not([type=checkbox]):not([type=radio])]:shadow-none [&_textarea]:rounded-lg [&_textarea]:border-[#E5E7EB] [&_textarea]:bg-[#F8FAFC] [&_textarea]:shadow-none [&_[role=combobox]]:rounded-lg [&_[role=combobox]]:border-[#E5E7EB] [&_[role=combobox]]:bg-[#F8FAFC] [&_[role=combobox]]:shadow-none">
-          {/* Asset Selector */}
+        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-6 py-5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Fixed Asset *</Label>
+            <Label className={orgFieldLabelClass}>
+              Fixed Asset <span className="text-[#EF4444]">*</span>
+            </Label>
             <Select
               value={assetId != null ? String(assetId) : undefined}
               onValueChange={(val) => {
@@ -461,7 +495,7 @@ export function AssetPaymentRecordDialog({
                 setAmountEdited(false);
               }}
             >
-              <SelectTrigger className="focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]">
+              <SelectTrigger className={cn(orgInputClass, "focus:ring-0")}>
                 <SelectValue placeholder="Select asset..." />
               </SelectTrigger>
               <SelectContent className="max-h-60">
@@ -474,35 +508,36 @@ export function AssetPaymentRecordDialog({
             </Select>
           </div>
 
-          {/* Cost & Balance Summary */}
-          <div className="space-y-1 rounded-lg bg-blue-50/70 border border-blue-100 p-3 text-sm">
+          <div className="space-y-1.5 rounded-xl border border-[#DBEAFE] bg-[#F8FBFF] p-3.5 text-sm">
             <div className="flex justify-between">
-              <span className="text-[#475569]">Total Cost</span>
+              <span className="text-[#64748B]">Total Cost</span>
               <span className="font-semibold text-[#0F172A]">{money(computedTotals.total)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#475569]">Already Paid</span>
+              <span className="text-[#64748B]">Already Paid</span>
               <span className="font-medium text-emerald-600">{money(computedTotals.paid)}</span>
             </div>
-            <div className="flex justify-between border-t border-blue-200/60 pt-1 font-semibold">
+            <div className="flex justify-between border-t border-[#BFDBFE]/60 pt-1.5 font-semibold">
               <span className="text-[#0F172A]">Balance Due</span>
-              <span className="text-orange-600 font-bold">{money(computedTotals.balance)}</span>
+              <span className="font-bold text-orange-600">{money(computedTotals.balance)}</span>
             </div>
           </div>
 
-          {/* Payment Date & Amount */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>Payment Date *</Label>
+              <Label className={orgFieldLabelClass}>
+                Payment Date <span className="text-[#EF4444]">*</span>
+              </Label>
               <Input
                 type="date"
                 value={paymentDate}
                 onChange={(e) => setPaymentDate(e.target.value)}
+                className={orgInputClass}
               />
             </div>
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>
-                Amount <span className="text-destructive">*</span>
+              <Label className={orgFieldLabelClass}>
+                Amount <span className="text-[#EF4444]">*</span>
               </Label>
               <Input
                 inputMode="decimal"
@@ -512,11 +547,11 @@ export function AssetPaymentRecordDialog({
                   setAmountEdited(true);
                   setAmount(e.target.value.replace(/[^0-9.]/g, ""));
                 }}
+                className={orgInputClass}
               />
             </div>
           </div>
 
-          {/* Payment Method & Bank */}
           <BankAccountField
             paymentMethod={paymentMethod}
             onPaymentMethodChange={setPaymentMethod}
@@ -525,56 +560,62 @@ export function AssetPaymentRecordDialog({
             paymentMethods={PAYMENT_METHODS}
           />
 
-          {/* Reference */}
-          <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Bank Reference / Voucher</Label>
-            <Input
-              placeholder="Transaction reference or check number"
-              value={bankReference}
-              onChange={(e) => setBankReference(e.target.value)}
-            />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label className={orgFieldLabelClass}>Bank Reference / Voucher</Label>
+              <Input
+                placeholder="Transaction reference or check number"
+                value={bankReference}
+                onChange={(e) => setBankReference(e.target.value)}
+                className={orgInputClass}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className={orgFieldLabelClass}>
+                Ledger <span className="text-[#EF4444]">*</span>
+              </Label>
+              <LedgerCombobox
+                accounts={ledgerAccounts}
+                value={ledgerId ? Number(ledgerId) : null}
+                onChange={(account) => setLedgerId(String(account.id))}
+                defaultType="asset"
+              />
+            </div>
           </div>
 
-          {/* Ledger Account */}
           <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>
-              Ledger <span className="text-destructive">*</span>
-            </Label>
-            <LedgerCombobox
-              accounts={ledgerAccounts}
-              value={ledgerId ? Number(ledgerId) : null}
-              onChange={(account) => setLedgerId(String(account.id))}
-              defaultType="asset"
-            />
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Notes (Optional)</Label>
+            <Label className={orgFieldLabelClass}>Notes (Optional)</Label>
             <Textarea
               placeholder="e.g. Purchase payment, invoice reference..."
-              rows={2}
+              rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              className="min-h-[84px] resize-y rounded-xl border-[#E2E8F0] px-3 py-2.5 text-[14px] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25"
             />
           </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="relative z-10 shrink-0 gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
           <Button
             type="button"
             variant="outline"
-            className={payrollCancelButtonClass}
             onClick={() => onOpenChange(false)}
             disabled={saving}
+            className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[14px] font-semibold text-[#334155] hover:bg-[#F8FAFC]"
           >
             Cancel
           </Button>
           <Button
             type="button"
-            className={payrollPrimaryButtonClass}
             onClick={() => void handleSave()}
             disabled={saving}
+            className="h-10 rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95 disabled:opacity-50"
+            style={{
+              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+              backgroundColor: "#2B7BE8",
+              borderColor: "transparent",
+            }}
           >
             {saving ? "Saving & Posting..." : "Record Payment"}
           </Button>

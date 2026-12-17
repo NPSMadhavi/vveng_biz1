@@ -18,13 +18,25 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
-import { ArrowLeft, Info, RefreshCw, Paperclip, X, FileText, FileImage, Upload, Trash2 } from "lucide-react";
+import { Info, RefreshCw, Paperclip, X, FileText, FileImage, Upload, Trash2 } from "lucide-react";
 import { readReturnTo, withReturnTo } from "@/lib/return-to";
 import { cn } from "@/lib/utils";
 import { BankAccountField } from "@/components/bank-account-field";
 import { LedgerCombobox, type LedgerAccount } from "@/components/ledger-combobox";
 import { VendorPayeeField } from "@/components/vendor-payee-field";
 import { formatExchangeRate } from "@/lib/currencies";
+import {
+  ManagementPageHeader,
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventorySelectTriggerClass,
+} from "@/pages/inventory/inventory-page-ui";
+import { FormStickyActions } from "@/components/form-sticky-actions";
+
+const sectionCardClass = "rounded-2xl border border-[#E8EEF5] bg-white shadow-sm";
+const fieldClass = cn(inventoryFieldClass, "h-12 text-[15px]");
+const selectClass = cn(inventorySelectTriggerClass, "h-12 text-[15px]");
 
 interface IncomeForm {
   incomeDate: string;
@@ -59,6 +71,7 @@ interface SavedAttachment {
 }
 
 const GST_OPTIONS = [
+  { value: "select",         label: "Select" },
   { value: "standard_rated", label: "Standard-Rated (9%)" },
   { value: "zero_rated",     label: "Zero-Rated (0%)" },
   { value: "exempt",         label: "Exempt" },
@@ -158,7 +171,7 @@ export default function IncomeEdit() {
 
   const form = useForm<IncomeForm>({ defaultValues: {
     incomeDate: "", payerName: "", description: "", category: "",
-    amount: "", gstTreatment: "standard_rated", gstAmount: "",
+    amount: "", gstTreatment: "select", gstAmount: "",
     gstClaimable: false, isDeductible: true, deductiblePct: 100,
     currency: "SGD", paymentMethod: "bank_transfer", accountId: null, reference: "", notes: "",
   }});
@@ -188,7 +201,7 @@ export default function IncomeEdit() {
         description:   existing.description ?? "",
         category:      existing.category ?? "",
         amount:        String(existing.amount ?? ""),
-        gstTreatment:  existing.gstTreatment ?? "standard_rated",
+        gstTreatment:  existing.gstTreatment || "select",
         gstAmount:     String(existing.gstAmount ?? "0.00"),
         gstClaimable:  !!existing.gstClaimable,
         isDeductible:  existing.isDeductible !== false,
@@ -368,6 +381,10 @@ export default function IncomeEdit() {
       toast({ title: "Please select a ledger", variant: "destructive" });
       return;
     }
+    if (!data.gstTreatment || data.gstTreatment === "select") {
+      toast({ title: "GST Treatment required", description: "Please select a GST Treatment.", variant: "destructive" });
+      return;
+    }
     if (!data.amount || isNaN(parseFloat(data.amount))) {
       toast({ title: "Net amount is required", variant: "destructive" });
       return;
@@ -416,54 +433,68 @@ export default function IncomeEdit() {
   if (loadError || !existing) return <div className="max-w-7xl mx-auto px-4 py-12 text-center text-destructive">Income record not found.</div>;
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" type="button" onClick={() => setLocation(withReturnTo(`/accounting/income/${id}`))}>
-            <ArrowLeft className="h-4 w-4" />
+    <div className="space-y-6">
+      <ManagementPageHeader
+        title="Edit Income Entry"
+        description={`Record #${id}`}
+        onBack={() => setLocation(withReturnTo(`/accounting/income/${id}`))}
+        action={
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon"
+            className="h-11 w-11 rounded-xl"
+            onClick={() => setDeleteOpen(true)}
+            disabled={saving || deleteMutation.isPending}
+            title="Delete"
+          >
+            <Trash2 className="h-4 w-4" />
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold text-[#2563EB]">Edit Income Entry</h1>
-            <p className="text-sm text-muted-foreground">Record #{id}</p>
-          </div>
-        </div>
+        }
+      />
 
-        <Button
-          type="button"
-          variant="destructive"
-          size="icon"
-          className="h-9 w-9"
-          onClick={() => setDeleteOpen(true)}
-          disabled={saving || deleteMutation.isPending}
-          title="Delete"
-        >
-          <Trash2 className="h-4 w-4" />
-        </Button>
-      </div>
-
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            <Card>
-              <CardHeader><CardTitle className="text-base">Income Details</CardTitle></CardHeader>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+            <Card className={sectionCardClass}>
+              <CardHeader><CardTitle className="text-lg font-bold text-[#1E3A8A]">Income Details</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label>Income Date <span className="text-destructive">*</span></Label>
                     <Input
                       type="date"
                       value={watchedDate || ""}
                       onChange={(e) => setValue("incomeDate", e.target.value, { shouldDirty: true, shouldValidate: true })}
+                      className={fieldClass}
                     />
                   </div>
                   <div className="space-y-1.5">
                     <Label>Currency</Label>
                     <Controller name="currency" control={form.control} render={({ field }) => (
                       <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectTrigger className={selectClass}><SelectValue /></SelectTrigger>
                         <SelectContent>{CURRENCIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                       </Select>
                     )} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="payerName">Customer / Payer Name</Label>
+                    <VendorPayeeField
+                      id="payerName"
+                      kind="customer"
+                      value={payerName || ""}
+                      onChange={(value) => setValue("payerName", value, { shouldDirty: true })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Ledger <span className="text-destructive">*</span></Label>
+                    <LedgerCombobox accounts={accounts} value={accountId} onChange={onLedgerChange} defaultType="revenue" />
+                  </div>
+                  <div className="space-y-1.5 md:col-span-2">
+                    <Label>Description</Label>
+                    <Input
+                      value={description}
+                      onChange={(e) => setValue("description", e.target.value, { shouldDirty: true })}
+                    />
                   </div>
                 </div>
 
@@ -490,38 +521,13 @@ export default function IncomeEdit() {
                     <p className="text-[10px] text-amber-600">Auto-fetched from public exchange rates for {watchedDate}. Verify with MAS for IRAS compliance.</p>
                   </div>
                 )}
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="payerName">Customer / Payer Name</Label>
-                    <VendorPayeeField
-                      id="payerName"
-                      kind="customer"
-                      value={payerName || ""}
-                      onChange={(value) => setValue("payerName", value, { shouldDirty: true })}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label>Ledger <span className="text-destructive">*</span></Label>
-                    <LedgerCombobox accounts={accounts} value={accountId} onChange={onLedgerChange} defaultType="revenue" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label>Description</Label>
-                  <Input
-                    value={description}
-                    onChange={(e) => setValue("description", e.target.value, { shouldDirty: true })}
-                  />
-                </div>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader><CardTitle className="text-base">Amounts & GST</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="space-y-1.5">
                     <div className="flex min-h-6 items-center justify-between gap-2">
                       <Label htmlFor="amount" className="leading-none">Net Amount (excl. GST) <span className="text-destructive">*</span></Label>
@@ -561,17 +567,32 @@ export default function IncomeEdit() {
                       readOnly={showIncludingTax || (gstClaimable && watchedGstTreatment === "standard_rated")}
                     />
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>GST Treatment</Label>
                     <Controller name="gstTreatment" control={form.control} render={({ field }) => (
-                      <Select value={field.value} onValueChange={onGstTreatmentChange}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
+                      <Select value={field.value || "select"} onValueChange={onGstTreatmentChange}>
+                        <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
                         <SelectContent>{GST_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
                       </Select>
                     )} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="flex items-center justify-between rounded-lg border p-3">
+                    <div>
+                      <p className="text-sm font-medium">GST Input Tax Claimable</p>
+                      <p className="text-xs text-muted-foreground">Claim GST back from IRAS if vendor is GST-registered</p>
+                    </div>
+                    <Switch checked={gstClaimable} onCheckedChange={onGstClaimableChange} />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border p-3">
+                    <div>
+                      <p className="text-sm font-medium">Tax Deductible</p>
+                      <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
+                    </div>
+                    <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
                   </div>
 
                   <div className="space-y-1.5">
@@ -590,42 +611,29 @@ export default function IncomeEdit() {
                     </Select>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between rounded-lg border p-3">
-                  <div>
-                    <p className="text-sm font-medium">GST Input Tax Claimable</p>
-                    <p className="text-xs text-muted-foreground">Claim GST back from IRAS if vendor is GST-registered</p>
-                  </div>
-                  <Switch checked={gstClaimable} onCheckedChange={onGstClaimableChange} />
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border p-3">
-                  <div>
-                    <p className="text-sm font-medium">Tax Deductible</p>
-                    <p className="text-xs text-muted-foreground">Allowable business deduction under IRAS rules</p>
-                  </div>
-                  <Switch checked={isDeductible} onCheckedChange={v => setValue("isDeductible", v)} />
-                </div>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader><CardTitle className="text-base">Payment Details</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                <BankAccountField
-                  paymentMethod={watch("paymentMethod")}
-                  onPaymentMethodChange={(v) => setValue("paymentMethod", v)}
-                  selectedBankAccount={selectedBank}
-                  onBankAccountChange={setSelectedBank}
-                  paymentMethods={PAYMENT_METHODS}
-                />
-                <div className="space-y-1.5">
-                  <Label>Reference / Bank Ref</Label>
-                  <Input {...register("reference")} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Notes</Label>
-                  <Textarea rows={3} {...register("notes")} />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <BankAccountField
+                    className="contents"
+                    paymentMethod={watch("paymentMethod")}
+                    onPaymentMethodChange={(v) => setValue("paymentMethod", v)}
+                    selectedBankAccount={selectedBank}
+                    onBankAccountChange={setSelectedBank}
+                    paymentMethods={PAYMENT_METHODS}
+                  />
+                  <div className="space-y-1.5">
+                    <Label>Reference / Bank Ref</Label>
+                    <Input {...register("reference")} />
+                  </div>
+                  <div className="space-y-1.5 md:col-span-3">
+                    <Label>Notes</Label>
+                    <Textarea rows={3} {...register("notes")} />
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -660,106 +668,111 @@ export default function IncomeEdit() {
                   onChange={handleFileChange}
                 />
 
-                {totalAttachments === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full border-2 border-dashed border-muted-foreground/25 rounded-lg p-6 text-center hover:border-primary/40 hover:bg-muted/20 transition-colors"
-                  >
-                    <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-                    <p className="text-sm font-medium text-muted-foreground">Click to attach receipts or bills</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">PDF, JPG, PNG, WebP — up to 5 MB each, max {MAX_FILES} files</p>
-                  </button>
-                ) : (
-                  <div className="space-y-2">
-                    {/* Existing saved attachments */}
-                    {savedAttachments.map(att => (
-                      <div key={att.id} className="flex items-center gap-3 p-2.5 rounded-lg border bg-muted/30">
-                        <AttachmentIcon mimeType={att.mimeType} className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{att.fileName}</p>
-                          <p className="text-xs text-muted-foreground">Saved</p>
+                <div className="w-full md:w-1/2">
+                  {totalAttachments === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full border-2 border-dashed border-muted-foreground/25 rounded-lg p-6 text-center hover:border-primary/40 hover:bg-muted/20 transition-colors"
+                    >
+                      <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
+                      <p className="text-sm font-medium text-muted-foreground">Click to attach receipts or bills</p>
+                      <p className="text-xs text-muted-foreground/70 mt-1">PDF, JPG, PNG, WebP — up to 5 MB each, max {MAX_FILES} files</p>
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      {savedAttachments.map(att => (
+                        <div key={att.id} className="flex items-center gap-3 p-2.5 rounded-lg border bg-muted/30">
+                          <AttachmentIcon mimeType={att.mimeType} className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium truncate">{att.fileName}</p>
+                            <p className="text-xs text-muted-foreground">Saved</p>
+                          </div>
+                          <button type="button"
+                            disabled={deletingId === att.id}
+                            onClick={() => deleteExistingAttachment(att.id)}
+                            className="shrink-0 text-muted-foreground hover:text-destructive transition-colors p-1 rounded disabled:opacity-50">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <button type="button"
-                          disabled={deletingId === att.id}
-                          onClick={() => deleteExistingAttachment(att.id)}
-                          className="shrink-0 text-muted-foreground hover:text-destructive transition-colors p-1 rounded disabled:opacity-50">
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                      ))}
 
-                    {/* New (pending) attachments */}
-                    {newAttachments.map((att, i) => (
-                      <div key={`new-${i}`} className="flex items-center gap-3 p-2.5 rounded-lg border border-dashed border-primary/30 bg-primary/5">
-                        <AttachmentIcon mimeType={att.mimeType} className="h-4 w-4 shrink-0 text-primary/60" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{att.name}</p>
-                          <p className="text-xs text-muted-foreground">{att.sizeKB} KB · pending save</p>
+                      {newAttachments.map((att, i) => (
+                        <div key={`new-${i}`} className="flex items-center gap-3 p-2.5 rounded-lg border border-dashed border-primary/30 bg-primary/5">
+                          <AttachmentIcon mimeType={att.mimeType} className="h-4 w-4 shrink-0 text-primary/60" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium truncate">{att.name}</p>
+                            <p className="text-xs text-muted-foreground">{att.sizeKB} KB · pending save</p>
+                          </div>
+                          <button type="button"
+                            onClick={() => setNewAttachments(prev => prev.filter((_, idx) => idx !== i))}
+                            className="shrink-0 text-muted-foreground hover:text-destructive transition-colors p-1 rounded">
+                            <X className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <button type="button"
-                          onClick={() => setNewAttachments(prev => prev.filter((_, idx) => idx !== i))}
-                          className="shrink-0 text-muted-foreground hover:text-destructive transition-colors p-1 rounded">
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                      ))}
 
-                    {totalAttachments < MAX_FILES && (
-                      <button type="button" onClick={() => fileInputRef.current?.click()}
-                        className="w-full flex items-center justify-center gap-2 p-2 rounded-lg border-2 border-dashed border-muted-foreground/20 text-xs text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors">
-                        <Upload className="h-3 w-3" /> Add more files
-                      </button>
-                    )}
-                  </div>
-                )}
+                      {totalAttachments < MAX_FILES && (
+                        <button type="button" onClick={() => fileInputRef.current?.click()}
+                          className="w-full flex items-center justify-center gap-2 p-2 rounded-lg border-2 border-dashed border-muted-foreground/20 text-xs text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors">
+                          <Upload className="h-3 w-3" /> Add more files
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </CardContent>
             </Card>
-          </div>
 
-          <div className="space-y-6">
-            <Card className={!isDeductible ? "border-red-200 bg-red-50/30" : deductiblePct === 50 ? "border-amber-200 bg-amber-50/30" : "border-green-200 bg-green-50/30"}>
-              <CardHeader><CardTitle className="text-sm">IRAS Summary</CardTitle></CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Net Amount</span>
+            <Card className={cn(sectionCardClass, !isDeductible ? "border-red-200 bg-red-50/30" : deductiblePct === 50 ? "border-amber-200 bg-amber-50/30" : "border-green-200 bg-green-50/30")}>
+              <CardHeader><CardTitle className="text-lg font-bold text-[#1E3A8A]">IRAS Summary</CardTitle></CardHeader>
+              <CardContent className="grid grid-cols-1 gap-4 text-[15px] sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="text-[#64748B]">Net Amount</span>
                   <span className="font-mono font-medium">{watchedCurrency} {netValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">GST ({gstRate}%)</span>
+                <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="text-[#64748B]">GST ({gstRate}%)</span>
                   <span className="font-mono text-blue-600">{watchedCurrency} {gstValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
-                <div className="flex justify-between border-t pt-2 font-medium">
-                  <span>Total (incl. GST)</span>
-                  <span className="font-mono">{watchedCurrency} {totalValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="font-medium text-[#0F172A]">Total (incl. GST)</span>
+                  <span className="font-mono font-semibold">{watchedCurrency} {totalValue.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">GST Input Tax</span>
-                  <Badge variant="outline" className={gstClaimable ? "text-blue-700 border-blue-300" : "text-muted-foreground"}>
+                <div className="flex items-center justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="text-[#64748B]">GST Input Tax</span>
+                  <Badge variant="outline" className={gstClaimable ? "border-blue-300 text-blue-700" : "text-[#64748B]"}>
                     {gstClaimable ? "Claimable" : "Not claimable"}
                   </Badge>
                 </div>
-                <div className="flex justify-between items-center border-t pt-2">
-                  <span className="text-muted-foreground">Tax Deductible</span>
+                <div className="flex items-center justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="text-[#64748B]">Tax Deductible</span>
                   {isDeductible ? (
                     <Badge className="bg-green-100 text-green-800 hover:bg-green-100">{deductiblePct}%</Badge>
                   ) : (
-                    <Badge variant="outline" className="text-red-600 border-red-300">Non-deductible</Badge>
+                    <Badge variant="outline" className="border-red-300 text-red-600">Non-deductible</Badge>
                   )}
                 </div>
-                <div className="flex justify-between border-t pt-2">
-                  <span className="font-medium">Allowable Deduction</span>
+                <div className="flex justify-between gap-3 sm:block sm:space-y-1">
+                  <span className="font-medium text-[#0F172A]">Allowable Deduction</span>
                   <span className="font-mono font-bold text-green-700">{watchedCurrency} {calcDeductibleAmount().toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </CardContent>
             </Card>
 
-            <div className="flex flex-col gap-3">
-              <Button type="submit" className="w-full" disabled={saving}>Save Changes</Button>
-              <Button type="button" variant="outline" className="w-full" disabled={saving} onClick={() => setLocation(withReturnTo(`/accounting/income/${id}`))}>Cancel</Button>
-            </div>
-          </div>
-        </div>
+            <FormStickyActions>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setLocation(withReturnTo(`/accounting/income/${id}`))}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving}
+                className={inventoryCreateButtonClass}
+                style={inventoryCreateButtonStyle}
+              >
+                {saving ? "Saving..." : "Save"}
+              </Button>
+            </FormStickyActions>
       </form>
       {/* Delete dialog */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>

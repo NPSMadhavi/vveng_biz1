@@ -1,3 +1,4 @@
+import { FormAmountInput, FormQtyInput } from "@/components/form-qty-input";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -14,12 +15,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2, Upload } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
+import { ImportItemsDialog } from "@/components/import-items-dialog";
 
 export const BILLING_TYPES = ["Hourly", "Daily", "Monthly"];
 export const EXTRA_WORK_TYPES = ["Selection", "Rest Day", "Public Holiday"];
@@ -225,95 +228,95 @@ export function ManpowerLineItemsTable({
             const isFoc = !!items[index]?.isFoc;
             const amount = quotationLineAmount(items[index] || {});
             return (
-            <tr key={row.id} className="border-b last:border-0">
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.description`} render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input className="h-9 border-0 bg-transparent shadow-none focus-visible:ring-1" placeholder="Designation" {...field} value={field.value || ""} />
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.qty`} render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input inputMode="numeric" className="h-9 border-0 bg-transparent text-right shadow-none focus-visible:ring-1" {...field} value={field.value ?? ""} />
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.hours`} render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input inputMode="decimal" className="h-9 border-0 bg-transparent text-right shadow-none focus-visible:ring-1" placeholder="0" {...field} value={field.value ?? ""} />
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.uom`} render={({ field }) => (
-                  <FormItem>
-                    <Select value={field.value || "Hourly"} onValueChange={field.onChange}>
+              <tr key={row.id} className="border-b last:border-0">
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.description`} render={({ field }) => (
+                    <FormItem>
                       <FormControl>
-                        <SelectTrigger className="h-9 border-0 bg-transparent shadow-none"><SelectValue /></SelectTrigger>
+                        <Input className="h-9 border-0 bg-transparent shadow-none focus-visible:ring-1" placeholder="Designation" {...field} value={field.value || ""} />
                       </FormControl>
-                      <SelectContent>
-                        {BILLING_TYPES.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.unitPrice`} render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <div className="flex items-center justify-end gap-2">
-                        <span className="text-xs text-muted-foreground">{currency}</span>
-                        <Input inputMode="decimal" className="h-9 w-24 border-0 bg-transparent text-right shadow-none focus-visible:ring-1" placeholder="0" {...field} value={field.value ?? ""} />
-                      </div>
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-4 py-3">
-                <FormField control={control} name={`items.${index}.discount`} render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        inputMode="decimal"
-                        className="h-9 border-0 bg-transparent text-right shadow-none focus-visible:ring-1"
-                        placeholder="0"
-                        value={field.value || ""}
-                        onChange={(event) => field.onChange(parseFloat(event.target.value) || 0)}
-                        onBlur={field.onBlur}
-                        name={field.name}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className={`px-6 py-3 text-right font-medium ${isFoc ? "text-amber-600" : ""}`}>{formatAmount(amount)}</td>
-              <td className="px-4 py-3 text-center">
-                <FormField control={control} name={`items.${index}.isFoc`} render={({ field }) => (
-                  <FormItem className="flex items-center justify-center space-y-0">
-                    <FormControl>
-                      <Checkbox checked={!!field.value} onCheckedChange={field.onChange} title="Free of Charge — excluded from subtotal" />
-                    </FormControl>
-                  </FormItem>
-                )} />
-              </td>
-              <td className="px-2 py-3">
-                {fields.length > 1 && (
-                  <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => remove(index)}>
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-              </td>
-            </tr>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.qty`} render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <FormQtyInput value={field.value} onChange={(v) => field.onChange(v)} className="h-9 shadow-none focus-visible:ring-1" />
+                      </FormControl>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.hours`} render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <Input inputMode="decimal" className="h-9 border-0 bg-transparent text-right shadow-none focus-visible:ring-1" placeholder="0" {...field} value={field.value ?? ""} />
+                      </FormControl>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.uom`} render={({ field }) => (
+                    <FormItem>
+                      <Select value={field.value || "Hourly"} onValueChange={field.onChange}>
+                        <FormControl>
+                          <SelectTrigger className="h-9 border-0 bg-transparent shadow-none"><SelectValue /></SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {BILLING_TYPES.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.unitPrice`} render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="text-xs text-muted-foreground">{currency}</span>
+                          <FormAmountInput value={field.value} onChange={(v) => field.onChange(v)} className="h-9 w-24 max-w-none shadow-none focus-visible:ring-1" />
+                        </div>
+                      </FormControl>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-4 py-3">
+                  <FormField control={control} name={`items.${index}.discount`} render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <Input
+                          inputMode="decimal"
+                          className="h-9 border-0 bg-transparent text-right shadow-none focus-visible:ring-1"
+                          placeholder="0"
+                          value={field.value || ""}
+                          onChange={(event) => field.onChange(parseFloat(event.target.value) || 0)}
+                          onBlur={field.onBlur}
+                          name={field.name}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className={`px-6 py-3 text-right font-medium ${isFoc ? "text-amber-600" : ""}`}>{formatAmount(amount)}</td>
+                <td className="px-4 py-3 text-center">
+                  <FormField control={control} name={`items.${index}.isFoc`} render={({ field }) => (
+                    <FormItem className="flex items-center justify-center space-y-0">
+                      <FormControl>
+                        <Checkbox checked={!!field.value} onCheckedChange={field.onChange} title="Free of Charge — excluded from subtotal" />
+                      </FormControl>
+                    </FormItem>
+                  )} />
+                </td>
+                <td className="px-2 py-3">
+                  {fields.length > 1 && (
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => remove(index)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </td>
+              </tr>
             );
           })}
         </tbody>
@@ -435,15 +438,21 @@ export function ManpowerRequirementsCard({
     setValue("manpowerDetails.workerNames", cleanedWorkers, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
     setValue("manpowerDetails.workers", String(next.length), { shouldDirty: true, shouldTouch: true, shouldValidate: true });
 
-    if (designation) {
+    // Keep designation list parallel to worker names (one entry per worker for the view list).
+    {
       const currentDesig = String(getValues("manpowerDetails.designation") || selectedDesignation || "");
       const existingDesigs = currentDesig
         .split(",")
-        .map((v) => v.trim().replace(/^,+|,+$/g, ""))
-        .filter(Boolean);
-      const nextDesigs = existingDesigs.includes(designation) ? existingDesigs : [...existingDesigs, designation];
-      const cleanedDesigs = nextDesigs.filter(Boolean).join(", ");
-      setSelectedDesignation(cleanedDesigs);
+        .map((v) => v.trim().replace(/^,+|,+$/g, ""));
+      while (existingDesigs.length < existing.length) existingDesigs.push("");
+      if (existing.includes(name)) {
+        const idx = existing.indexOf(name);
+        if (designation) existingDesigs[idx] = designation;
+      } else {
+        existingDesigs.push(designation);
+      }
+      const cleanedDesigs = existingDesigs.slice(0, next.length).join(", ");
+      setSelectedDesignation(cleanedDesigs.replace(/^,\s*|,\s*$/g, "").replace(/,\s*,/g, ", "));
       setValue("manpowerDetails.designation", cleanedDesigs, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
       setCreating(false);
       setDraftName("");
@@ -521,6 +530,10 @@ export function ManpowerRequirementsCard({
   const workerList = useMemo(
     () => watchedWorkerNames.split(",").map((v) => v.trim()).filter(Boolean),
     [watchedWorkerNames],
+  );
+  const designationList = useMemo(
+    () => watchedDesignation.split(",").map((v) => v.trim()),
+    [watchedDesignation],
   );
   const workerOptions = useMemo(
     () => Array.from(new Set([...createdWorkers, ...workerList])),
@@ -674,16 +687,11 @@ export function ManpowerRequirementsCard({
         <CardTitle className="text-lg">Manpower Requirements</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {!hideSource && (
-        <FormField control={control} name="manpowerDetails.source" render={({ field }) => (
-          <FormItem className={supplierOnly ? "w-full max-w-[240px]" : undefined}>
-            <FormLabel>Manpower Source</FormLabel>
-            <FormControl>
-              {supplierOnly ? (
-                <div className="flex h-10 w-full items-center rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 text-sm font-medium text-[#111827]">
-                  Supplier Manpower
-                </div>
-              ) : (
+        {/* Source is set via supplierOnly / hideSource props — no Manpower Source UI. */}
+        {!hideSource && !supplierOnly && (
+          <FormField control={control} name="manpowerDetails.source" render={({ field }) => (
+            <FormItem>
+              <FormControl>
                 <RadioGroup value={field.value || "own"} onValueChange={field.onChange} className="flex flex-wrap gap-6">
                   <label className="flex items-center gap-2 text-sm">
                     <RadioGroupItem value="own" />
@@ -694,66 +702,65 @@ export function ManpowerRequirementsCard({
                     Supplier Manpower
                   </label>
                 </RadioGroup>
-              )}
-            </FormControl>
-          </FormItem>
-        )} />
+              </FormControl>
+            </FormItem>
+          )} />
         )}
 
-        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 md:grid-cols-5">
           {showEmployeePicker ? (
             <>
-            <FormItem>
-              <FormLabel>Select Employee</FormLabel>
-              <button
-                type="button"
-                onClick={openPicker}
-                className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 text-left text-sm"
-              >
-                <span className={selectedSummary ? "truncate text-foreground" : "truncate text-muted-foreground"}>
-                  {selectedSummary || "Select employees"}
-                </span>
-                <ChevronDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
-              </button>
-            </FormItem>
-            <FormItem>
-              <FormLabel>Select Supervisor</FormLabel>
-              <Select
-                key={`sup-${watchedSupervisorId ?? "none"}-${customerSupervisors.length}`}
-                value={watchedSupervisorId ? String(watchedSupervisorId) : undefined}
-                onValueChange={(val) => {
-                  const supId = val ? Number(val) : null;
-                  setValue("manpowerDetails.supervisorId", supId, { shouldDirty: true });
-                  if (selectedIds.length > 0) {
-                    const nextMap = { ...(watchedEmployeeSupervisors || {}) };
-                    for (const empId of selectedIds) {
-                      nextMap[String(empId)] = supId;
+              <FormItem className="min-w-0">
+                <FormLabel>Select Employee</FormLabel>
+                <button
+                  type="button"
+                  onClick={openPicker}
+                  className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 text-left text-sm"
+                >
+                  <span className={selectedSummary ? "truncate text-foreground" : "truncate text-muted-foreground"}>
+                    {selectedSummary || "Select employees"}
+                  </span>
+                  <ChevronDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
+                </button>
+              </FormItem>
+              <FormItem className="min-w-0">
+                <FormLabel>Select Supervisor</FormLabel>
+                <Select
+                  key={`sup-${watchedSupervisorId ?? "none"}-${customerSupervisors.length}`}
+                  value={watchedSupervisorId ? String(watchedSupervisorId) : undefined}
+                  onValueChange={(val) => {
+                    const supId = val ? Number(val) : null;
+                    setValue("manpowerDetails.supervisorId", supId, { shouldDirty: true });
+                    if (selectedIds.length > 0) {
+                      const nextMap = { ...(watchedEmployeeSupervisors || {}) };
+                      for (const empId of selectedIds) {
+                        nextMap[String(empId)] = supId;
+                      }
+                      setValue("manpowerDetails.employeeSupervisors", nextMap, { shouldDirty: true });
                     }
-                    setValue("manpowerDetails.employeeSupervisors", nextMap, { shouldDirty: true });
-                  }
-                }}
-                disabled={!selectedCustomer || customerSupervisors.length === 0}
-              >
-                <SelectTrigger className="h-10">
-                  <SelectValue
-                    placeholder={
-                      !selectedCustomer
-                        ? "Select customer first"
-                        : customerSupervisors.length === 0
-                        ? "No supervisors"
-                        : "Select supervisor"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {customerSupervisors.map((sup) => (
-                    <SelectItem key={sup.id} value={String(sup.id)}>
-                      {sup.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormItem>
+                  }}
+                  disabled={!selectedCustomer || customerSupervisors.length === 0}
+                >
+                  <SelectTrigger className="h-10">
+                    <SelectValue
+                      placeholder={
+                        !selectedCustomer
+                          ? "Select customer first"
+                          : customerSupervisors.length === 0
+                            ? "No supervisors"
+                            : "Select supervisor"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {customerSupervisors.map((sup) => (
+                      <SelectItem key={sup.id} value={String(sup.id)}>
+                        {sup.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormItem>
             </>
           ) : (
             <FormField control={control} name="manpowerDetails.workerNames" render={({ field }) => {
@@ -763,66 +770,62 @@ export function ManpowerRequirementsCard({
                 .filter(Boolean)
                 .join(", ");
               return (
-              <FormItem className="min-w-0">
-                <FormLabel>Workers Name</FormLabel>
-                <Select
-                  value={currentWorkerNames || undefined}
-                  onValueChange={(value) => {
-                    setWorkerError("");
-                    if (value === CREATE_WORKER) {
-                      setNewWorkerName("");
-                      setNewWorkerDesignation("");
-                      setCreateWorkerError("");
-                      setCreateWorkerDialogOpen(true);
-                      return;
-                    }
-                    const existing = currentWorkerNames
-                      .split(",")
-                      .map((v) => v.trim().replace(/^,+|,+$/g, ""))
-                      .filter(Boolean);
-                    const next = existing.includes(value) ? existing : [...existing, value];
-                    const cleaned = next.filter(Boolean).join(", ");
-                    field.onChange(cleaned);
-                    setValue("manpowerDetails.workerNames", cleaned, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                    setValue("manpowerDetails.workers", String(next.length), { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                  }}
-                >
-                  <FormControl>
-                    <SelectTrigger>
-                      {currentWorkerNames ? (
-                        <span className="truncate text-foreground text-left flex-1 font-normal">{currentWorkerNames}</span>
-                      ) : (
-                        <SelectValue placeholder="Create worker name" />
+                <FormItem className="min-w-0">
+                  <FormLabel>Create Worker Name</FormLabel>
+                  <Select
+                    value={currentWorkerNames || undefined}
+                    onValueChange={(value) => {
+                      setWorkerError("");
+                      if (value === CREATE_WORKER) {
+                        setNewWorkerName("");
+                        setNewWorkerDesignation("");
+                        setCreateWorkerError("");
+                        setCreateWorkerDialogOpen(true);
+                        return;
+                      }
+                      const existing = currentWorkerNames
+                        .split(",")
+                        .map((v) => v.trim().replace(/^,+|,+$/g, ""))
+                        .filter(Boolean);
+                      const next = existing.includes(value) ? existing : [...existing, value];
+                      const cleaned = next.filter(Boolean).join(", ");
+                      field.onChange(cleaned);
+                      setValue("manpowerDetails.workerNames", cleaned, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                      setValue("manpowerDetails.workers", String(next.length), { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                    }}
+                  >
+                    <FormControl>
+                      <SelectTrigger>
+                        {currentWorkerNames ? (
+                          <span className="truncate text-foreground text-left flex-1 font-normal">{currentWorkerNames}</span>
+                        ) : (
+                          <SelectValue placeholder="Create worker name" />
+                        )}
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value={CREATE_WORKER}>Create</SelectItem>
+                      {currentWorkerNames && !workerOptions.includes(currentWorkerNames) && (
+                        <SelectItem value={currentWorkerNames}>{currentWorkerNames}</SelectItem>
                       )}
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    <SelectItem value={CREATE_WORKER}>Create</SelectItem>
-                    {currentWorkerNames && !workerOptions.includes(currentWorkerNames) && (
-                      <SelectItem value={currentWorkerNames}>{currentWorkerNames}</SelectItem>
-                    )}
-                    {workerOptions.map((item) => (
-                      <SelectItem key={item} value={item}>{item}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {workerList.length > 0 && (
-                  <div className="pt-1">
-                    <Button
+                      {workerOptions.map((item) => (
+                        <SelectItem key={item} value={item}>{item}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {workerList.length > 0 && (
+                    <button
                       type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 gap-1.5 text-xs text-blue-700 border-blue-200 hover:bg-blue-50"
+                      className="mt-1 text-left text-xs font-medium text-blue-600 hover:underline"
                       onClick={() => setWorkersDialogOpen(true)}
                     >
-                      View Workers ({workerList.length})
-                    </Button>
-                  </div>
-                )}
-                {workerError ? <p className="text-sm font-medium text-destructive">{workerError}</p> : null}
-              </FormItem>
-            );
-          }} />
+                      View workers ({workerList.length})
+                    </button>
+                  )}
+                  {workerError ? <p className="text-sm font-medium text-destructive">{workerError}</p> : null}
+                </FormItem>
+              );
+            }} />
           )}
 
           <FormField control={control} name="manpowerDetails.designation" render={({ field }) => {
@@ -851,7 +854,7 @@ export function ManpowerRequirementsCard({
             const autoWorkers = workerList.length > 0 ? String(workerList.length) : "";
             const displayWorkers = field.value || autoWorkers || "";
             return (
-              <FormItem>
+              <FormItem className="min-w-0">
                 <FormLabel>Number of Workers</FormLabel>
                 <FormControl>
                   <Input
@@ -867,11 +870,9 @@ export function ManpowerRequirementsCard({
               </FormItem>
             );
           }} />
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5">
           <FormField control={control} name="manpowerDetails.extraWorkType" render={({ field }) => (
-            <FormItem>
+            <FormItem className="min-w-0">
               <FormLabel>Extra Work Type</FormLabel>
               <Select value={field.value || undefined} onValueChange={field.onChange}>
                 <FormControl>
@@ -887,7 +888,7 @@ export function ManpowerRequirementsCard({
           )} />
 
           <FormField control={control} name="manpowerDetails.billingType" render={({ field }) => (
-            <FormItem>
+            <FormItem className="min-w-0">
               <FormLabel>Billing Type</FormLabel>
               <Select value={field.value || undefined} onValueChange={field.onChange}>
                 <FormControl>
@@ -899,8 +900,11 @@ export function ManpowerRequirementsCard({
               </Select>
             </FormItem>
           )} />
+        </div>
+
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 md:grid-cols-5">
           <FormField control={control} name="manpowerDetails.customerRate" render={({ field }) => (
-            <FormItem>
+            <FormItem className="min-w-0">
               <FormLabel>Customer Billing Rate</FormLabel>
               <FormControl>
                 <Input
@@ -920,7 +924,7 @@ export function ManpowerRequirementsCard({
             </FormItem>
           )} />
           <FormField control={control} name="manpowerDetails.standardHours" render={({ field }) => (
-            <FormItem>
+            <FormItem className="min-w-0">
               <FormLabel>Standard Hours / Day</FormLabel>
               <FormControl><Input inputMode="decimal" {...field} value={field.value || ""} onKeyDown={addOnEnter} /></FormControl>
             </FormItem>
@@ -931,36 +935,35 @@ export function ManpowerRequirementsCard({
               <FormControl><Input inputMode="decimal" {...field} value={field.value || ""} onKeyDown={addOnEnter} /></FormControl>
             </FormItem>
           )} />
+          {showSupplierFields ? (
+            <>
+              <FormField control={control} name="manpowerDetails.supplierRate" render={({ field }) => (
+                <FormItem className="min-w-0">
+                  <FormLabel>Supplier Rate</FormLabel>
+                  <FormControl>
+                    <Input
+                      inputMode="decimal"
+                      {...field}
+                      value={field.value || ""}
+                      onKeyDown={addOnEnter}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        field.onChange(v);
+                        setValue("manpowerDetails.otSupplierRate", otRateFromBase(v), { shouldDirty: true });
+                      }}
+                    />
+                  </FormControl>
+                </FormItem>
+              )} />
+              <FormField control={control} name="manpowerDetails.otSupplierRate" render={({ field }) => (
+                <FormItem className="min-w-0">
+                  <FormLabel>Supplier OT Rate</FormLabel>
+                  <FormControl><Input inputMode="decimal" {...field} value={field.value || ""} onKeyDown={addOnEnter} /></FormControl>
+                </FormItem>
+              )} />
+            </>
+          ) : null}
         </div>
-
-        {showSupplierFields && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-            <FormField control={control} name="manpowerDetails.supplierRate" render={({ field }) => (
-              <FormItem className="min-w-0">
-                <FormLabel>Supplier Rate</FormLabel>
-                <FormControl>
-                  <Input
-                    inputMode="decimal"
-                    {...field}
-                    value={field.value || ""}
-                    onKeyDown={addOnEnter}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      field.onChange(v);
-                      setValue("manpowerDetails.otSupplierRate", otRateFromBase(v), { shouldDirty: true });
-                    }}
-                  />
-                </FormControl>
-              </FormItem>
-            )} />
-            <FormField control={control} name="manpowerDetails.otSupplierRate" render={({ field }) => (
-              <FormItem className="min-w-0">
-                <FormLabel>Supplier OT Rate</FormLabel>
-                <FormControl><Input inputMode="decimal" {...field} value={field.value || ""} onKeyDown={addOnEnter} /></FormControl>
-              </FormItem>
-            )} />
-          </div>
-        )}
 
         <Dialog open={workersDialogOpen} onOpenChange={setWorkersDialogOpen}>
           <DialogContent className="z-[80] max-w-md">
@@ -971,28 +974,39 @@ export function ManpowerRequirementsCard({
               <p className="py-4 text-sm text-muted-foreground text-center">No workers added yet.</p>
             ) : (
               <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
-                {workerList.map((w, idx) => (
-                  <div key={w} className="flex items-center justify-between px-3 py-2 text-sm">
-                    <span className="font-medium text-foreground">
-                      <span className="text-xs text-muted-foreground mr-2">{idx + 1}.</span>
-                      {w}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                      aria-label={`Remove ${w}`}
-                      onClick={() => {
-                        const next = workerList.filter((item) => item !== w);
-                        setValue("manpowerDetails.workerNames", next.join(", "), { shouldDirty: true });
-                        setValue("manpowerDetails.workers", next.length ? String(next.length) : "", { shouldDirty: true });
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                ))}
+                {workerList.map((w, idx) => {
+                  const desig = (designationList[idx] || designationList.find(Boolean) || "").trim();
+                  return (
+                    <div key={`${w}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                      <div className="min-w-0">
+                        <div className="font-medium text-foreground">
+                          <span className="text-xs text-muted-foreground mr-2">{idx + 1}.</span>
+                          {w}
+                        </div>
+                        {desig ? (
+                          <div className="mt-0.5 pl-5 text-xs text-muted-foreground">{desig}</div>
+                        ) : null}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        aria-label={`Remove ${w}`}
+                        onClick={() => {
+                          const next = workerList.filter((_, i) => i !== idx);
+                          const nextDesigs = designationList.filter((_, i) => i !== idx);
+                          setValue("manpowerDetails.workerNames", next.join(", "), { shouldDirty: true });
+                          setValue("manpowerDetails.workers", next.length ? String(next.length) : "", { shouldDirty: true });
+                          setValue("manpowerDetails.designation", nextDesigs.join(", "), { shouldDirty: true });
+                          setSelectedDesignation(nextDesigs.filter(Boolean).join(", "));
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  );
+                })}
               </div>
             )}
             <DialogFooter>
@@ -1145,7 +1159,7 @@ async function fetchQuotationEmployees(): Promise<QuotationEmployeeOption[]> {
 export function ManpowerCustomerBillingRatesViewCard({
   manpowerDetails,
   currency = "SGD",
-  title = "Customer Billing Rates",
+  title = "Customer Billing",
   items,
 }: {
   manpowerDetails: any;
@@ -1157,18 +1171,18 @@ export function ManpowerCustomerBillingRatesViewCard({
   const isSupplier = md.source === "supplier" || /supplier/i.test(title);
   const normalFallback = isSupplier ? (md.supplierRate || md.customerRate) : md.customerRate;
   const otFallback = isSupplier ? (md.otSupplierRate || md.weekdayOtRate) : (md.customerRateOt15 || md.weekdayOtRate);
-  
+
   let rawRates: Array<{ category?: string; rate?: string | number; gst?: string }> =
     Array.isArray(md.customerBillingRates) && md.customerBillingRates.length > 0
       ? md.customerBillingRates
       : [
-          ...(normalFallback
-            ? [{ category: "Normal Hour", rate: normalFallback, gst: md.customerRateGst || md.gst || "Applicable" }]
-            : []),
-          ...(otFallback
-            ? [{ category: "OT 1.5x", rate: otFallback, gst: md.customerRateGst || md.gst || "Applicable" }]
-            : []),
-        ];
+        ...(normalFallback
+          ? [{ category: "Normal Hour", rate: normalFallback, gst: md.customerRateGst || md.gst || "Applicable" }]
+          : []),
+        ...(otFallback
+          ? [{ category: "OT 1.5x", rate: otFallback, gst: md.customerRateGst || md.gst || "Applicable" }]
+          : []),
+      ];
 
   if (rawRates.length === 0 && Array.isArray(items) && items.length > 0) {
     const regularItems = items.filter((it: any) => it.type !== "section");
@@ -1237,14 +1251,29 @@ export function ManpowerCustomerBillingRatesViewCard({
   );
 }
 
-export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Billing Rates" }: { control: Control<any>; title?: string }) {
+export function ManpowerCustomerBillingRatesCard({
+  control,
+  title = "Customer Billing",
+  overseas,
+}: {
+  control: Control<any>;
+  title?: string;
+  overseas?: {
+    checked: boolean;
+    onCheckedChange: (v: boolean) => void;
+    taxPercent: number;
+  };
+}) {
   const { setValue, getValues } = useFormContext();
+  const [importOpen, setImportOpen] = useState(false);
   const { fields, append, remove } = useFieldArray({
     control,
     name: "manpowerDetails.customerBillingRates",
   });
 
   const watchedRows = (useWatch({ control, name: "manpowerDetails.customerBillingRates" }) || []) as Array<{
+    type?: "item" | "section";
+    sectionLabel?: string;
     designation?: string;
     workers?: string;
     hours?: string;
@@ -1252,144 +1281,219 @@ export function ManpowerCustomerBillingRatesCard({ control, title = "Customer Bi
   }>;
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <CardTitle className="text-lg">{title}</CardTitle>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => append({ designation: "", workers: "1", hours: "1", rate: "" })}
-          >
-            + Add Line
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="p-0">
-        <div className="overflow-hidden rounded-b-lg border-t border-[#E5E7EB]">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-[#E5E7EB] bg-[#DBEAFE] text-left">
-                <th className="w-14 px-4 py-2.5 font-semibold text-[#1E3A5F]">S.No</th>
-                <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Designation</th>
-                <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Workers</th>
-                <th className="w-32 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Hours</th>
-                <th className="w-44 px-4 py-2.5 font-semibold text-[#1E3A5F]">Rate per Hour</th>
-                <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">Total</th>
-                <th className="w-10" />
-              </tr>
-            </thead>
-            <tbody>
-              {watchedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-xs text-muted-foreground">
-                    Select employees above or click &quot;+ Add Line&quot; to add designation billing rates.
-                  </td>
+    <>
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <CardTitle className="text-lg">{title}</CardTitle>
+            <div className="flex items-center gap-4 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                onClick={() => append({ type: "item", designation: "", workers: "", hours: "", rate: "" })}
+              >
+                + Add Line
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                onClick={() => append({ type: "section", sectionLabel: "", designation: "", workers: "", hours: "", rate: "" })}
+              >
+                + Add Section
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs text-primary border-primary/40 hover:bg-primary/5"
+                onClick={() => setImportOpen(true)}
+              >
+                <Upload className="h-3 w-3" /> Import from PDF / Excel
+              </Button>
+              {overseas && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm text-muted-foreground">Overseas / Export</span>
+                    <Switch checked={overseas.checked} onCheckedChange={overseas.onCheckedChange} />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm text-muted-foreground">GST:</span>
+                    <span className="text-sm font-medium">{overseas.taxPercent}%</span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-hidden rounded-b-lg border-t border-[#E5E7EB]">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#E5E7EB] bg-[#DBEAFE] text-left">
+                  <th className="w-14 px-4 py-2.5 font-semibold text-[#1E3A5F]">S.No</th>
+                  <th className="px-4 py-2.5 font-semibold text-[#1E3A5F]">Designation</th>
+                  <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Workers</th>
+                  <th className="w-32 px-4 py-2.5 font-semibold text-[#1E3A5F]">No. of Hours</th>
+                  <th className="w-44 px-4 py-2.5 font-semibold text-[#1E3A5F]">Rate per Hour</th>
+                  <th className="w-36 px-4 py-2.5 font-semibold text-[#1E3A5F]">Total</th>
+                  <th className="w-10" />
                 </tr>
-              ) : watchedRows.map((_row, index) => {
-                const w = Number(watchedRows[index]?.workers || 0);
-                const h = watchedRows[index]?.hours !== undefined && watchedRows[index]?.hours !== "" ? Number(watchedRows[index]?.hours) : 1;
-                const r = Number(watchedRows[index]?.rate || 0);
-                const total = (Number.isFinite(w) && Number.isFinite(h) && Number.isFinite(r) ? w * h * r : 0).toFixed(2);
-                return (
-                <tr key={fields[index]?.id || `billing-rate-${index}`} className="border-b border-[#E5E7EB] bg-white last:border-0">
-                  <td className="px-4 py-2 text-xs font-medium text-slate-600">{index + 1}</td>
-                  <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.designation`} render={({ field }) => (
-                      <FormItem className="space-y-0">
-                        <FormControl>
-                          <Input className="h-9" placeholder="Designation" {...field} value={field.value || ""} />
-                        </FormControl>
-                      </FormItem>
-                    )} />
-                  </td>
-                  <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.workers`} render={({ field }) => (
-                      <FormItem className="space-y-0">
-                        <FormControl>
-                          <Input
-                            inputMode="numeric"
-                            className="h-9"
-                            placeholder="0"
-                            value={field.value || ""}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              if (v !== "" && !/^\d*$/.test(v)) return;
-                              field.onChange(v);
-                            }}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )} />
-                  </td>
-                  <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.hours`} render={({ field }) => (
-                      <FormItem className="space-y-0">
-                        <FormControl>
-                          <Input
-                            inputMode="decimal"
-                            className="h-9"
-                            placeholder="0"
-                            value={field.value || ""}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
-                              field.onChange(v);
-                            }}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )} />
-                  </td>
-                  <td className="px-4 py-2">
-                    <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.rate`} render={({ field }) => (
-                      <FormItem className="space-y-0">
-                        <FormControl>
-                          <div className="flex items-center gap-2">
-                            <span className="text-muted-foreground">$</span>
-                            <Input
-                              inputMode="decimal"
-                              className="h-9"
-                              placeholder="0.00"
-                              name={field.name}
-                              ref={field.ref}
-                              onBlur={field.onBlur}
-                              value={field.value || ""}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
-                                field.onChange(v);
-                              }}
-                            />
-                          </div>
-                        </FormControl>
-                      </FormItem>
-                    )} />
-                  </td>
-                  <td className="px-4 py-2 font-mono text-sm font-semibold text-slate-800">
-                    $ {total}
-                  </td>
-                  <td className="px-2 py-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                      onClick={() => remove(index)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </CardContent>
-    </Card>
+              </thead>
+              <tbody>
+                {watchedRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                      Select employees above or click &quot;+ Add Line&quot; to add designation billing rates.
+                    </td>
+                  </tr>
+                ) : (() => {
+                  let _n = 0; return watchedRows.map((row, index) => {
+                    if (row?.type === "section") {
+                      return (
+                        <tr key={fields[index]?.id || `billing-section-${index}`} className="border-b border-[#E5E7EB] bg-muted/30 last:border-0">
+                          <td colSpan={6} className="px-4 py-2">
+                            <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.sectionLabel`} render={({ field }) => (
+                              <FormItem className="space-y-0">
+                                <FormControl>
+                                  <Input className="h-9 font-semibold bg-white" placeholder="Section Title" {...field} value={field.value || ""} />
+                                </FormControl>
+                              </FormItem>
+                            )} />
+                          </td>
+                          <td className="px-2 py-2 text-center">
+                            <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => remove(index)}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    const sNo = ++_n;
+                    const w = Number(watchedRows[index]?.workers || 0);
+                    const h = watchedRows[index]?.hours !== undefined && watchedRows[index]?.hours !== "" ? Number(watchedRows[index]?.hours) : 1;
+                    const r = Number(watchedRows[index]?.rate || 0);
+                    const total = (Number.isFinite(w) && Number.isFinite(h) && Number.isFinite(r) ? w * h * r : 0).toFixed(2);
+                    return (
+                      <tr key={fields[index]?.id || `billing-rate-${index}`} className="border-b border-[#E5E7EB] bg-white last:border-0">
+                        <td className="px-4 py-2 text-xs font-medium text-slate-600">{sNo}</td>
+                        <td className="px-4 py-2">
+                          <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.designation`} render={({ field }) => (
+                            <FormItem className="space-y-0">
+                              <FormControl>
+                                <Input className="h-9" placeholder="" {...field} value={field.value || ""} />
+                              </FormControl>
+                            </FormItem>
+                          )} />
+                        </td>
+                        <td className="px-4 py-2">
+                          <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.workers`} render={({ field }) => (
+                            <FormItem className="space-y-0">
+                              <FormControl>
+                                <Input
+                                  inputMode="numeric"
+                                  className="h-9"
+                                  placeholder=""
+                                  value={field.value || ""}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    if (v !== "" && !/^\d*$/.test(v)) return;
+                                    field.onChange(v);
+                                  }}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )} />
+                        </td>
+                        <td className="px-4 py-2">
+                          <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.hours`} render={({ field }) => (
+                            <FormItem className="space-y-0">
+                              <FormControl>
+                                <Input
+                                  inputMode="decimal"
+                                  className="h-9"
+                                  placeholder=""
+                                  value={field.value || ""}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
+                                    field.onChange(v);
+                                  }}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )} />
+                        </td>
+                        <td className="px-4 py-2">
+                          <FormField control={control} name={`manpowerDetails.customerBillingRates.${index}.rate`} render={({ field }) => (
+                            <FormItem className="space-y-0">
+                              <FormControl>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-muted-foreground">$</span>
+                                  <Input
+                                    inputMode="decimal"
+                                    className="h-9"
+                                    placeholder=""
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value || ""}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
+                                      field.onChange(v);
+                                    }}
+                                  />
+                                </div>
+                              </FormControl>
+                            </FormItem>
+                          )} />
+                        </td>
+                        <td className="px-4 py-2 font-mono text-sm font-semibold text-slate-800">
+                          $ {total}
+                        </td>
+                        <td className="px-2 py-2">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                            onClick={() => remove(index)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  });
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+      <ImportItemsDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImport={(imported, replace) => {
+          const mapped = imported.map((it) => ({
+            designation: String(it.description || it.partNumber || "").trim(),
+            workers: String(it.qty > 0 ? Math.round(it.qty) : 1),
+            hours: "1",
+            rate: it.unitPrice > 0 ? String(it.unitPrice) : "",
+          }));
+          if (replace) {
+            setValue("manpowerDetails.customerBillingRates", mapped, { shouldDirty: true });
+          } else {
+            for (const row of mapped) append(row);
+          }
+          setImportOpen(false);
+        }}
+      />
+    </>
   );
 }
 
@@ -1477,7 +1581,7 @@ export function ManpowerInvoiceWorkLocation({ control }: { control: Control<any>
   return (
     <FormField control={control} name="manpowerDetails.workLocation" render={({ field }) => (
       <FormItem>
-        <FormLabel>Work Location / Site</FormLabel>
+        <FormLabel className="flex min-h-7 items-center">Work Location / Site</FormLabel>
         <FormControl><Input {...field} value={field.value || ""} /></FormControl>
       </FormItem>
     )} />

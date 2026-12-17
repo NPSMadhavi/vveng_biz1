@@ -87,7 +87,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             onBlur={handleBlur}
             autoComplete={AUTOFILL_BLOCK_TOKEN}
             className={cn(
-              "flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] py-1 pl-3 pr-9 text-base shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+              "flex h-11 w-full rounded-xl border border-[#E2E8F0] bg-white py-1 pl-3 pr-9 text-[16px] font-normal text-[#334155] shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-[#94A3B8] focus-visible:outline-none focus-visible:border-[#2B7BE8] focus-visible:ring-1 focus-visible:ring-[#3B82F6]/25 disabled:cursor-not-allowed disabled:opacity-50",
               "[&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:right-0 [&::-webkit-calendar-picker-indicator]:w-9 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer",
               className
             )}
@@ -146,7 +146,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           onFocus?.(event)
         }}
         className={cn(
-          "flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1 text-base shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+          "flex h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-1 text-[16px] font-normal text-[#334155] shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-[#94A3B8] focus-visible:outline-none focus-visible:border-[#2B7BE8] focus-visible:ring-1 focus-visible:ring-[#3B82F6]/25 disabled:cursor-not-allowed disabled:opacity-50",
           type === "number" && "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
           className
         )}

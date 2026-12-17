@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useLocation } from "wouter";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +23,13 @@ import {
   saveLocalItemBatches,
   type ItemBatch,
 } from "@/lib/stock-item-batches";
+import { useOverwriteNumericInput } from "@/lib/overwrite-numeric-input";
+import { cn } from "@/lib/utils";
+
+const qtyPickerInputClass = cn(
+  "min-h-12 h-12 text-lg font-semibold leading-normal tabular-nums text-right",
+  "min-w-[6rem] w-full max-w-[11rem] [overflow:visible] px-3",
+);
 
 interface PurchasePriceHistoryRow {
   id: number;
@@ -291,6 +299,10 @@ export function StockItemPickerDialog({
   const [batchSaving, setBatchSaving] = useState(false);
   const qtyInputRef = useRef<HTMLInputElement>(null);
   const warehouseTriggerRef = useRef<HTMLButtonElement>(null);
+  const qtyOverwrite = useOverwriteNumericInput({
+    allowDecimal: true,
+    onReplaceWithKey: (key) => setQtyInput(key === "." ? "0." : key),
+  });
 
   useEffect(() => {
     if (!open) {
@@ -749,6 +761,7 @@ export function StockItemPickerDialog({
                     return (
                       <TableRow
                         key={item.rowKey || String(item.id)}
+                        data-picker-item
                         className={`cursor-pointer transition-colors ${
                           isNewlyCreated
                             ? "bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-900/40"
@@ -818,7 +831,7 @@ export function StockItemPickerDialog({
               {showWarehouse ? (
                 <div className="space-y-2">
                   <Label className="text-sm font-medium">
-                    Warehouse{requireWarehouse ? <span className="text-destructive"> *</span> : " (optional)"}
+                    Warehouse{requireWarehouse ? <span className="text-destructive"> *</span> : <> <OptionalMark className="text-sm" /></>}
                   </Label>
                   <Select
                     value={selectedWarehouseId != null ? String(selectedWarehouseId) : ""}
@@ -928,11 +941,17 @@ export function StockItemPickerDialog({
                         min={1}
                         max={ignoreStockLimit ? undefined : maxQty}
                         value={qtyInput}
-                        onChange={(e) => setQtyInput(e.target.value)}
+                        onFocus={qtyOverwrite.onFocus}
+                        onMouseUp={qtyOverwrite.onMouseUp}
+                        onChange={(e) => {
+                          qtyOverwrite.markEdited();
+                          setQtyInput(e.target.value);
+                        }}
                         onKeyDown={(e) => {
+                          qtyOverwrite.onKeyDown(e);
                           if (e.key === "Enter" && qtyIsValid && warehouseOk) void handleConfirmQty();
                         }}
-                        className="text-lg font-semibold"
+                        className={qtyPickerInputClass}
                         placeholder=""
                       />
                     </div>
@@ -957,15 +976,22 @@ export function StockItemPickerDialog({
                   <div className="space-y-1">
                     <Input
                       ref={qtyInputRef}
-                      type="text" inputMode="decimal"
+                      type="text"
+                      inputMode="decimal"
                       min={1}
                       max={ignoreStockLimit ? undefined : maxQty}
                       value={qtyInput}
-                      onChange={(e) => setQtyInput(e.target.value)}
+                      onFocus={qtyOverwrite.onFocus}
+                      onMouseUp={qtyOverwrite.onMouseUp}
+                      onChange={(e) => {
+                        qtyOverwrite.markEdited();
+                        setQtyInput(e.target.value);
+                      }}
                       onKeyDown={(e) => {
+                        qtyOverwrite.onKeyDown(e);
                         if (e.key === "Enter" && qtyIsValid && warehouseOk) void handleConfirmQty();
                       }}
-                      className="text-lg font-semibold w-36"
+                      className={qtyPickerInputClass}
                       placeholder=""
                     />
                     {serialsLoading && (

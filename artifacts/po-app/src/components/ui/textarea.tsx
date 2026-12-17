@@ -72,7 +72,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
           onFocus?.(event)
         }}
         className={cn(
-          "flex min-h-[60px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-2 text-base shadow-none placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+          "flex min-h-[60px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-[16px] font-normal text-[#334155] shadow-none placeholder:text-[#94A3B8] focus-visible:outline-none focus-visible:border-[#2B7BE8] focus-visible:ring-1 focus-visible:ring-[#3B82F6]/25 disabled:cursor-not-allowed disabled:opacity-50",
           className
         )}
       />

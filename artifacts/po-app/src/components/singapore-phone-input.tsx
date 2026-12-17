@@ -13,6 +13,9 @@ type SingaporePhoneInputProps = {
   id?: string;
   disabled?: boolean;
   placeholder?: string;
+  /** Set by FormControl: lets screen readers (and Veda) see the field's error. */
+  "aria-invalid"?: boolean | "true" | "false";
+  "aria-describedby"?: string;
 };
 
 /** Split phone field: fixed +65 prefix + local number (matches register / design mock). */
@@ -23,6 +26,8 @@ export function SingaporePhoneInput({
   id,
   disabled,
   placeholder = "9123 4567",
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: SingaporePhoneInputProps) {
   const digits = parseSingaporePhoneDigits(value || "");
 
@@ -39,6 +44,8 @@ export function SingaporePhoneInput({
       </span>
       <Input
         id={id}
+        aria-invalid={ariaInvalid}
+        aria-describedby={ariaDescribedBy}
         type="text"
         inputMode="numeric"
         autoComplete="nope"

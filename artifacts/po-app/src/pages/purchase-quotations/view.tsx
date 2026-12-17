@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, Trash2, Pencil, Eye, Lock, Mail, ShoppingBag } from "lucide-react";
+import { ArrowLeft, Trash2, Pencil, Eye, Lock, Mail, ShoppingBag, Receipt } from "lucide-react";
 import { fmtDate } from "@/lib/utils";
 import { generatePurchaseQuotation_PDF } from "@/lib/pdf";
 import { PdfPreviewModal, isSentToExternal } from "@/components/pdf-preview-modal";
@@ -77,11 +77,11 @@ export default function PurchaseQuotationView() {
       await Promise.all([
         qc.invalidateQueries({ queryKey: getGetPurchaseQuotationQueryKey(id) }),
         qc.invalidateQueries({ queryKey: getListPurchaseQuotationsQueryKey() }),
-        qc.invalidateQueries({ queryKey: ["vendor-invoices"] }),
+        invalidateDocumentList(qc, "vendor-invoices"),
       ]);
 
       toast({ title: "Vendor Invoice Created", description: `${result.number} created successfully.` });
-      setLocation(`/vendor-invoices/${result.id}`);
+      setLocation(`/vendor-invoices/${result.id}/edit`);
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
@@ -135,7 +135,7 @@ export default function PurchaseQuotationView() {
     </div>
   );
 
-  if (!doc) return <div className="text-center py-20 text-muted-foreground">Purchase quotation not found.</div>;
+  if (!doc) return <div className="text-center py-20 text-muted-foreground">{isManpower ? "Vendor quotation not found." : "Purchase quotation not found."}</div>;
 
   const canConvert = ["confirmed", "sent"].includes(doc.status);
 
@@ -210,10 +210,18 @@ export default function PurchaseQuotationView() {
           </Button>
           <Button
             variant="outline"
+            className="gap-2 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+            onClick={handleConvertToVendorInvoice}
+            disabled={!!converting || !canConvert}
+            title={!canConvert ? "Confirm the purchase quotation before converting" : undefined}
+          >
+            {converting === "vendor-invoice" ? <span className="h-4 w-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" /> : <Receipt className="h-4 w-4" />}
+            Convert to Vendor Invoice
+          </Button>
+          <Button
+            variant="outline"
             className="gap-2"
             onClick={() => setLocation(`/purchase-quotations/${id}/edit`)}
-            disabled={(doc as any).status === "sent"}
-            title={(doc as any).status === "sent" ? "Purchase quotation has been sent — editing is disabled" : undefined}
           >
             <Pencil className="h-4 w-4" />Edit
           </Button>
@@ -224,7 +232,7 @@ export default function PurchaseQuotationView() {
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Delete Purchase Quotation?</AlertDialogTitle>
+                  <AlertDialogTitle>{isManpower ? "Delete Vendor Quotation?" : "Delete Purchase Quotation?"}</AlertDialogTitle>
                   <AlertDialogDescription>This will permanently delete {doc.pqNumber}.</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -270,7 +278,7 @@ export default function PurchaseQuotationView() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="text-base">Purchase Quotation Details</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">{isManpower ? "Vendor Quotation Details" : "Purchase Quotation Details"}</CardTitle></CardHeader>
           <CardContent className="space-y-3 text-sm">
             {doc.paymentTerms && <div className="flex justify-between"><span className="text-muted-foreground">Payment Terms</span><span>{doc.paymentTerms}</span></div>}
             {doc.notes && <div><span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Notes</span><div className="mt-1 text-sm prose prose-sm max-w-none [&_p]:my-1 [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:pl-5 [&_ol]:my-1 [&_li]:my-0.5" dangerouslySetInnerHTML={{ __html: (doc as any).notes || "" }} /></div>}
@@ -374,7 +382,7 @@ export default function PurchaseQuotationView() {
       <PdfPreviewModal
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        title={`Purchase Quotation ${doc.pqNumber}`}
+        title={`${isManpower ? "Vendor Quotation" : "Purchase Quotation"} ${doc.pqNumber}`}
         generatePdf={(opts) => generatePurchaseQuotation_PDF(
           doc,
           selectedCompany,
@@ -387,10 +395,10 @@ export default function PurchaseQuotationView() {
         )}
         pdfFilename={`${doc.pqNumber}.pdf`}
         defaultEmailTo={(doc as any).vendorContactEmail || ""}
-        defaultEmailSubject={`Purchase Quotation ${doc.pqNumber}`}
-        defaultEmailBody={`Dear ${doc.vendorContact || "Sir/Madam"},\n\nPlease find attached our Purchase Quotation ${doc.pqNumber} for your consideration.\n\nDo not hesitate to contact us if you have any questions.\n\nThank you.`}
+        defaultEmailSubject={`${isManpower ? "Vendor Quotation" : "Purchase Quotation"} ${doc.pqNumber}`}
+        defaultEmailBody={`Dear ${doc.vendorContact || "Sir/Madam"},\n\nPlease find attached our ${isManpower ? "Vendor Quotation" : "Purchase Quotation"} ${doc.pqNumber} for your consideration.\n\nDo not hesitate to contact us if you have any questions.\n\nThank you.`}
         docInfo={{
-          docType: "Purchase Quotation",
+          docType: isManpower ? "Vendor Quotation" : "Purchase Quotation",
           docNumber: doc.pqNumber,
           customerName: doc.vendorName,
           companyName: (selectedCompany as any)?.name || "RSV Infotech",
@@ -398,7 +406,7 @@ export default function PurchaseQuotationView() {
           currency: (doc as any).currency || "SGD",
           totalAmount: Number(doc.totalAmount) || 0,
         }}
-        onEdit={(doc as any).status === "sent" ? undefined : () => { setPreviewOpen(false); setLocation(`/purchase-quotations/${id}/edit`); }}
+        onEdit={() => { setPreviewOpen(false); setLocation(`/purchase-quotations/${id}/edit`); }}
         askMarkSentOnClose
         markSentUrl={`/api/purchase-quotations/${id}/mark-sent`}
         onMarkAsSentExternal={async () => {

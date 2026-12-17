@@ -12,8 +12,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
 import { useParams } from "wouter";
-import { Check, AlertTriangle, RefreshCw, Plus, ArrowLeft, Eye, BookOpen } from "lucide-react";
+import { Check, AlertTriangle, RefreshCw, Plus, ArrowLeft, Eye, BookOpen, Save } from "lucide-react";
 import { VendorCreateDialog } from "@/components/vendor-create-dialog";
+import { FormStickyActions } from "@/components/form-sticky-actions";
 import { useVoucherAttachment } from "@/components/voucher-document-upload";
 import { isInternationalParty } from "@/lib/countries";
 import { PdfPreviewModal } from "@/components/pdf-preview-modal";
@@ -23,12 +24,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { isGeneralParty, isManpowerParty } from "@/lib/party-usage";
+import { filterDocsByManpowerScope } from "@/lib/doc-manpower";
 import { withReturnTo } from "@/lib/return-to";
 import { CURRENCIES, formatExchangeRate } from "@/lib/currencies";
 import { CurrencySelect } from "@/components/currency-select";
 import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
 import { PaymentTermsSelect } from "@/components/payment-terms-select";
 import { VendorInvoiceLineItems } from "@/components/vendor-invoice-line-items";
+import { VendorInvoicePaymentReminders } from "@/components/vendor-invoice-payment-reminders";
 import { VendorInvoiceAdditionalInfo } from "@/components/vendor-invoice-additional-info";
 import {
   calcViSubtotal,
@@ -81,6 +84,10 @@ export default function VendorInvoiceEdit() {
   const [paymentTerms, setPaymentTerms] = useState("30 Days Net");
   const [dueDate, setDueDate] = useState("");
   const [plannedPaymentDate, setPlannedPaymentDate] = useState("");
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [reminderStartAfterDay, setReminderStartAfterDay] = useState(15);
+  const [reminderEmails, setReminderEmails] = useState<string[]>([]);
+  const [customerPoRef, setCustomerPoRef] = useState("");
   const [vendorSearch, setVendorSearch] = useState("");
   const [selectedVendor, setSelectedVendor] = useState<any>(null);
   const [vendorFromPo, setVendorFromPo] = useState(false);
@@ -120,7 +127,6 @@ export default function VendorInvoiceEdit() {
     enabled: !!id,
   });
   const attachment = useVoucherAttachment({
-    label: "Upload Invoice",
     storedPath: pi?.attachmentPath,
     storedName: pi?.attachmentName,
     viewHref: id ? `/api/vendor-invoices/${id}/attachment` : undefined,
@@ -136,12 +142,14 @@ export default function VendorInvoiceEdit() {
   });
 
   const { data: pos = [] } = useQuery<any[]>({
-    queryKey: ["purchase-orders-confirmed-edit", selectedCompany?.id],
+    queryKey: ["purchase-orders-confirmed-edit", selectedCompany?.id, isManpower],
     queryFn: async () => {
       const res = await fetch("/api/purchase-orders?status=confirmed", { credentials: "include" });
       if (!res.ok) return [];
       const all = await res.json();
-      return all.filter((p: any) => p.status === "confirmed" || p.status === "sent");
+      const confirmed = all.filter((p: any) => p.status === "confirmed" || p.status === "sent");
+      // Purchase VI → general POs only; Manpower VI → manpower POs only
+      return filterDocsByManpowerScope(confirmed, isManpower);
     },
   });
 
@@ -162,6 +170,8 @@ export default function VendorInvoiceEdit() {
 
   useEffect(() => {
     if (!pi || initialized.current) return;
+    // Wait for GL accounts so goods invoices on 5010 can be remapped to 5000.
+    if (expenseAccounts.length === 0) return;
 
     const piTotalAmount = parseFloat(String(pi.totalAmount ?? "0"));
     const piGstAmount = parseFloat(String(pi.gstAmount ?? "0"));
@@ -173,6 +183,10 @@ export default function VendorInvoiceEdit() {
     setPaymentTerms(pi.paymentTerms || "30 Days Net");
     setDueDate(pi.dueDate ? String(pi.dueDate).split("T")[0] : dueDateFromTerms(pi.piDate, pi.paymentTerms || "30 Days Net"));
     setPlannedPaymentDate(pi.plannedPaymentDate ? String(pi.plannedPaymentDate).split("T")[0] : "");
+    setRemindersEnabled(!!pi.remindersEnabled);
+    setReminderStartAfterDay(pi.reminderStartAfterDay != null && pi.reminderStartAfterDay !== "" ? Number(pi.reminderStartAfterDay) : 15);
+    setReminderEmails(Array.isArray(pi.reminderEmails) ? pi.reminderEmails.map(String) : []);
+    setCustomerPoRef(pi.customerPoRef || "");
     setVendorSearch(pi.vendorName || "");
     setSelectedVendor(null);
     setSelectedPoIds(Array.isArray(pi.poIds) ? pi.poIds.map(Number) : []);
@@ -196,7 +210,22 @@ export default function VendorInvoiceEdit() {
     setTimesheetReferenceNo(pi.manpowerDetails?.timesheetReferenceNo || "");
     setTimesheetReferenceId(pi.manpowerDetails?.timesheetReferenceId || "");
     setVendorFromTimesheet(!!pi.manpowerDetails?.timesheetReferenceNo);
-    setExpenseAccountId(pi.expenseAccountId ? String(pi.expenseAccountId) : "none");
+    // Goods invoices wrongly stored on Cost of Services → show Cost of Goods Sold instead.
+    let nextExpenseId = pi.expenseAccountId ? String(pi.expenseAccountId) : "none";
+    if (!isManpower && nextExpenseId !== "none" && expenseAccounts.length > 0) {
+      const chosen = expenseAccounts.find((a: any) => String(a.id) === nextExpenseId);
+      if (chosen && String(chosen.code) === "5010") {
+        const cogs = expenseAccounts.find((a: any) => String(a.code) === "5000");
+        if (cogs) nextExpenseId = String(cogs.id);
+      }
+    } else if (isManpower && nextExpenseId === "none" && expenseAccounts.length > 0) {
+      const services = expenseAccounts.find((a: any) => String(a.code) === "5010");
+      if (services) nextExpenseId = String(services.id);
+    } else if (!isManpower && nextExpenseId === "none" && expenseAccounts.length > 0) {
+      const cogs = expenseAccounts.find((a: any) => String(a.code) === "5000");
+      if (cogs) nextExpenseId = String(cogs.id);
+    }
+    setExpenseAccountId(nextExpenseId);
     setExchangeRate(
       pi.exchangeRate != null && pi.exchangeRate !== ""
         ? formatExchangeRate(pi.exchangeRate)
@@ -204,7 +233,7 @@ export default function VendorInvoiceEdit() {
     );
     skipNextRateFetch.current = true;
     initialized.current = true;
-  }, [pi, selectedCompany]);
+  }, [pi, selectedCompany, isManpower, expenseAccounts]);
 
   useEffect(() => {
     if (!initialized.current) return;
@@ -465,6 +494,7 @@ export default function VendorInvoiceEdit() {
       ? selectedPoIds.filter(x => x !== po.id)
       : [...selectedPoIds, po.id];
     setSelectedPoIds(newIds);
+    setPoPickerOpen(false);
 
     const newSelectedPos = pos.filter((p: any) => newIds.includes(p.id));
     if (newIds.length > 0) loadPoItems(newSelectedPos);
@@ -517,7 +547,7 @@ export default function VendorInvoiceEdit() {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (openPreview = true) => {
     if (!piNumber.trim()) { toast({ title: "Error", description: "Vendor PI number is required", variant: "destructive" }); return; }
     if (!vendorName) {
       toast({
@@ -541,6 +571,7 @@ export default function VendorInvoiceEdit() {
           vendorName,
           poIds: selectedPoIds,
           poNumbers: poNumbers || null,
+          customerPoRef: customerPoRef.trim() || null,
           currency,
           totalAmount: computedTotal,
           items: normalizeViItemsForApi(lineItems),
@@ -552,9 +583,9 @@ export default function VendorInvoiceEdit() {
           paymentTerms,
           dueDate: dueDate || null,
           plannedPaymentDate: plannedPaymentDate || null,
-          remindersEnabled: false,
-          reminderStartAfterDay: null,
-          reminderEmails: [],
+          remindersEnabled,
+          reminderStartAfterDay: remindersEnabled ? reminderStartAfterDay : null,
+          reminderEmails: remindersEnabled ? reminderEmails : [],
           exchangeRate: currency !== "SGD" ? parseFloat(exchangeRate) || 1 : 1,
           notes: notes || null,
           customerNote: customerNote || null,
@@ -563,6 +594,7 @@ export default function VendorInvoiceEdit() {
           authorisedSignature: authorisedSignature || null,
           discountAmount,
           salesPerson: salesPerson || null,
+          status: openPreview ? "pending" : "draft",
           manpowerDetails: isManpower
             ? {
                 workLocation,
@@ -579,7 +611,7 @@ export default function VendorInvoiceEdit() {
         throw new Error(err.error || "Failed to update");
       }
       const updated = await res.json();
-      toast({ title: "Vendor PI Updated" });
+      toast({ title: openPreview ? "Vendor PI Updated" : "Draft Saved" });
       qc.setQueryData(["vendor-invoices"], (old: any) =>
         Array.isArray(old)
           ? old.map((d: any) => (d.id === updated.id ? { ...d, ...updated } : d))
@@ -589,8 +621,12 @@ export default function VendorInvoiceEdit() {
       await qc.invalidateQueries({ queryKey: ["vendor-invoices"] });
       await qc.invalidateQueries({ queryKey: ["vendor-invoice", id] });
       await invalidateInventoryQueries(qc);
-      setSavedDoc(updated);
-      setShowPreview(true);
+      if (openPreview) {
+        setSavedDoc(updated);
+        setShowPreview(true);
+      } else {
+        setLocation("/vendor-invoices");
+      }
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "destructive" });
     } finally {
@@ -599,9 +635,9 @@ export default function VendorInvoiceEdit() {
   };
 
   useAiAgentFormActions({
-    onSave: () => { void handleSave(); },
-    onPreview: () => { void handleSave(); },
-    onDownload: () => { void handleSave(); },
+    onSave: () => { void handleSave(false); },
+    onPreview: () => { void handleSave(true); },
+    onDownload: () => { void handleSave(true); },
   });
 
   if (isLoading || (pi && !initialized.current)) {
@@ -634,7 +670,7 @@ export default function VendorInvoiceEdit() {
           <CardTitle className="text-lg">Invoice Details</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-start">
             <div className="space-y-1.5">
               <Label>Vendor Invoice Number <span className="text-destructive">*</span></Label>
               <Input
@@ -645,6 +681,17 @@ export default function VendorInvoiceEdit() {
             <div className="space-y-1.5">
               <Label>Vendor Invoice Date</Label>
               <SyncBridgeDatePicker value={piDate} onChange={setPiDate} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>
+                Customer PO Ref No.{" "}
+                <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <Input
+                value={customerPoRef}
+                onChange={(e) => setCustomerPoRef(e.target.value)}
+                placeholder=""
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="flex items-center gap-1.5">
@@ -665,7 +712,7 @@ export default function VendorInvoiceEdit() {
                         <span className="truncate">
                           {selectedAccount
                             ? <><span className="font-mono text-xs mr-2 opacity-60">{selectedAccount.code}</span>{selectedAccount.name}</>
-                            : "— None (no journal entry) —"}
+                            : "— None (defaults to Cost of Goods Sold) —"}
                         </span>
                       </Button>
                     </PopoverTrigger>
@@ -680,7 +727,7 @@ export default function VendorInvoiceEdit() {
                               onSelect={() => { setExpenseAccountId("none"); setExpenseAccountPickerOpen(false); }}
                               className="italic text-muted-foreground"
                             >
-                              — None (no journal entry) —
+                              — None (defaults to Cost of Goods Sold) —
                               {expenseAccountId === "none" && <Check className="ml-auto h-3.5 w-3.5 shrink-0" />}
                             </CommandItem>
                           </CommandGroup>
@@ -704,23 +751,21 @@ export default function VendorInvoiceEdit() {
                   </Popover>
                 );
               })()}
-              {expenseAccountId && expenseAccountId !== "none" && (
-                <p className="text-xs text-emerald-700 flex items-center gap-1">
-                  ✓ Will auto-post: DR {expenseAccounts.find((a: any) => String(a.id) === expenseAccountId)?.name} / CR Accounts Payable
-                </p>
-              )}
             </div>
           </div>
 
-          <div className="rounded-md border bg-muted/20 p-3 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="rounded-md border bg-muted/20 p-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 items-start">
               <div className="space-y-1.5"><Label>Payment Terms</Label><PaymentTermsSelect value={paymentTerms} onChange={setPaymentTerms} /></div>
               <div className="space-y-1.5"><Label>Due Date</Label><SyncBridgeDatePicker value={dueDate} onChange={setDueDate} /></div>
               <div className="space-y-1.5"><Label>Planned Payment Date</Label><SyncBridgeDatePicker value={plannedPaymentDate} onChange={setPlannedPaymentDate} /></div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 items-start">
+          <div className={cn(
+            "grid grid-cols-1 gap-4 sm:grid-cols-2 items-start",
+            isManpower ? "xl:grid-cols-4" : "lg:grid-cols-3",
+          )}>
             <div className="space-y-1.5">
               <Label>Vendor <span className="text-destructive">*</span></Label>
               <div className="relative">
@@ -783,11 +828,6 @@ export default function VendorInvoiceEdit() {
               {selectedVendor && (
                 <p className="text-xs text-primary flex items-center gap-1">
                   <Check className="h-3 w-3" /> Selected from vendor directory
-                </p>
-              )}
-              {vendorFromPo && !selectedVendor && vendorSearch && (
-                <p className="text-xs text-amber-600 flex items-center gap-1">
-                  <Check className="h-3 w-3" /> Auto-filled from PO — PO list locked to this vendor
                 </p>
               )}
               {!selectedVendor && !vendorFromPo && vendorSearch && (
@@ -905,9 +945,15 @@ export default function VendorInvoiceEdit() {
               <Label>Currency</Label>
               <CurrencySelect value={currency} onValueChange={setCurrency} />
             </div>
+            {isManpower && (
+              <div className="space-y-1.5">
+                <Label>Work Location / Site</Label>
+                <Input value={workLocation} onChange={(e) => setWorkLocation(e.target.value)} />
+              </div>
+            )}
           </div>
 
-          <div className={`grid grid-cols-1 gap-4 ${isManpower ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 items-start">
             <div className="space-y-1.5">
               <Label>GST Treatment</Label>
               <Select value={gstTreatment} onValueChange={v => { setGstTreatment(v); if (v !== "standard_rated") setGstInclusive(false); }}>
@@ -921,21 +967,28 @@ export default function VendorInvoiceEdit() {
                   <SelectItem value="out_of_scope">Out of Scope (OS)</SelectItem>
                 </SelectContent>
               </Select>
-              {gstTreatment === "standard_rated" && (
-                <div className="flex items-center gap-2 pt-1">
-                  <Switch id="gst-inclusive-edit" checked={gstInclusive} onCheckedChange={setGstInclusive} />
-                  <Label htmlFor="gst-inclusive-edit" className="cursor-pointer font-normal text-sm">GST Inclusive</Label>
-                </div>
-              )}
-            </div>
-            {isManpower && (
-              <div className="space-y-1.5">
-                <Label>Work Location / Site</Label>
-                <Input value={workLocation} onChange={(e) => setWorkLocation(e.target.value)} />
+              <div className="flex items-center gap-2 pt-1">
+                <Switch
+                  id="gst-inclusive-edit"
+                  checked={gstInclusive && gstTreatment === "standard_rated"}
+                  onCheckedChange={(on) => {
+                    setGstInclusive(on);
+                    if (on) setGstTreatment("standard_rated");
+                  }}
+                />
+                <Label htmlFor="gst-inclusive-edit" className="cursor-pointer font-normal text-sm">GST Inclusive</Label>
               </div>
-            )}
+            </div>
+            <VendorInvoicePaymentReminders
+              enabled={remindersEnabled}
+              onEnabledChange={setRemindersEnabled}
+              startAfterDay={reminderStartAfterDay}
+              onStartAfterDayChange={setReminderStartAfterDay}
+              emails={reminderEmails}
+              onEmailsChange={setReminderEmails}
+            />
             <div className="space-y-1.5">
-              <Label>Notes</Label>
+              <Label>Internal Notes</Label>
               <Input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -1004,37 +1057,51 @@ export default function VendorInvoiceEdit() {
         }}
       />
 
-      <Card>
-        <CardHeader className="pb-4">
-          <CardTitle className="text-lg">Additional Information</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <VendorInvoiceAdditionalInfo
-            customerNote={customerNote}
-            onCustomerNoteChange={setCustomerNote}
-            deliveryInstructions={deliveryInstructions}
-            onDeliveryInstructionsChange={setDeliveryInstructions}
-            termsAndConditions={termsAndConditions}
-            onTermsAndConditionsChange={setTermsAndConditions}
-            authorisedSignature={authorisedSignature}
-            onAuthorisedSignatureChange={setAuthorisedSignature}
-          />
-        </CardContent>
-      </Card>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
+        <Card className="min-w-0 flex-1">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-lg">Additional Information</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <VendorInvoiceAdditionalInfo
+              customerNote={customerNote}
+              onCustomerNoteChange={setCustomerNote}
+              deliveryInstructions={deliveryInstructions}
+              onDeliveryInstructionsChange={setDeliveryInstructions}
+              termsAndConditions={termsAndConditions}
+              onTermsAndConditionsChange={setTermsAndConditions}
+              authorisedSignature={authorisedSignature}
+              onAuthorisedSignatureChange={setAuthorisedSignature}
+            />
+          </CardContent>
+        </Card>
+        <div className="w-full max-w-xl shrink-0 lg:self-stretch [&>div]:h-full [&>div]:max-w-none">
+          {attachment.node}
+        </div>
+      </div>
 
-      {attachment.node}
-
-      <div className="flex items-center justify-end gap-2">
-        <Button variant="outline" onClick={handleCancel}>Cancel</Button>
+      <FormStickyActions>
+        <Button type="button" variant="outline" onClick={handleCancel}>Cancel</Button>
         <Button
-          onClick={handleSave}
+          type="button"
+          variant="outline"
           disabled={saving}
-          className="gap-2 bg-[#2563EB] hover:bg-[#1d4ed8] text-white"
+          className="gap-2"
+          onClick={() => void handleSave(false)}
+        >
+          <Save className="h-4 w-4" />
+          {saving ? "Saving..." : "Save as Draft"}
+        </Button>
+        <Button
+          type="button"
+          disabled={saving}
+          className="gap-2"
+          onClick={() => void handleSave(true)}
         >
           <Eye className="h-4 w-4" />
           {saving ? "Saving..." : "Save & Preview"}
         </Button>
-      </div>
+      </FormStickyActions>
 
       <VendorCreateDialog
         open={newVendorOpen}

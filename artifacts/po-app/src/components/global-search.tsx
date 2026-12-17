@@ -60,7 +60,7 @@ const PAGES: PageEntry[] = [
   { label: "Vendor Invoices", href: "/vendor-invoices", keywords: ["pi", "bill", "payable"], category: "Transactions", path: ["Purchases", "Vendor Invoices"], module: "vendor_invoices" },
   { label: "Debit Notes", href: "/debit-notes", keywords: ["dn", "debit"], category: "Transactions", path: ["Purchases", "Debit Notes"], module: "debit_notes" },
 
-  { label: "Quotations", href: "/quotations", keywords: ["quote", "sales quotation"], category: "Transactions", path: ["Sales", "Quotations"], module: "quotations" },
+  { label: "Sales Quotations", href: "/quotations", keywords: ["quote", "sales quotation", "quotations"], category: "Transactions", path: ["Sales", "Sales Quotations"], module: "quotations" },
   { label: "Sales Orders", href: "/sales-orders", keywords: ["so", "order"], category: "Transactions", path: ["Sales", "Sales Orders"], module: "sales_orders" },
   { label: "Proforma Invoices", href: "/proforma-invoices", keywords: ["proforma"], category: "Transactions", path: ["Sales", "Proforma Invoices"], module: "proforma_invoices" },
   { label: "Tax Invoices", href: "/invoices", keywords: ["invoice", "sales invoice", "bill"], category: "Transactions", path: ["Sales", "Tax Invoices"], module: "invoices" },
@@ -87,17 +87,17 @@ const PAGES: PageEntry[] = [
   { label: "Customers", href: "/customers", keywords: ["client", "buyer"], category: "Business Entities", path: ["Customers"], module: "customers" },
   { label: "Address Book", href: "/address-book", keywords: ["contacts", "email"], category: "Business Entities", path: ["Address Book"], module: "address_book" },
 
-  { label: "Projects", href: "/projects/organizations-sites", keywords: ["project", "organizations", "sites"], category: "Projects", path: ["Projects"], module: "projects" },
+  { label: "Projects", href: "/projects", keywords: ["project"], category: "Projects", path: ["Projects"], module: "projects" },
 
   { label: "Bank Reconciliation", href: "/accounting/bank-reconciliation", keywords: ["bank recon"], category: "Accounting", path: ["Bank Reconciliation"], module: "accounting_bank_recon", singaporeOnly: true },
   { label: "Chart of Accounts", href: "/accounting/chart-of-accounts", keywords: ["coa", "ledger"], category: "Core Accounting", path: ["Chart of Accounts"], module: "accounting_coa", singaporeOnly: true },
   { label: "Journal Entries", href: "/accounting/journal-entries", keywords: ["je", "journal"], category: "Core Accounting", path: ["Journal Entries"], module: "accounting_je", singaporeOnly: true },
   { label: "General Ledger", href: "/accounting/general-ledger", keywords: ["gl", "ledger"], category: "Core Accounting", path: ["General Ledger"], module: "accounting_gl", singaporeOnly: true },
   { label: "Trial Balance", href: "/accounting/trial-balance", keywords: ["tb"], category: "Core Accounting", path: ["Trial Balance"], module: "accounting_tb", singaporeOnly: true },
-  { label: "Accounts Receivable", href: "/accounting/ar", keywords: ["receivable", "collection", "ar"], category: "Core Accounting", path: ["Accounts Receivable"], module: "accounting_ar", singaporeOnly: true },
+  { label: "AR", href: "/accounting/ar", keywords: ["receivable", "collection", "ar", "accounts receivable"], category: "Core Accounting", path: ["AR"], module: "accounting_ar", singaporeOnly: true },
   { label: "AR Aging", href: "/accounting/ar-aging", keywords: ["aging receivable"], category: "Core Accounting", path: ["AR Aging"], module: "accounting_ar_aging", singaporeOnly: true },
   { label: "Customer Statement", href: "/accounting/customer-statement", keywords: ["statement"], category: "Core Accounting", path: ["Customer Statement"], module: "accounting_cust_stmt", singaporeOnly: true },
-  { label: "Accounts Payable", href: "/accounting/ap", keywords: ["payable", "payment", "ap"], category: "Core Accounting", path: ["Accounts Payable"], module: "accounting_ap", singaporeOnly: true },
+  { label: "AP", href: "/accounting/ap", keywords: ["payable", "payment", "ap", "accounts payable"], category: "Core Accounting", path: ["AP"], module: "accounting_ap", singaporeOnly: true },
   { label: "AP Aging", href: "/accounting/ap-aging", keywords: ["aging payable"], category: "Core Accounting", path: ["AP Aging"], module: "accounting_ap_aging", singaporeOnly: true },
   { label: "Vendor Statement", href: "/accounting/vendor-statement", keywords: ["vendor statement"], category: "Core Accounting", path: ["Vendor Statement"], module: "accounting_vendor_stmt", singaporeOnly: true },
   { label: "Income", href: "/accounting/income", keywords: ["non-trade income"], category: "Income & Expenses", path: ["Income"], module: "accounting_income", singaporeOnly: true },
@@ -114,6 +114,7 @@ const PAGES: PageEntry[] = [
   { label: "User Management", href: "/admin", keywords: ["users", "roles"], category: "System", path: ["User Management"], module: "user_management" },
   { label: "Audit Log", href: "/audit-log", keywords: ["audit"], category: "System", path: ["Audit Log"], module: "audit_log" },
   { label: "Settings", href: "/settings", keywords: ["config"], category: "System", path: ["Settings"], module: "settings" },
+  { label: "CPF %", href: "/settings?tab=cpf", keywords: ["cpf", "cpf rates", "cpf percent", "contribution rates"], category: "System", path: ["Settings", "CPF %"], module: "settings" },
   { label: "Backup & Restore", href: "/settings/backups", keywords: ["backup", "restore"], category: "System", path: ["Backup & Restore"], module: "settings", singaporeOnly: true },
   { label: "Year End Process", href: "/settings/year-end", keywords: ["financial year", "close year", "year end"], category: "System", path: ["Year End Process"], module: "settings", singaporeOnly: true },
   { label: "Report Design", href: "/report-templates", keywords: ["report templates", "template"], category: "System", path: ["Report Design"], module: "report_templates" },
@@ -122,7 +123,7 @@ const PAGES: PageEntry[] = [
 /** Map API document types → module breadcrumb prefix */
 const DOC_PATH: Record<string, { category: string; path: string[] }> = {
   invoice: { category: "Transactions", path: ["Sales", "Tax Invoices"] },
-  quotation: { category: "Transactions", path: ["Sales", "Quotations"] },
+  quotation: { category: "Transactions", path: ["Sales", "Sales Quotations"] },
   sales_order: { category: "Transactions", path: ["Sales", "Sales Orders"] },
   delivery_order: { category: "Transactions", path: ["Sales", "Delivery Orders"] },
   credit_note: { category: "Transactions", path: ["Sales", "Credit Notes"] },

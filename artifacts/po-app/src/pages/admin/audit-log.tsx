@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -12,7 +10,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ShieldCheck, Search, ChevronLeft, ChevronRight, Download, ChevronDown } from "lucide-react";
+import { Search, Download, ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryFieldClass,
+  inventoryOutlineButtonClass,
+  inventorySelectTriggerClass,
+  inventoryThClass,
+  inventoryTrClass,
+} from "@/pages/inventory/inventory-page-ui";
 
 interface AuditLog {
   id: number;
@@ -163,7 +173,7 @@ export default function AuditLogPage() {
 
   const rows = data?.rows ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.ceil(total / PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const handleSearch = (v: string) => { setSearch(v); setPage(0); };
   const handleAction = (v: string) => { setActionFilter(v); setPage(0); };
@@ -190,144 +200,132 @@ export default function AuditLogPage() {
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB] flex items-center gap-2">
-          <ShieldCheck className="h-8 w-8 text-primary" />
-          Audit Log
-        </h1>
-      </div>
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 w-full pb-8">
+      <ManagementPageHeader
+        title="Audit Log"
+        action={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className={cn("gap-2", inventoryOutlineButtonClass)} disabled={exporting !== null}>
+                <Download className="h-4 w-4" />
+                {exporting ? "Exporting…" : "Export"}
+                <ChevronDown className="h-4 w-4 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={exporting !== null} onSelect={() => exportLogs("csv")}>
+                CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={exporting !== null} onSelect={() => exportLogs("txt")}>
+                TXT
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
 
-      <div className="flex flex-wrap gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search by user, document, action…"
-            value={search}
-            onChange={e => handleSearch(e.target.value)}
-            className="pl-9"
-          />
+      <div className="mb-4 rounded-xl border border-[#E8EDF5] bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap gap-3">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Input
+              placeholder="Search by user, document, action…"
+              value={search}
+              onChange={(e) => handleSearch(e.target.value)}
+              className={cn("pl-10", inventoryFieldClass)}
+            />
+          </div>
+          <Select value={entityFilter} onValueChange={handleEntity}>
+            <SelectTrigger className={cn("w-44", inventorySelectTriggerClass)}>
+              <SelectValue placeholder="All document types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              {Object.entries(ENTITY_LABELS).map(([k, v]) => (
+                <SelectItem key={k} value={k}>{v}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={actionFilter} onValueChange={handleAction}>
+            <SelectTrigger className={cn("w-40", inventorySelectTriggerClass)}>
+              <SelectValue placeholder="All actions" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All actions</SelectItem>
+              <SelectItem value="create">Create</SelectItem>
+              <SelectItem value="update">Update</SelectItem>
+              <SelectItem value="delete">Delete</SelectItem>
+              <SelectItem value="status:confirmed">Confirmed</SelectItem>
+              <SelectItem value="void">Void</SelectItem>
+              <SelectItem value="knock-off">Knock-off</SelectItem>
+              <SelectItem value="payment:add">Payment Add</SelectItem>
+              <SelectItem value="payment:delete">Payment Delete</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <Select value={entityFilter} onValueChange={handleEntity}>
-          <SelectTrigger className="w-44">
-            <SelectValue placeholder="All document types" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All types</SelectItem>
-            {Object.entries(ENTITY_LABELS).map(([k, v]) => (
-              <SelectItem key={k} value={k}>{v}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={actionFilter} onValueChange={handleAction}>
-          <SelectTrigger className="w-40">
-            <SelectValue placeholder="All actions" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All actions</SelectItem>
-            <SelectItem value="create">Create</SelectItem>
-            <SelectItem value="update">Update</SelectItem>
-            <SelectItem value="delete">Delete</SelectItem>
-            <SelectItem value="status:confirmed">Confirmed</SelectItem>
-            <SelectItem value="void">Void</SelectItem>
-            <SelectItem value="knock-off">Knock-off</SelectItem>
-            <SelectItem value="payment:add">Payment Add</SelectItem>
-            <SelectItem value="payment:delete">Payment Delete</SelectItem>
-          </SelectContent>
-        </Select>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="gap-2" disabled={exporting !== null}>
-              <Download className="h-4 w-4" />
-              {exporting ? "Exporting…" : "Export"}
-              <ChevronDown className="h-4 w-4 opacity-60" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={exporting !== null} onSelect={() => exportLogs("csv")}>
-              CSV
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={exporting !== null} onSelect={() => exportLogs("txt")}>
-              TXT
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </div>
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">
+      <ManagementTableCard
+        pagination={
+          totalPages > 1
+            ? { page: page + 1, totalPages, onPageChange: (p) => setPage(p - 1) }
+            : undefined
+        }
+      >
+        <div className="border-b border-[#E8EDF5] px-5 py-3">
+          <p className="text-sm font-semibold text-[#0F172A]">
             {isLoading ? "Loading…" : `${total.toLocaleString()} event${total !== 1 ? "s" : ""}`}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="space-y-2 p-4">
-              {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="px-6 py-12 text-center text-muted-foreground">
-              <ShieldCheck className="h-10 w-10 mx-auto mb-3 opacity-30" />
-              <p>No audit events found.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b border-t">
-                  <tr>
-                    <th className="px-4 py-3 font-medium text-left">Timestamp</th>
-                    <th className="px-4 py-3 font-medium text-left">User</th>
-                    <th className="px-4 py-3 font-medium text-left">Action</th>
-                    <th className="px-4 py-3 font-medium text-left">Type</th>
-                    <th className="px-4 py-3 font-medium text-left">Reference</th>
-                    <th className="px-4 py-3 font-medium text-left">Details</th>
+          </p>
+        </div>
+        {isLoading ? (
+          <div className="space-y-2 p-4">
+            {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="px-5 py-12 text-center text-[#6B7280]">
+            <p>No audit events found.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-0">
+                  <th className={cn(inventoryThClass, "rounded-l-xl")}>Timestamp</th>
+                  <th className={inventoryThClass}>User</th>
+                  <th className={inventoryThClass}>Action</th>
+                  <th className={inventoryThClass}>Type</th>
+                  <th className={inventoryThClass}>Reference</th>
+                  <th className={cn(inventoryThClass, "rounded-r-xl")}>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((log) => (
+                  <tr key={log.id} className={inventoryTrClass}>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[#64748B]">
+                      {formatStamp(log.createdAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5 font-medium text-[#111827]">
+                      {log.username ?? <span className="text-[#94A3B8]">—</span>}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      {actionBadge(log.action)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-[#64748B]">
+                      {ENTITY_LABELS[log.entityType] ?? log.entityType}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-medium text-[#111827]">
+                      {log.entityLabel ?? log.entityId ?? "—"}
+                    </td>
+                    <td className="max-w-[200px] truncate px-4 py-3.5 text-xs text-[#64748B]">
+                      {log.details ? JSON.stringify(log.details) : "—"}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {rows.map(log => (
-                    <tr key={log.id} className="hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground whitespace-nowrap">
-                        {formatStamp(log.createdAt)}
-                      </td>
-                      <td className="px-4 py-2.5 font-medium whitespace-nowrap">
-                        {log.username ?? <span className="text-muted-foreground">—</span>}
-                      </td>
-                      <td className="px-4 py-2.5 whitespace-nowrap">
-                        {actionBadge(log.action)}
-                      </td>
-                      <td className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">
-                        {ENTITY_LABELS[log.entityType] ?? log.entityType}
-                      </td>
-                      <td className="px-4 py-2.5 font-medium font-mono text-xs whitespace-nowrap">
-                        {log.entityLabel ?? log.entityId ?? "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground max-w-[200px] truncate">
-                        {log.details ? JSON.stringify(log.details) : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between px-4 py-3 border-t">
-              <span className="text-sm text-muted-foreground">
-                Page {page + 1} of {totalPages}
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ManagementTableCard>
     </div>
   );
 }

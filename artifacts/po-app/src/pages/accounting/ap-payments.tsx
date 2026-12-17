@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,22 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctTdClass,
+  acctTdRightClass,
+  acctTdStrongClass,
+  acctThClass,
+  acctToolbarClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
+
 
 interface OpenPi {
   id: number; piNumber: string; piDate: string | null;
@@ -197,15 +214,30 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) { reset(); onClose(); } }}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Banknote className="h-5 w-5 text-blue-600" />
-            Pay Vendor — {vendorName}
-          </DialogTitle>
-        </DialogHeader>
+      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden rounded-[22px] border border-[#E2E8F0] bg-white p-0 shadow-[0_24px_60px_rgba(15,23,42,0.18)] sm:max-w-3xl [&>button]:right-5 [&>button]:top-5 [&>button]:flex [&>button]:h-9 [&>button]:w-9 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:text-[#334155] [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]">
+        <div className="relative shrink-0 overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-4 pt-5">
+          <div
+            className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+            aria-hidden
+          />
+          <DialogHeader className="relative space-y-0 text-left">
+            <div className="flex items-start gap-3 pr-10">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                <Banknote className="h-5 w-5" strokeWidth={2.1} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <DialogTitle className="text-[21px] font-bold tracking-tight text-[#0F172A]">
+                  Pay Vendor — {vendorName}
+                </DialogTitle>
+                <p className="mt-1 text-[13px] text-[#64748B]">
+                  Record vendor payment and allocate to outstanding purchase invoices
+                </p>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
 
-        <div className="space-y-5 py-1">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Payment Date <span className="text-destructive">*</span></Label>
@@ -236,7 +268,7 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
             </div>
           )}
           <div className="space-y-1.5">
-            <Label>Notes (optional)</Label>
+            <Label>Notes <OptionalMark /></Label>
             <Input placeholder="Internal notes" value={payNotes} onChange={e => setPayNotes(e.target.value)} />
           </div>
 
@@ -323,9 +355,20 @@ function BulkVendorPaymentDialog({ open, onClose, vendorName, onSuccess }: BulkV
           )}
         </div>
 
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={() => { reset(); onClose(); }}>Cancel</Button>
-          <Button className="bg-blue-600 hover:bg-blue-700 gap-2" onClick={handleSubmit} disabled={submitting || piLoading}>
+        <DialogFooter className="flex shrink-0 flex-row items-center justify-end gap-3 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-3 sm:justify-end sm:space-x-0">
+          <Button
+            variant="outline"
+            onClick={() => { reset(); onClose(); }}
+            className="h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[15px] font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+          >
+            Cancel
+          </Button>
+          <Button
+            className="h-10 gap-2 rounded-xl px-6 text-[15px] font-semibold text-white hover:opacity-95"
+            style={{ background: "linear-gradient(135deg, #0D2E6E 0%, #1B64E0 100%)", boxShadow: "0 4px 14px rgba(13, 46, 110, 0.28)" }}
+            onClick={handleSubmit}
+            disabled={submitting || piLoading}
+          >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
             Record Payment
           </Button>
@@ -372,78 +415,80 @@ export default function ApPaymentsPage() {
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
 
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Payments</h1>
-        </div>
-        <div className="flex items-end gap-3 flex-wrap">
-          {vendors.length > 0 && (
-            <EmailSendDialog
-              triggerSize="sm"
-              triggerLabel="Email"
-              defaultSubject={`AP Payments Outstanding as of ${today} | ${(selectedCompany as any)?.name || "Company"}`}
-              defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AP Payments outstanding report as of ${today}.\n\nThank you.`}
-              pdfFilename={`AP_Payments_${today}.pdf`}
-              generatePdf={async () => {
-                const rows = vendors.map(v => ({
-                  name: v.vendorName,
-                  current: v.current ?? v.total,
-                  b1_30: v.b1_30 ?? 0,
-                  b31_60: v.b31_60 ?? 0,
-                  b61_90: v.b61_90 ?? 0,
-                  b91plus: v.b91plus ?? 0,
-                  total: v.total,
-                }));
-                const totals = {
-                  current: data?.totals?.current ?? grandTotal,
-                  b1_30: data?.totals?.b1_30 ?? 0,
-                  b31_60: data?.totals?.b31_60 ?? 0,
-                  b61_90: data?.totals?.b61_90 ?? 0,
-                  b91plus: data?.totals?.b91plus ?? 0,
-                  total: grandTotal,
-                };
-                const content = await generateAPAgingReport_PDF(selectedCompany as any, today, rows, totals, { returnBase64: true });
-                if (typeof content !== "string" || !content) throw new Error("Could not generate AP Payments PDF.");
-                return content;
-              }}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Accounts Payable</h1>
+      </div>
+
+      <ManagementTableCard>
+        <div className={cn(acctToolbarClass, "lg:items-center")}>
+          <div className="relative w-full min-w-[220px] max-w-md flex-1">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <Input
+              placeholder="Search vendor…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className={cn(acctInputClass, "pl-10")}
             />
-          )}
-          {grandTotal > 0 && (
-            <div className="bg-gray-900 text-white rounded-lg px-5 py-3">
-              <p className="text-xs text-gray-400 mb-0.5">Total Payable</p>
-              <p className="text-xl font-bold font-mono tabular-nums">S$ {fmtAmt(grandTotal)}</p>
-            </div>
-          )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {vendors.length > 0 && (
+              <EmailSendDialog
+                triggerSize="sm"
+                triggerLabel="Email"
+                triggerClassName="h-10 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF] [&_svg]:text-[#2563EB]"
+                defaultSubject={`AP Payments Outstanding as of ${today} | ${(selectedCompany as any)?.name || "Company"}`}
+                defaultBody={`Dear Sir/Madam,\n\nPlease find attached the AP Payments outstanding report as of ${today}.\n\nThank you.`}
+                pdfFilename={`AP_Payments_${today}.pdf`}
+                generatePdf={async () => {
+                  const rows = vendors.map(v => ({
+                    name: v.vendorName,
+                    current: v.current ?? v.total,
+                    b1_30: v.b1_30 ?? 0,
+                    b31_60: v.b31_60 ?? 0,
+                    b61_90: v.b61_90 ?? 0,
+                    b91plus: v.b91plus ?? 0,
+                    total: v.total,
+                  }));
+                  const totals = {
+                    current: data?.totals?.current ?? grandTotal,
+                    b1_30: data?.totals?.b1_30 ?? 0,
+                    b31_60: data?.totals?.b31_60 ?? 0,
+                    b61_90: data?.totals?.b61_90 ?? 0,
+                    b91plus: data?.totals?.b91plus ?? 0,
+                    total: grandTotal,
+                  };
+                  const content = await generateAPAgingReport_PDF(selectedCompany as any, today, rows, totals, { returnBase64: true });
+                  if (typeof content !== "string" || !content) throw new Error("Could not generate AP Payments PDF.");
+                  return content;
+                }}
+              />
+            )}
+            {grandTotal > 0 && (
+              <div className="rounded-xl border border-[#BFDBFE] bg-[#0F172A] px-4 py-2 text-white shadow-[0_2px_8px_rgba(43,123,232,0.18)]">
+                <p className="text-[11px] font-medium text-[#93C5FD]">Total Payable</p>
+                <p className="text-[15px] font-bold tabular-nums">S$ {fmtAmt(grandTotal)}</p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
 
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-        <Input
-          placeholder="Search vendor…"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          className="pl-9"
-        />
-      </div>
-
-      {isLoading && <div className="text-center py-16 text-sm text-gray-400"><Loader2 className="h-5 w-5 animate-spin inline mr-2" />Loading…</div>}
-      {isError   && <div className="text-center py-16 text-sm text-red-500">{(error as Error).message}</div>}
+      {isLoading && <p className="py-16 text-center text-sm text-[#6B7280]"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Loading…</p>}
+      {isError   && <p className="py-16 text-center text-sm text-red-600">{(error as Error).message}</p>}
 
       {data && (
-        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-          <table className="w-full text-sm">
+          <ManagementTableContainer>
+          <table className="w-full border-collapse">
             <thead>
-              <tr className="border-b-2 border-gray-200 bg-gray-50">
-                <th className="text-left px-5 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Vendor</th>
-                <th className="text-right px-5 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Outstanding (SGD)</th>
-                <th className="px-5 py-3"></th>
+              <tr className="border-0">
+                <th className={acctThClass({ first: true })}>Vendor</th>
+                <th className={acctThClass({ align: "right" })}>Outstanding (SGD)</th>
+                <th className={acctThClass({ align: "right", last: true })}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {vendors.length === 0 && (
                 <tr>
-                  <td colSpan={3} className="text-center py-16 text-sm text-gray-400">
+                  <td colSpan={3} className="px-5 py-16 text-center text-sm text-[#6B7280]">
                     {search ? "No vendors match your search." : "No outstanding payables."}
                   </td>
                 </tr>
@@ -452,36 +497,36 @@ export default function ApPaymentsPage() {
                 const isOpen = expanded.has(v.vendorName);
                 return (
                   <>
-                    <tr key={v.vendorName} className={cn("border-b border-gray-100 transition-colors", isOpen ? "bg-blue-50/40" : "hover:bg-gray-50/60")}>
-                      <td className="px-5 py-3.5">
+                    <tr key={v.vendorName} className={cn(acctTrClass, isOpen && "bg-[#EFF6FF]")}>
+                      <td className="px-4 py-3.5">
                         <button
-                          className="flex items-center gap-2 text-left font-medium text-gray-800 hover:text-blue-700 transition-colors group"
+                          className="group flex items-center gap-2 text-left text-base font-semibold text-[#111827] transition-colors hover:text-[#2563EB]"
                           onClick={() => toggleExpanded(v.vendorName)}
                         >
                           {isOpen
-                            ? <ChevronDown className="h-4 w-4 text-blue-600 shrink-0" />
-                            : <ChevronRight className="h-4 w-4 text-gray-400 group-hover:text-blue-500 shrink-0" />
+                            ? <ChevronDown className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                            : <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8] group-hover:text-[#2563EB]" />
                           }
                           {v.vendorName}
                         </button>
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono font-semibold text-orange-600 tabular-nums">
+                      <td className={cn(acctTdRightClass, "font-semibold")}>
                         S$ {fmtAmt(v.total)}
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-4 py-3.5 text-right">
                         <Button
                           size="sm"
-                          className="h-8 text-xs bg-blue-600 hover:bg-blue-700 gap-1.5"
+                          className="h-9 gap-1.5 rounded-xl bg-[#2563EB] text-sm hover:bg-[#1D4ED8]"
                           onClick={() => setPayingVendor(v.vendorName)}
                         >
-                          <Banknote className="h-3.5 w-3.5" />Pay Vendor
+                          <Banknote className="h-4 w-4" />Pay Vendor
                         </Button>
                       </td>
                     </tr>
                     {isOpen && (
-                      <tr key={`${v.vendorName}-detail`} className="bg-white border-b border-gray-100">
+                      <tr key={`${v.vendorName}-detail`} className={acctTrClass}>
                         <td colSpan={3} className="p-0">
-                          <div className="border-l-4 border-blue-300 ml-5 my-1 rounded">
+                          <div className="my-1 ml-5 rounded border-l-4 border-[#93C5FD]">
                             <VendorPiDetail vendorName={v.vendorName} />
                           </div>
                         </td>
@@ -492,10 +537,11 @@ export default function ApPaymentsPage() {
               })}
             </tbody>
           </table>
-        </div>
+          </ManagementTableContainer>
       )}
+      </ManagementTableCard>
 
-      <p className="text-xs text-gray-400">Click a vendor name to view their open invoices. Use the aging report for historical snapshots.</p>
+      <p className="text-sm text-[#94A3B8]">Click a vendor name to view their open invoices. Use the aging report for historical snapshots.</p>
 
       {payingVendor && (
         <BulkVendorPaymentDialog

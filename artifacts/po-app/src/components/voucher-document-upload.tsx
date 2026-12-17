@@ -1,6 +1,6 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useRef, useState } from "react";
-import { Upload } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CloudUpload, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { EmployeeScanFile } from "@/operations-8june/components/employees/EmployeeFiles";
 
@@ -11,7 +11,6 @@ export type VoucherAttachmentPayload = {
 };
 
 export function useVoucherAttachment(options?: {
-  label?: string;
   storedPath?: string | null;
   storedName?: string | null;
   viewHref?: string;
@@ -60,29 +59,49 @@ export function useVoucherAttachment(options?: {
   }
 
   const node = (
-    <div className="rounded-xl border bg-card px-6 py-4">
-      <p className="mb-2 text-sm font-medium text-[#111827]">{options?.label || "Upload document"}</p>
-      <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2 lg:grid-cols-3">
-        <div className="flex flex-col gap-2">
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".pdf,.jpg,.jpeg,.png"
-          className="hidden"
-          onChange={(event) => {
-            onPick(event.target.files?.[0]);
-            event.target.value = "";
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => inputRef.current?.click()}
-          className="w-full border-[#E5E7EB] text-[#111827]"
-        >
-          <Upload className="mr-2 h-4 w-4" />
-          Upload
-        </Button>
+    <div className="w-full max-w-xl rounded-xl border border-[#E8EEF5] bg-white p-4 shadow-[0_2px_10px_rgba(15,23,42,0.04)] md:p-5">
+      <div className="mb-2 flex items-center gap-2.5">
+        <FileText className="h-5 w-5 shrink-0 text-[#2563EB]" strokeWidth={1.9} />
+        <div className="min-w-0">
+          <div className="text-sm font-medium leading-5 text-[#0F172A]">
+            Upload Documents <OptionalMark />
+          </div>
+          <p className="mt-0.5 text-xs leading-relaxed text-[#64748B]">
+            Attach a supporting PDF or image for this document.
+          </p>
+        </div>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png"
+        className="hidden"
+        onChange={(event) => {
+          onPick(event.target.files?.[0]);
+          event.target.value = "";
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onPick(e.dataTransfer.files?.[0]);
+        }}
+        className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFC] px-4 py-8 text-center transition-colors hover:border-[#93C5FD] hover:bg-[#F8FBFF]"
+      >
+        <CloudUpload className="h-8 w-8 text-[#2563EB]" strokeWidth={1.6} />
+        <div className="text-sm text-[#475569]">
+          Drag &amp; drop or <span className="font-semibold text-[#2563EB]">click to upload</span>
+        </div>
+        <div className="text-xs text-[#94A3B8]">PDF, JPG, PNG (max 8 MB)</div>
+      </button>
+      <div className="mt-2">
         <EmployeeScanFile
           value={value || undefined}
           pickedName={name || undefined}
@@ -93,7 +112,6 @@ export function useVoucherAttachment(options?: {
             setRemoved(true);
           }}
         />
-        </div>
       </div>
     </div>
   );

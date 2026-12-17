@@ -10,6 +10,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2, Info, CheckCircle, AlertTriangle, FileText, Save, ExternalLink } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { cn } from "@/lib/utils";
+import {
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -197,16 +202,16 @@ export default function FormCsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Form C-S / Corporate Tax Return</h1>
-        </div>
-        {/* YA selector */}
-        <div className="flex gap-1.5 flex-wrap justify-end">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Form C-S / Corporate Tax Return</h1>
+        <div className="flex flex-wrap justify-end gap-2">
           {yaChoices.map(y => (
-            <button key={y} onClick={() => setYa(y)}
-              className={cn("px-3 py-1.5 rounded-full text-sm font-medium border transition-colors",
-                ya === y ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}>
+            <button
+              key={y}
+              type="button"
+              onClick={() => setYa(y)}
+              className={ya === y ? acctPillActiveClass : acctPillIdleClass}
+            >
               YA {y}
             </button>
           ))}

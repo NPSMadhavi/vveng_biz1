@@ -491,9 +491,9 @@ export function SyncBridgeDatePicker({
             data-veda-date-picker={mode}
             data-veda-date-value={value || ""}
             className={cn(
-              "box-border flex h-10 w-full max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1 text-left text-sm shadow-none transition-colors",
-              "text-foreground placeholder:text-muted-foreground",
-              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "box-border flex h-11 w-full max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-xl border border-[#D6E4F5] bg-white px-3 py-1 text-left text-[16px] font-normal text-[#334155] shadow-[0_1px_2px_rgba(43,123,232,0.08)] transition-colors",
+              "placeholder:text-[#94A3B8] hover:border-[#BFDBFE]",
+              "focus-visible:outline-none focus-visible:border-[#2B7BE8] focus-visible:ring-1 focus-visible:ring-[#2B7BE8]/25",
               "disabled:cursor-not-allowed disabled:opacity-50",
               className
             )}

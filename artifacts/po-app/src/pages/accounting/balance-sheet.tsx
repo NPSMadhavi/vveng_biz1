@@ -5,35 +5,46 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/auth-context";
-import { Download, Loader2, Package, Users, ChevronDown, ChevronUp, ChevronRight, FileText, Building2, AlertTriangle } from "lucide-react";
+import { Download, Loader2, Package, Users, ChevronDown, FileText, Building2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generateBalanceSheet_PDF } from "@/lib/pdf";
 import type { Asset } from "@shared/schema";
 import { AccountActivityPanel } from "@/pages/accounting/account-activity";
 import { payrollAmount, payrollEmployeeId, payrollEmployeeName, payrollEmployeeSubtitle, payrollPeriodLabel } from "@/pages/accounting/payroll-record-fields";
 import { useFollowWorkingYear } from "@/components/financial-year-controls";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
 
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
 
 interface AcctLine { code: string; name: string; subType: string | null; amount: number }
 interface BSData {
   asOf: string;
-  isIndia?: boolean;
   assets: AcctLine[]; totalAssets: number;
   liabilities: AcctLine[]; totalLiabilities: number;
   equity: AcctLine[]; retainedEarnings: number; totalEquity: number;
   totalLiabilitiesAndEquity: number;
   balanced: boolean;
   difference?: number;
-  unreconciledOpeningOffset?: number;
   reconciliationWarning?: string | null;
 }
 
-function fmtAmt(n: number, normalSide?: "Dr" | "Cr") {
+/** Absolute amount + Dr/Cr — no brackets (assets normal Dr, liabilities/equity normal Cr). */
+function fmtAmt(n: number, normal: "dr" | "cr" = "dr") {
   const abs = Math.abs(n);
   const s = new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(abs);
-  if (abs < 0.005) return "0.00";
-  if (normalSide === "Cr") return n < 0 ? `${s} Dr` : `${s} Cr`;
-  return n < 0 ? `${s} Cr` : `${s} Dr`;
+  if (Math.abs(n) < 0.005) return "0.00";
+  const tag = n >= 0
+    ? (normal === "dr" ? "Dr" : "Cr")
+    : (normal === "dr" ? "Cr" : "Dr");
+  return `${s} ${tag}`;
 }
 function fmtDate(d: string) {
   return new Date(d + "T00:00:00").toLocaleDateString("en-SG", { day: "2-digit", month: "long", year: "numeric" });
@@ -74,9 +85,9 @@ const QUARTER_ENDS = [
 
 function GroupLabel({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-3 px-5 py-2.5 bg-gray-50 border-b border-gray-100">
-      <div className="w-0.5 h-4 bg-gray-300 rounded-full" />
-      <span className="text-xs font-bold text-gray-500 uppercase tracking-widest">{label}</span>
+    <div className="flex items-center gap-3 border-b border-[#E8EDF5] bg-[#F8FAFC] px-5 py-2.5">
+      <div className="h-4 w-0.5 rounded-full bg-[#BFDBFE]" />
+      <span className="text-xs font-bold uppercase tracking-widest text-[#64748B]">{label}</span>
     </div>
   );
 }
@@ -87,7 +98,8 @@ interface SectionProps {
   subtotalLabel: string;
   subtotal: number;
   isGrandTotal?: boolean;
-  normalSide?: "Dr" | "Cr";
+  /** Normal balance side for Dr/Cr display (assets = dr, liabilities/equity = cr). */
+  normal?: "dr" | "cr";
   expandedRows?: Record<string, boolean>;
   onToggleRow?: (row: AcctLine) => void;
   isRowClickable?: (row: AcctLine) => boolean;
@@ -101,7 +113,7 @@ function Section({
   subtotalLabel,
   subtotal,
   isGrandTotal,
-  normalSide = "Dr",
+  normal = "dr",
   expandedRows = {},
   onToggleRow,
   isRowClickable,
@@ -112,10 +124,10 @@ function Section({
   return (
     <>
       {groupLabel && (
-        <div className="flex items-center justify-between px-5 py-2.5 bg-gray-50 border-b border-gray-100">
+        <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-[#F8FAFC] px-5 py-2.5">
           <div className="flex items-center gap-3">
-            <div className="w-0.5 h-4 bg-gray-300 rounded-full" />
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-widest">{groupLabel}</span>
+            <div className="h-4 w-0.5 rounded-full bg-[#BFDBFE]" />
+            <span className="text-xs font-bold uppercase tracking-widest text-[#64748B]">{groupLabel}</span>
           </div>
           {groupAction}
         </div>
@@ -124,56 +136,66 @@ function Section({
         const isClickable = Boolean(isRowClickable && isRowClickable(r));
         const isExpanded = Boolean(expandedRows[r.code]);
         return (
-          <div key={r.code} className="border-b border-gray-100 transition-all">
+          <div key={r.code} className="border-b border-[#E8EDF5] transition-all">
             <div
               data-veda-account={r.name}
               data-veda-account-code={r.code}
+              role={isClickable ? "button" : undefined}
+              tabIndex={isClickable ? 0 : undefined}
+              aria-label={isClickable ? r.name : undefined}
+              aria-expanded={isClickable ? isExpanded : undefined}
+              onKeyDown={isClickable ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onToggleRow?.(r);
+                }
+              } : undefined}
               onClick={() => {
                 if (isClickable && onToggleRow) onToggleRow(r);
               }}
               className={cn(
-                "flex items-baseline justify-between px-5 py-2",
-                isClickable ? "cursor-pointer hover:bg-blue-50/70 transition-colors group" : "hover:bg-gray-50/60"
+                "flex items-baseline justify-between px-5 py-2.5",
+                isClickable ? "cursor-pointer transition-colors hover:bg-[#EFF6FF] group" : "hover:bg-[#F8FAFC]"
               )}
             >
-              <span className="flex items-baseline gap-3 text-sm text-gray-600">
-                <span className="font-mono text-xs text-gray-400 w-10 shrink-0">{r.code}</span>
-                <span className={cn(isClickable && "group-hover:text-blue-700 font-medium")}>{r.name}</span>
+              <span className="flex items-baseline gap-3 text-[15px] text-[#475569]">
+                <span className="w-10 shrink-0 font-mono text-xs text-[#94A3B8]">{r.code}</span>
+                <span className={cn(isClickable && "font-medium group-hover:text-[#1E3A8A]")}>{r.name}</span>
                 {isClickable && (
                   <ChevronDown
                     className={cn(
-                      "h-3.5 w-3.5 text-gray-400 group-hover:text-blue-600 transition-transform duration-200",
-                      isExpanded && "rotate-180 text-blue-600"
+                      "h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-200 group-hover:text-[#2563EB]",
+                      isExpanded && "rotate-180 text-[#2563EB]"
                     )}
                   />
                 )}
               </span>
-              <span data-veda-account-amount className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(r.amount, normalSide)}</span>
+              <span data-veda-account-amount className="ml-6 shrink-0 font-mono text-[15px] tabular-nums text-[#111827]">{fmtAmt(r.amount, normal)}</span>
             </div>
             {isExpanded && renderExpandedRow && (
-              <div className="bg-slate-50/80 p-3 border-t border-gray-200 animate-in fade-in duration-200">
+              <div className="animate-in fade-in border-t border-[#E8EDF5] bg-[#F8FAFC] p-3 duration-200">
                 {renderExpandedRow(r)}
               </div>
             )}
           </div>
         );
       })}
-      {active.length === 0 && <div className="px-5 py-3 text-xs text-gray-300 italic pl-[4.5rem]">No entries</div>}
-      <div data-veda-metric={subtotalLabel} className={cn("flex items-baseline justify-between px-5 py-3", isGrandTotal ? "bg-gray-900 text-white" : "bg-gray-50 border-t border-gray-200")}>
-        <span className={cn("text-xs font-bold uppercase tracking-wider", isGrandTotal ? "text-gray-300" : "text-gray-500")}>{subtotalLabel}</span>
-        <span data-veda-metric-value className={cn("font-mono tabular-nums shrink-0 ml-6", isGrandTotal ? "text-white text-base font-bold" : "text-gray-900 text-sm font-semibold")}>
-          {fmtAmt(subtotal, normalSide)}
+      {active.length === 0 && <div className="px-5 py-3 pl-[4.5rem] text-sm italic text-[#94A3B8]">No entries</div>}
+      <div data-veda-metric={subtotalLabel} className={cn("flex items-baseline justify-between px-5 py-3", isGrandTotal ? "bg-[#1E3A8A] text-white" : "border-t border-[#E8EDF5] bg-[#F8FAFC]")}>
+        <span className={cn("text-xs font-bold uppercase tracking-wider", isGrandTotal ? "text-blue-200" : "text-[#64748B]")}>{subtotalLabel}</span>
+        <span data-veda-metric-value className={cn("ml-6 shrink-0 font-mono tabular-nums", isGrandTotal ? "text-base font-bold text-white" : "text-[15px] font-semibold text-[#111827]")}>
+          {fmtAmt(subtotal, normal)}
         </span>
       </div>
     </>
   );
 }
 
-function SubtotalBar({ label, amount, normalSide = "Dr" }: { label: string; amount: number; normalSide?: "Dr" | "Cr" }) {
+function SubtotalBar({ label, amount, normal = "cr" }: { label: string; amount: number; normal?: "dr" | "cr" }) {
   return (
-    <div data-veda-metric={label} className="flex items-baseline justify-between px-5 py-2.5 bg-gray-100 border-t-2 border-gray-200">
-      <span className="text-xs font-bold uppercase tracking-wider text-gray-500">{label}</span>
-      <span data-veda-metric-value className="font-mono text-sm font-semibold tabular-nums ml-6 text-gray-900">{fmtAmt(amount, normalSide)}</span>
+    <div data-veda-metric={label} className="flex items-baseline justify-between border-t-2 border-[#E8EDF5] bg-[#E8F0FE] px-5 py-2.5">
+      <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">{label}</span>
+      <span data-veda-metric-value className="ml-6 font-mono text-[15px] font-semibold tabular-nums text-[#111827]">{fmtAmt(amount, normal)}</span>
     </div>
   );
 }
@@ -362,12 +384,6 @@ export default function BalanceSheetPage() {
   const curAssets = data?.assets.filter(a => !isNonCurrentOrFixed(a)) ?? [];
   const curLiab   = data?.liabilities.filter(a => a.subType !== "non_current_liability") ?? [];
   const ncLiab    = data?.liabilities.filter(a => a.subType === "non_current_liability") ?? [];
-  const grandTotalAssets = data
-    ? parseFloat(Number(data.totalAssets).toFixed(2))
-    : 0;
-  const grandTotalLiabEq = data
-    ? parseFloat(Number(data.totalLiabilitiesAndEquity).toFixed(2))
-    : 0;
 
   async function handleDownloadPDF() {
     if (!data) return;
@@ -375,10 +391,10 @@ export default function BalanceSheetPage() {
     try {
       await generateBalanceSheet_PDF(
         selectedCompany as any, asOf,
-        data.assets, grandTotalAssets,
+        data.assets, data.totalAssets,
         data.liabilities, data.totalLiabilities,
         data.equity, data.retainedEarnings, data.totalEquity,
-        grandTotalLiabEq, data.balanced
+        data.totalLiabilitiesAndEquity, data.balanced
       );
     } finally {
       setPdfLoading(false);
@@ -389,112 +405,80 @@ export default function BalanceSheetPage() {
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Balance Sheet</h1>
-        </div>
-        <div className="flex items-end gap-4 flex-wrap">
-          {data && (
-            <span className={cn("text-xs font-semibold px-2.5 py-1 rounded border mb-0.5", data.balanced ? "border-green-200 text-green-700 bg-green-50" : "border-red-200 text-red-700 bg-red-50")}>
-              {data.balanced ? "Balanced ✓" : "Out of balance"}
-            </span>
-          )}
-          {data && (
-            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading} className="border-gray-200 text-gray-600 hover:text-gray-900 mb-0.5">
-              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-              Download PDF
-            </Button>
-          )}
-        </div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Balance Sheet</h1>
       </div>
 
-      {/* Date / quarter selector */}
-      <div className="flex flex-wrap items-end gap-4 p-4 bg-muted/20 border rounded-lg">
-        {/* Year */}
-        <div className="space-y-1">
-          <Label className="text-xs text-gray-500">Year</Label>
-          <select
-            value={selYear}
-            onChange={e => {
-              const y = parseInt(e.target.value);
-              setSelYear(y);
-              if (selQuarter !== null) selectQuarter(selQuarter, y);
-            }}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-          >
-            {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
-        </div>
-
-        {/* Quarter buttons */}
-        <div className="space-y-1">
-          <Label className="text-xs text-gray-500">Quarter end</Label>
-          <div className="flex gap-1.5">
+      <ManagementTableCard>
+        <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>Year</Label>
+            <select
+              value={selYear}
+              onChange={e => {
+                const y = parseInt(e.target.value);
+                setSelYear(y);
+                if (selQuarter !== null) selectQuarter(selQuarter, y);
+              }}
+              className={cn(acctInputClass, "w-28 px-3")}
+            >
+              {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>As of</Label>
+            <Input
+              type="date"
+              value={asOf}
+              max={today}
+              onChange={e => handleDateChange(e.target.value)}
+              className={cn(acctInputClass, "w-40")}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pb-0.5">
             {QUARTER_ENDS.map((q, i) => (
               <button
                 key={q.label}
+                type="button"
                 onClick={() => selectQuarter(i, selYear)}
-                className={cn(
-                  "h-8 px-3 text-xs font-semibold rounded-md border transition-colors",
-                  selQuarter === i
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-background border-input text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                )}
+                className={selQuarter === i ? acctPillActiveClass : acctPillIdleClass}
               >
                 {q.label}
-                <span className="ml-1 font-normal opacity-60">
+                <span className="font-normal opacity-70">
                   {new Date(`${selYear}-${q.month}-${q.day}T00:00:00`).toLocaleDateString("en-SG", { month: "short", day: "numeric" })}
                 </span>
               </button>
             ))}
           </div>
-        </div>
-
-        {/* Custom date */}
-        <div className="space-y-1">
-          <Label className="text-xs text-gray-500">Or custom date</Label>
-          <Input
-            type="date"
-            value={asOf}
-            max={today}
-            onChange={e => handleDateChange(e.target.value)}
-            className="w-40 text-sm h-8 border-gray-200"
-          />
-        </div>
-      </div>
-
-      {data && (!data.balanced || data.reconciliationWarning) && (
-        <div className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold">Opening Balance Reconciliation Warning</p>
-            {/* Shown only when the sides differ: the difference, as a figure the assistant reads. */}
-            {!data.balanced && (
-              <p className="sr-only" data-veda-metric="Difference (Assets minus Equity & Liabilities)">
-                <span data-veda-metric-value>{fmtAmt(data.difference ?? (grandTotalAssets - grandTotalLiabEq))}</span>
-              </p>
+          <div className="ml-auto flex flex-wrap items-end gap-2.5 pb-0.5">
+            {data && (
+              <span className={cn(
+                "rounded-xl border px-3 py-2 text-sm font-semibold",
+                data.balanced ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]" : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+              )}>
+                {data.balanced ? "Balanced ✓" : "Out of balance"}
+              </span>
             )}
-            <p className="text-xs text-amber-900">
-              {data.reconciliationWarning ||
-                `Assets (${fmtAmt(grandTotalAssets)}) do not equal Equity & Liabilities (${fmtAmt(grandTotalLiabEq)}). Difference: ${fmtAmt(data.difference ?? (grandTotalAssets - grandTotalLiabEq))}.`}
-            </p>
+            {data && (
+              <Button variant="outline" className={highlightBtnClass} onClick={handleDownloadPDF} disabled={pdfLoading}>
+                {pdfLoading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
+                Download PDF
+              </Button>
+            )}
           </div>
         </div>
-      )}
+      </ManagementTableCard>
 
-      {isLoading && <div className="text-center py-16 text-sm text-gray-400">Loading…</div>}
-      {isError   && <div className="text-center py-16 text-sm text-red-500">{(error as Error).message}</div>}
+      {isLoading && <p className="py-16 text-center text-sm text-[#6B7280]">Loading…</p>}
+      {isError   && <p className="py-16 text-center text-sm text-red-600">{(error as Error).message}</p>}
 
       {data && (
         <>
-          <p className="text-xs text-gray-400">As at {fmtDate(data.asOf)} · All amounts in SGD · Accounts with zero balance are hidden.</p>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-            <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden flex flex-col h-full min-h-0">
-              <div className="px-5 py-3 border-b border-gray-200 bg-white shrink-0">
-                <h2 className="text-sm font-bold uppercase tracking-widest text-gray-800">Assets</h2>
+          <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] bg-[#E8F0FE] px-5 py-3">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#1E3A8A]">Assets</h2>
               </div>
-              <div className="flex-1 flex flex-col min-h-0">
               <Section
                 groupLabel="Non-Current Assets (Fixed Assets)"
                 rows={ncAssets}
@@ -502,9 +486,77 @@ export default function BalanceSheetPage() {
                 subtotal={ncAssets.reduce((s, a) => s + a.amount, 0)}
                 expandedRows={expandedRows}
                 onToggleRow={(r) => toggleRow(r.code)}
-                isRowClickable={() => true}
-                renderExpandedRow={(r) => (
-                  <AccountActivityPanel accountCode={r.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(r.code)} />
+                isRowClickable={(r) => r.subType === "fixed_asset" || r.code.startsWith("15") || r.code.startsWith("16") || r.code.startsWith("17") || /fixed asset/i.test(r.name)}
+                renderExpandedRow={(r) => /accumulated depreciation/i.test(r.name) ? (
+                  <AccountActivityPanel accountCode={r.code} to={asOf} returnTo={sheetReturn(r.code)} />
+                ) : (
+                  <div className="rounded-lg border border-blue-200 bg-white overflow-hidden shadow-sm">
+                    <div className="flex items-center justify-between px-3 py-2 bg-blue-50/60 border-b border-blue-100 text-xs">
+                      <span className="font-semibold text-blue-900 flex items-center gap-1.5">
+                        <Package className="h-3.5 w-3.5 text-blue-600" />
+                        Fixed Assets Register &amp; Capitalized Assets — {assetBreakdown.length} asset{assetBreakdown.length !== 1 ? "s" : ""}
+                      </span>
+                      <span className="font-mono text-muted-foreground">
+                        Total Cost: <strong className="text-gray-900">{fmtAmt(assetBreakdown.reduce((s, a) => s + a.cost, 0))}</strong>
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-slate-100 border-b border-slate-200 uppercase font-semibold text-slate-700">
+                          <tr>
+                            <th className="py-2.5 px-3 text-left whitespace-nowrap">Asset Tag</th>
+                            <th className="py-2.5 px-3 text-left whitespace-nowrap">Asset Name</th>
+                            <th className="py-2.5 px-3 text-left whitespace-nowrap">Category</th>
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">Purchase Cost (S$)</th>
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">Amount Paid (S$)</th>
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance Due (S$)</th>
+                            <th className="py-2.5 px-3 text-center whitespace-nowrap">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 bg-white">
+                          {assetBreakdown.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-4 text-center text-gray-400 italic">No fixed assets registered.</td>
+                            </tr>
+                          ) : (
+                            assetBreakdown.map(({ asset, cost, paid, balance }) => (
+                              <tr
+                                key={asset.id}
+                                className="hover:bg-blue-50 transition-colors cursor-pointer"
+                                onClick={() => openFromSheet(`/assets/${asset.id}/edit`, r.code)}
+                              >
+                                <td className="py-2 px-3 font-mono font-medium text-blue-700 whitespace-nowrap">{(asset as any).tag || (asset as any).assetTag || `FA-${asset.id}`}</td>
+                                <td className="py-2 px-3 font-medium text-gray-900 whitespace-nowrap">{(asset as any).name || (asset as any).type || (asset as any).model || (asset as any).description || "—"}</td>
+                                <td className="py-2 px-3 text-gray-600 capitalize whitespace-nowrap">{asset.category || "—"}</td>
+                                <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{fmtAmt(cost)}</td>
+                                <td className="py-2 px-3 text-right font-mono text-emerald-600 whitespace-nowrap">{fmtAmt(paid)}</td>
+                                <td className="py-2 px-3 text-right font-mono font-semibold text-gray-900 whitespace-nowrap">{fmtAmt(balance)}</td>
+                                <td className="py-2 px-3 text-center whitespace-nowrap">
+                                  <span className={cn(
+                                    "text-[10px] px-2 py-0.5 rounded-full font-medium uppercase",
+                                    balance <= 0.01 ? "bg-emerald-100 text-emerald-700" : paid > 0 ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                  )}>
+                                    {balance <= 0.01 ? "Fully Paid" : paid > 0 ? "Partially Paid" : "Unpaid"}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        {assetBreakdown.length > 0 && (
+                          <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-gray-900">
+                            <tr>
+                              <td colSpan={3} className="py-2.5 px-3 uppercase text-gray-600">Total Fixed Assets ({assetBreakdown.length})</td>
+                              <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(assetBreakdown.reduce((s, a) => s + a.cost, 0))}</td>
+                              <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{fmtAmt(assetBreakdown.reduce((s, a) => s + a.paid, 0))}</td>
+                              <td className="py-2.5 px-3 text-right font-mono text-blue-700">{fmtAmt(assetBreakdown.reduce((s, a) => s + a.balance, 0))}</td>
+                              <td></td>
+                            </tr>
+                          </tfoot>
+                        )}
+                      </table>
+                    </div>
+                  </div>
                 )}
                 groupAction={
                   assetBreakdown.length > 0 && ncAssets.length > 0 ? (
@@ -530,33 +582,275 @@ export default function BalanceSheetPage() {
                 expandedRows={expandedRows}
                 onToggleRow={(r) => toggleRow(r.code)}
                 isRowClickable={() => true}
-                renderExpandedRow={(r) => <AccountActivityPanel accountCode={r.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(r.code)} />}
+                renderExpandedRow={(r) => <AccountActivityPanel accountCode={r.code} to={asOf} returnTo={sheetReturn(r.code)} />                }
               />
-              </div>
-              {/* The two totals are marked so the assistant reads and compares them itself. */}
-              <div data-veda-metric="Total Assets" className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
-                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Total Assets</span>
-                <span data-veda-metric-value className="font-mono text-base font-bold text-white tabular-nums ml-6">{fmtAmt(grandTotalAssets)}</span>
-              </div>
-            </div>
+            </ManagementTableCard>
 
-            <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden flex flex-col h-full min-h-0">
-              <div className="px-5 py-3 border-b border-gray-200 bg-white shrink-0">
-                <h2 className="text-sm font-bold uppercase tracking-widest text-gray-800">Equity &amp; Liabilities</h2>
+            <ManagementTableCard>
+              <div className="border-b border-[#E8EDF5] bg-[#E8F0FE] px-5 py-3">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#1E3A8A]">Equity &amp; Liabilities</h2>
               </div>
-              <div className="flex-1 flex flex-col min-h-0">
               <Section
                 groupLabel="Current Liabilities"
-                normalSide="Cr"
                 rows={curLiab}
                 subtotalLabel="Total Current Liabilities"
                 subtotal={curLiab.reduce((s, a) => s + a.amount, 0)}
+                normal="cr"
                 expandedRows={expandedRows}
                 onToggleRow={(r) => toggleRow(r.code)}
                 isRowClickable={() => true}
-                renderExpandedRow={(r) => (
-                  <AccountActivityPanel accountCode={r.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(r.code)} />
-                )}
+                renderExpandedRow={(r) => {
+                  const isAp = r.code === "2000" || /accounts payable|trade creditors/i.test(r.name);
+                  const isCpf = r.code === "2050" || /cpf contributions payable|cpf payable/i.test(r.name);
+                  const isSalaries = r.code === "2040" || /salaries payable|staff salaries/i.test(r.name);
+                  if (!isAp && !isCpf && !isSalaries) {
+                    return <AccountActivityPanel accountCode={r.code} to={asOf} returnTo={sheetReturn(r.code)} />;
+                  }
+
+                  if (isAp) {
+                    return (
+                      <div className="rounded-lg border border-amber-200 bg-white overflow-hidden shadow-sm">
+                        <div className="flex items-center justify-between px-3 py-2 bg-amber-50/60 border-b border-amber-100 text-xs">
+                          <span className="font-semibold text-amber-900 flex items-center gap-1.5">
+                            <FileText className="h-3.5 w-3.5 text-amber-600" />
+                            Accounts Payable (Trade Creditors) — {vendorInvoices.length} invoice{vendorInvoices.length !== 1 ? "s" : ""}
+                          </span>
+                          <span className="font-mono text-muted-foreground">
+                            Total AP: <strong className="text-gray-900">{fmtAmt(vendorInvoices.reduce((s: number, vi: any) => s + (parseFloat(String(vi.totalAmount || 0)) || 0), 0))}</strong>
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-100 border-b border-slate-200 uppercase font-semibold text-slate-700">
+                              <tr>
+                                <th className="py-2.5 px-3 text-left whitespace-nowrap">Invoice No.</th>
+                                <th className="py-2.5 px-3 text-left whitespace-nowrap">Vendor Name</th>
+                                <th className="py-2.5 px-3 text-left whitespace-nowrap">Invoice Date</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Amount (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Paid Amount (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance Due (S$)</th>
+                                <th className="py-2.5 px-3 text-center whitespace-nowrap">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100 bg-white">
+                              {vendorInvoices.length === 0 ? (
+                                <tr>
+                                  <td colSpan={7} className="py-4 text-center text-gray-400 italic">No vendor invoices found.</td>
+                                </tr>
+                              ) : (
+                                vendorInvoices.map((vi: any) => {
+                                  const tot = parseFloat(String(vi.totalAmount || 0)) || 0;
+                                  const paid = parseFloat(String(vi.paidAmount || vi.amountPaid || 0)) || 0;
+                                  const bal = Math.max(0, tot - paid);
+                                  return (
+                                    <tr
+                                      key={vi.id}
+                                      className="hover:bg-amber-50 transition-colors cursor-pointer"
+                                      onClick={() => openFromSheet(`/vendor-invoices/${vi.id}`, r.code)}
+                                    >
+                                      <td className="py-2 px-3 font-mono font-medium text-blue-700 whitespace-nowrap">{vi.piNumber || `PI-${vi.id}`}</td>
+                                      <td className="py-2 px-3 font-medium text-gray-900 whitespace-nowrap">{vi.vendorName || "—"}</td>
+                                      <td className="py-2 px-3 text-gray-600 whitespace-nowrap">{vi.piDate ? fmtDate(vi.piDate) : "—"}</td>
+                                      <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{fmtAmt(tot)}</td>
+                                      <td className="py-2 px-3 text-right font-mono text-emerald-600 whitespace-nowrap">{fmtAmt(paid)}</td>
+                                      <td className="py-2 px-3 text-right font-mono font-semibold text-gray-900 whitespace-nowrap">{fmtAmt(bal)}</td>
+                                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                                        <span className={cn(
+                                          "text-[10px] px-2 py-0.5 rounded-full font-medium uppercase",
+                                          bal <= 0.01 ? "bg-emerald-100 text-emerald-700" : paid > 0 ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                        )}>
+                                          {vi.status || (bal <= 0.01 ? "Paid" : "Pending")}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                            {vendorInvoices.length > 0 && (
+                              <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-gray-900">
+                                <tr>
+                                  <td colSpan={3} className="py-2.5 px-3 uppercase text-gray-600">Total Vendor Invoices ({vendorInvoices.length})</td>
+                                  <td className="py-2.5 px-3 text-right font-mono">
+                                    {fmtAmt(vendorInvoices.reduce((s: number, vi: any) => s + (parseFloat(String(vi.totalAmount || 0)) || 0), 0))}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-emerald-700">
+                                    {fmtAmt(vendorInvoices.reduce((s: number, vi: any) => s + (parseFloat(String(vi.paidAmount || vi.amountPaid || 0)) || 0), 0))}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-blue-700">
+                                    {fmtAmt(vendorInvoices.reduce((s: number, vi: any) => {
+                                      const t = parseFloat(String(vi.totalAmount || 0)) || 0;
+                                      const p = parseFloat(String(vi.paidAmount || vi.amountPaid || 0)) || 0;
+                                      return s + Math.max(0, t - p);
+                                    }, 0))}
+                                  </td>
+                                  <td></td>
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (isCpf) {
+                    return (
+                      <div className="rounded-lg border border-emerald-200 bg-white overflow-hidden shadow-sm">
+                        <div className="flex items-center justify-between px-3 py-2 bg-emerald-50/60 border-b border-emerald-100 text-xs">
+                          <span className="font-semibold text-emerald-900 flex items-center gap-1.5">
+                            <Building2 className="h-3.5 w-3.5 text-emerald-600" />
+                            CPF Contributions Payable — {cpfBreakdown.length} record{cpfBreakdown.length !== 1 ? "s" : ""}
+                          </span>
+                          <span className="font-mono text-muted-foreground">
+                            Balance Due: <strong className="text-gray-900">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.balance, 0))}</strong>
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-100 border-b border-slate-200 uppercase font-semibold text-slate-700">
+                              <tr>
+                                <th className="py-2.5 px-3 text-left whitespace-nowrap">Employee</th>
+                                <th className="py-2.5 px-3 text-left whitespace-nowrap">Period</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Employee CPF (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Employer CPF (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Total CPF (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Paid (S$)</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance Due (S$)</th>
+                                <th className="py-2.5 px-3 text-center whitespace-nowrap">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100 bg-white">
+                              {cpfBreakdown.length === 0 ? (
+                                <tr>
+                                  <td colSpan={8} className="py-4 text-center text-gray-400 italic">No CPF records found.</td>
+                                </tr>
+                              ) : (
+                                cpfBreakdown.map(({ record, employeeCpf, employerCpf, totalCpf, paid, balance }) => (
+                                  <tr
+                                    key={record.id}
+                                    className="hover:bg-emerald-50 transition-colors cursor-pointer"
+                                    onClick={() => openFromSheet("/payroll", r.code)}
+                                  >
+                                    <td className="py-2 px-3 whitespace-nowrap">
+                                      <div className="font-medium text-gray-900">{payrollEmployeeName(record, employees)}</div>
+                                      <div className="text-[10px] text-gray-500 font-mono">{payrollEmployeeSubtitle(record, employees)}</div>
+                                    </td>
+                                    <td className="py-2 px-3 text-gray-600 whitespace-nowrap">
+                                      {payrollPeriodLabel(record)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{fmtAmt(employeeCpf)}</td>
+                                    <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{fmtAmt(employerCpf)}</td>
+                                    <td className="py-2 px-3 text-right font-mono font-medium text-gray-900 whitespace-nowrap">{fmtAmt(totalCpf)}</td>
+                                    <td className="py-2 px-3 text-right font-mono text-emerald-600 whitespace-nowrap">{fmtAmt(paid)}</td>
+                                    <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700 whitespace-nowrap">{fmtAmt(balance)}</td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      <span className={cn(
+                                        "text-[10px] px-2 py-0.5 rounded-full font-medium uppercase",
+                                        balance <= 0.01 ? "bg-emerald-100 text-emerald-700" : paid > 0 ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                      )}>
+                                        {balance <= 0.01 ? "Settled" : paid > 0 ? "Partially Paid" : "Payable"}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                            {cpfBreakdown.length > 0 && (
+                              <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-gray-900">
+                                <tr>
+                                  <td colSpan={2} className="py-2.5 px-3 uppercase text-gray-600">Total CPF Records ({cpfBreakdown.length})</td>
+                                  <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.employeeCpf, 0))}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.employerCpf, 0))}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.totalCpf, 0))}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.paid, 0))}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{fmtAmt(cpfBreakdown.reduce((s, p) => s + p.balance, 0))}</td>
+                                  <td></td>
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="rounded-lg border border-blue-200 bg-white overflow-hidden shadow-sm">
+                      <div className="flex items-center justify-between px-3 py-2 bg-blue-50/60 border-b border-blue-100 text-xs">
+                        <span className="font-semibold text-blue-900 flex items-center gap-1.5">
+                          <Users className="h-3.5 w-3.5 text-blue-600" />
+                          Staff Salaries Payable — {salariesBreakdown.length} record{salariesBreakdown.length !== 1 ? "s" : ""}
+                        </span>
+                        <span className="font-mono text-muted-foreground">
+                          Balance Due: <strong className="text-gray-900">{fmtAmt(salariesBreakdown.reduce((s, p) => s + p.balance, 0))}</strong>
+                        </span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead className="bg-slate-100 border-b border-slate-200 uppercase font-semibold text-slate-700">
+                            <tr>
+                              <th className="py-2.5 px-3 text-left whitespace-nowrap">Employee</th>
+                              <th className="py-2.5 px-3 text-left whitespace-nowrap">Period</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Gross Pay (S$)</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Net Pay (S$)</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Paid (S$)</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance Due (S$)</th>
+                              <th className="py-2.5 px-3 text-center whitespace-nowrap">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 bg-white">
+                            {salariesBreakdown.length === 0 ? (
+                              <tr>
+                                <td colSpan={7} className="py-4 text-center text-gray-400 italic">No payroll records found.</td>
+                              </tr>
+                            ) : (
+                              salariesBreakdown.map(({ record, gross, net, paid, balance }) => (
+                                <tr
+                                  key={record.id}
+                                  className="hover:bg-blue-50 transition-colors cursor-pointer"
+                                  onClick={() => openFromSheet("/payroll", r.code)}
+                                >
+                                  <td className="py-2 px-3 whitespace-nowrap">
+                                    <div className="font-medium text-gray-900">{payrollEmployeeName(record, employees)}</div>
+                                    <div className="text-[10px] text-gray-500 font-mono">{payrollEmployeeSubtitle(record, employees)}</div>
+                                  </td>
+                                  <td className="py-2 px-3 text-gray-600 whitespace-nowrap">
+                                    {payrollPeriodLabel(record)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{fmtAmt(gross)}</td>
+                                  <td className="py-2 px-3 text-right font-mono font-medium text-gray-900 whitespace-nowrap">{fmtAmt(net)}</td>
+                                  <td className="py-2 px-3 text-right font-mono text-emerald-600 whitespace-nowrap">{fmtAmt(paid)}</td>
+                                  <td className="py-2 px-3 text-right font-mono font-semibold text-blue-700 whitespace-nowrap">{fmtAmt(balance)}</td>
+                                  <td className="py-2 px-3 text-center whitespace-nowrap">
+                                    <span className={cn(
+                                      "text-[10px] px-2 py-0.5 rounded-full font-medium uppercase",
+                                      balance <= 0.01 ? "bg-emerald-100 text-emerald-700" : paid > 0 ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                    )}>
+                                      {balance <= 0.01 ? "Settled" : paid > 0 ? "Partially Paid" : "Payable"}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                          {salariesBreakdown.length > 0 && (
+                            <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-gray-900">
+                              <tr>
+                                <td colSpan={2} className="py-2.5 px-3 uppercase text-gray-600">Total Payroll Records ({salariesBreakdown.length})</td>
+                                <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(salariesBreakdown.reduce((s, p) => s + p.gross, 0))}</td>
+                                <td className="py-2.5 px-3 text-right font-mono">{fmtAmt(salariesBreakdown.reduce((s, p) => s + p.net, 0))}</td>
+                                <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{fmtAmt(salariesBreakdown.reduce((s, p) => s + p.paid, 0))}</td>
+                                <td className="py-2.5 px-3 text-right font-mono text-blue-700">{fmtAmt(salariesBreakdown.reduce((s, p) => s + p.balance, 0))}</td>
+                                <td></td>
+                              </tr>
+                            </tfoot>
+                          )}
+                        </table>
+                      </div>
+                    </div>
+                  );
+                }}
                 groupAction={
                   <div className="flex items-center gap-2">
                     {salariesBreakdown.length > 0 && curLiab.some(r => r.code === "2040" || /salaries payable|staff salaries/i.test(r.name)) && (
@@ -594,63 +888,77 @@ export default function BalanceSheetPage() {
               />
               <Section
                 groupLabel="Non-Current Liabilities"
-                normalSide="Cr"
                 rows={ncLiab}
                 subtotalLabel="Total Non-Current Liabilities"
                 subtotal={ncLiab.reduce((s, a) => s + a.amount, 0)}
+                normal="cr"
                 expandedRows={expandedRows}
                 onToggleRow={(r) => toggleRow(r.code)}
                 isRowClickable={() => true}
-                renderExpandedRow={(r) => <AccountActivityPanel accountCode={r.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(r.code)} />}
+                renderExpandedRow={(r) => <AccountActivityPanel accountCode={r.code} to={asOf} returnTo={sheetReturn(r.code)} />}
               />
-              <SubtotalBar label="Total Liabilities" amount={data.totalLiabilities} normalSide="Cr" />
+              <SubtotalBar label="Total Liabilities" amount={data.totalLiabilities} normal="cr" />
 
               <GroupLabel label="Equity" />
-              {data.equity.filter(e => Math.abs(e.amount) > 0.005).map(e => {
+              {data.equity.filter(e => {
+                // IRAS: never show Opening Balance Offset / Unallocated Opening Balance Equity.
+                if (e.code === "1090" || /opening balance (offset|equity)/i.test(e.name || "")) return false;
+                return Math.abs(e.amount) > 0.005;
+              }).map(e => {
                 const open = Boolean(expandedRows[e.code]);
-                const isBroughtForwardRe = e.code === "3100" || /retained earnings/i.test(e.name);
                 return (
-                  <div key={e.code} className="border-b border-gray-100">
+                  <div key={e.code} className="border-b border-[#E8EDF5]">
                     <div
-                      className={cn("flex items-baseline justify-between px-5 py-2 cursor-pointer hover:bg-blue-50/70", open && "bg-blue-50/40")}
+                      className={cn("flex cursor-pointer items-baseline justify-between px-5 py-2.5 hover:bg-[#EFF6FF]", open && "bg-[#EFF6FF]/40")}
                       onClick={() => toggleRow(e.code)}
                     >
-                      <span className="flex items-baseline gap-3 text-sm text-gray-600">
-                        <span className="font-mono text-xs text-gray-400 w-10 shrink-0">{e.code}</span>
-                        <span className={cn(open && "text-blue-700 font-medium")}>
-                          {isBroughtForwardRe ? "Retained Earnings (Brought Forward)" : e.name}
-                        </span>
-                        <ChevronDown className={cn("h-3.5 w-3.5 text-gray-400 transition-transform", open && "rotate-180 text-blue-600")} />
+                      <span className="flex items-baseline gap-3 text-[15px] text-[#475569]">
+                        <span className="w-10 shrink-0 font-mono text-xs text-[#94A3B8]">{e.code}</span>
+                        <span className={cn(open && "font-medium text-[#1E3A8A]")}>{e.name}</span>
+                        <ChevronDown className={cn("h-3.5 w-3.5 text-[#94A3B8] transition-transform", open && "rotate-180 text-[#2563EB]")} />
                       </span>
-                      <span className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(e.amount, "Cr")}</span>
+                      <span className="ml-6 shrink-0 font-mono text-[15px] tabular-nums text-[#111827]">{fmtAmt(e.amount, "cr")}</span>
                     </div>
                     {open && (
-                      <div className="bg-slate-50/80 border-t border-gray-200">
-                        <AccountActivityPanel accountCode={e.code} from={`${selYear}-01-01`} to={asOf} returnTo={sheetReturn(e.code)} />
+                      <div className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
+                        <AccountActivityPanel accountCode={e.code} to={asOf} returnTo={sheetReturn(e.code)} />
                       </div>
                     )}
                   </div>
                 );
               })}
-              <div className="flex items-baseline justify-between px-5 py-2 border-b border-gray-100 hover:bg-gray-50/60">
-                <span className="flex items-baseline gap-3 text-sm text-gray-600">
-                  <span className="w-10 shrink-0" />
-                  <span>
-                    Profit/(Loss) for the Period
-                    <span className="ml-2 text-[11px] italic text-gray-400">from Profit &amp; Loss</span>
-                  </span>
+              <div className="flex items-baseline justify-between border-b border-[#E8EDF5] px-5 py-2.5 hover:bg-[#F8FAFC]">
+                <span className="flex items-baseline gap-3 text-[15px] italic text-[#64748B]">
+                  <span className="w-10 shrink-0" />Profit/(Loss) for the Period (from Profit &amp; Loss)
                 </span>
-                <span className="font-mono text-sm tabular-nums ml-6 shrink-0 text-gray-800">{fmtAmt(data.retainedEarnings, "Cr")}</span>
+                <span className="ml-6 shrink-0 font-mono text-[15px] tabular-nums text-[#111827]">{fmtAmt(data.retainedEarnings, "cr")}</span>
               </div>
-              <SubtotalBar label="Total Equity" amount={data.totalEquity} normalSide="Cr" />
-              </div>
+              <SubtotalBar label="Total Equity" amount={data.totalEquity} normal="cr" />
+            </ManagementTableCard>
+          </div>
 
-              <div data-veda-metric="Total Equity & Liabilities" className="mt-auto shrink-0 flex items-baseline justify-between px-5 py-3 bg-gray-900">
-                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Total Equity &amp; Liabilities</span>
-                <span data-veda-metric-value className="font-mono text-base font-bold tabular-nums ml-6 text-white">{fmtAmt(grandTotalLiabEq, "Cr")}</span>
-              </div>
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div data-veda-metric="Total Assets" className="flex items-baseline justify-between rounded-xl bg-[#1E3A8A] px-5 py-3 shadow-sm">
+              <span className="text-xs font-bold uppercase tracking-widest text-blue-200">Total Assets</span>
+              <span data-veda-metric-value className="ml-6 font-mono text-base font-bold tabular-nums text-white">{fmtAmt(data.totalAssets, "dr")}</span>
+            </div>
+            <div data-veda-metric="Total Equity & Liabilities" className="flex items-baseline justify-between rounded-xl bg-[#1E3A8A] px-5 py-3 shadow-sm">
+              <span className="text-xs font-bold uppercase tracking-widest text-blue-200">Total Equity &amp; Liabilities</span>
+              <span data-veda-metric-value className="ml-6 font-mono text-base font-bold tabular-nums text-white">{fmtAmt(data.totalLiabilitiesAndEquity, "cr")}</span>
             </div>
           </div>
+
+          {!data.balanced && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">
+              {data.reconciliationWarning
+                || `Difference: ${fmtAmt(Math.abs(data.totalAssets - data.totalLiabilitiesAndEquity))} — check for unposted journal entries or missing account classifications.`}
+            </p>
+          )}
+          {data.balanced && data.reconciliationWarning && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">
+              {data.reconciliationWarning}
+            </p>
+          )}
         </>
       )}
     </div>

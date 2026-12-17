@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -5,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
-import { Edit, ArrowLeft, Printer, Ban, Lock } from "lucide-react";
+import { Edit, ArrowLeft, Eye, Ban, Lock } from "lucide-react";
 import { useState } from "react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
@@ -81,6 +82,8 @@ export default function DebitNoteView() {
 
   const regularItems = doc.items.filter((i: any) => i.type !== "section");
   const hasPartNo = regularItems.some((i: any) => i.partNumber && String(i.partNumber).trim());
+  const hasUom = regularItems.some((i: any) => i.uom && String(i.uom).trim());
+  const hasFoc = regularItems.some((i: any) => !!i.isFoc);
 
   return (
     <div className="max-w-7xl mx-auto pb-20 space-y-6 animate-in fade-in duration-300">
@@ -102,9 +105,9 @@ export default function DebitNoteView() {
         </div>
         <div className="flex gap-2 flex-wrap">
           <Button variant="outline" className="gap-2" onClick={() => setShowPreview(true)}>
-            <Printer className="h-4 w-4" />PDF Preview
+            <Eye className="h-4 w-4" />Preview
           </Button>
-          {(doc.status === "draft") && (
+          {doc.status !== "void" && (
             <Button variant="outline" className="gap-2" onClick={() => setLocation(`/debit-notes/${id}/edit`)}>
               <Edit className="h-4 w-4" />Edit
             </Button>
@@ -145,10 +148,14 @@ export default function DebitNoteView() {
           <CardHeader><CardTitle className="text-sm text-gray-600">Debit Note Details</CardTitle></CardHeader>
           <CardContent>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-              <dt className="text-gray-500">Issue Date</dt><dd className="font-medium">{fmtDate(doc.issueDate)}</dd>
-              {doc.refInvNumber && <><dt className="text-gray-500">Ref Invoice</dt><dd className="font-mono font-medium text-gray-900">{doc.refInvNumber}</dd></>}
+              <dt className="text-gray-500">Debit Note Date</dt><dd className="font-medium">{fmtDate(doc.issueDate)}</dd>
+              {(doc as any).vendorInvoiceDate && <><dt className="text-gray-500">Vendor Invoice Date</dt><dd className="font-medium">{fmtDate((doc as any).vendorInvoiceDate)}</dd></>}
+              {doc.refInvNumber && <><dt className="text-gray-500">Ref Vendor Invoice</dt><dd className="font-mono font-medium text-gray-900">{doc.refInvNumber}</dd></>}
               <dt className="text-gray-500">Currency</dt><dd className="font-medium">{doc.currency}</dd>
-              <dt className="text-gray-500">GST Rate</dt><dd className="font-medium">{Number(doc.taxRate).toFixed(1)}%</dd>
+              <dt className="text-gray-500">GST Treatment</dt>
+              <dd className="font-medium">
+                {Number(doc.taxRate) > 0 ? `Standard Rate (${Number(doc.taxRate).toFixed(1)}%)` : "Zero-Rated / Exempt"}
+              </dd>
               {doc.paymentTerms && <><dt className="text-gray-500">Payment Terms</dt><dd className="font-medium">{doc.paymentTerms}</dd></>}
               <dt className="text-gray-500">Created By</dt><dd className="font-medium">{doc.createdByUsername || "—"}</dd>
             </dl>
@@ -171,21 +178,24 @@ export default function DebitNoteView() {
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">#</th>
-                  {hasPartNo && <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">Part No.</th>}
+                  {hasPartNo && <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">Item / Part Number</th>}
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">Description</th>
                   <th className="text-right px-4 py-2.5 text-xs font-semibold text-gray-500">Qty</th>
+                  {hasUom && <th className="text-center px-4 py-2.5 text-xs font-semibold text-gray-500">UOM</th>}
                   <th className="text-right px-4 py-2.5 text-xs font-semibold text-gray-500">Unit Price</th>
                   <th className="text-right px-4 py-2.5 text-xs font-semibold text-gray-500">Disc %</th>
                   <th className="text-right px-4 py-2.5 text-xs font-semibold text-gray-500">Amount</th>
+                  {hasFoc && <th className="text-center px-4 py-2.5 text-xs font-semibold text-gray-500">FOC</th>}
                 </tr>
               </thead>
               <tbody>
                 {doc.items.map((item: any, idx: number) => {
+                  const colSpan = 5 + (hasPartNo ? 1 : 0) + (hasUom ? 1 : 0) + (hasFoc ? 1 : 0);
                   if (item.type === "section") {
                     return (
                       <tr key={idx} className="bg-gray-50 border-b border-gray-100">
-                        <td colSpan={hasPartNo ? 7 : 6} className="px-4 py-2 font-bold text-gray-700">
-                          {item.sectionLabel}
+                        <td colSpan={colSpan} className="px-4 py-2 font-bold text-gray-700">
+                          {stripHtml(item.sectionLabel || "")}
                         </td>
                       </tr>
                     );
@@ -198,9 +208,13 @@ export default function DebitNoteView() {
                       {hasPartNo && <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{item.partNumber || "—"}</td>}
                       <td className="px-4 py-2.5 text-gray-700">{stripHtml(item.description || "") || "—"}</td>
                       <td className="px-4 py-2.5 text-right font-mono text-gray-600">{item.qty}</td>
+                      {hasUom && <td className="px-4 py-2.5 text-center text-gray-600">{item.uom || "—"}</td>}
                       <td className="px-4 py-2.5 text-right font-mono text-gray-600">{new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2 }).format(Number(item.unitPrice))}</td>
                       <td className="px-4 py-2.5 text-right font-mono text-gray-500">{Number(item.discount) > 0 ? `${item.discount}%` : "—"}</td>
-                      <td className="px-4 py-2.5 text-right font-mono font-medium text-gray-800">{new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2 }).format(Number(item.amount))}</td>
+                      <td className={cn("px-4 py-2.5 text-right font-mono font-medium", item.isFoc ? "text-amber-600" : "text-gray-800")}>
+                        {new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2 }).format(Number(item.amount))}
+                      </td>
+                      {hasFoc && <td className="px-4 py-2.5 text-center text-xs text-gray-500">{item.isFoc ? "Yes" : "—"}</td>}
                     </tr>
                   );
                 })}
@@ -222,7 +236,7 @@ export default function DebitNoteView() {
                 <span>GST ({Number(doc.taxRate).toFixed(1)}%)</span><span className="font-mono">{fmt(doc.currency, doc.tax)}</span>
               </div>
               <div className="flex justify-between font-bold text-base border-t pt-2 text-gray-900">
-                <span>Credit Total</span><span className="font-mono">{fmt(doc.currency, doc.totalAmount)}</span>
+                <span>Debit Total</span><span className="font-mono">{fmt(doc.currency, doc.totalAmount)}</span>
               </div>
             </div>
           </div>
@@ -243,7 +257,7 @@ export default function DebitNoteView() {
           <div className="space-y-3 py-2">
             <p className="text-sm text-gray-600">Are you sure you want to void <strong>{doc.dnNumber}</strong>? This cannot be undone.</p>
             <div className="space-y-1.5">
-              <Label>Reason (optional)</Label>
+              <Label>Reason <OptionalMark /></Label>
               <Textarea value={voidReason} onChange={e => setVoidReason(e.target.value)} placeholder="Reason for voiding…" rows={3} />
             </div>
           </div>
@@ -273,7 +287,7 @@ export default function DebitNoteView() {
             currency: (doc as any).currency || "SGD",
             totalAmount: Number((doc as any).totalAmount) || 0,
           }}
-          onEdit={doc.status === "draft" ? () => setLocation(`/debit-notes/${id}/edit`) : undefined}
+          onEdit={doc.status !== "void" ? () => setLocation(`/debit-notes/${id}/edit`) : undefined}
           askMarkSentOnClose
           markSentUrl={`/api/debit-notes/${id}/mark-sent`}
           onEmailSent={async (recipients) => {

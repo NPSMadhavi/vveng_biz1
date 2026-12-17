@@ -9,14 +9,25 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/auth-context";
-import { Plus, Search, Eye, Pencil, Calendar, ChevronLeft, ChevronRight, MailCheck } from "lucide-react";
+import { Plus, Eye, Pencil, Calendar, ChevronLeft, ChevronRight, MailCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { useBulkPartyEmail } from "@/hooks/use-bulk-party-email";
 import { BulkEmailBar, BulkSelectHeader, BulkSelectCell, ListBulkEmailDialog, markDocsSent, fetchDocJson } from "@/components/bulk-email-bar";
 import { generateDebitNote_PDF } from "@/lib/pdf";
 import { formatCurrency as formatCurrencySafe } from "@/lib/currencies";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+
+const createButtonStyle = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+} as const;
 
 function fmt(amount: number, currency = "SGD") {
   return formatCurrencySafe(amount, currency);
@@ -155,49 +166,65 @@ export default function DebitNoteList() {
     void:      filtered.filter((n) => n.status === "void").length,
   }), [filtered]);
 
+  const filterPill = (active: boolean) =>
+    cn(
+      "inline-flex items-center gap-1 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+      active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+        : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+    );
+
+  const thClass = (isLast = false, extra = "") =>
+    cn(
+      "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+      isLast && "rounded-r-xl",
+      extra,
+    );
+
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB] flex items-center gap-2">
-            Debit Notes
-          </h1>
-        </div>
-        <Link href="/debit-notes/new">
-          <Button className="gap-2"><Plus className="h-4 w-4" />Create Debit Note</Button>
-        </Link>
-      </div>
+      <ManagementPageHeader
+        title="Debit Notes"
+        action={
+          <Link href="/debit-notes/new">
+            <Button
+              className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={createButtonStyle}
+            >
+              <Plus className="mr-2 h-4 w-4" /> Create Debit Note
+            </Button>
+          </Link>
+        }
+      />
 
       {/* Quarter filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
-          {(["all","q1","q2","q3","q4"] as FilterMode[]).map(m => (
-            <button key={m} onClick={() => setFilterMode(m)}
-              className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode===m?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-            >{m==="all"?(workingYear.active ? workingYear.label : "All Time"):m.toUpperCase()}</button>
-          ))}
-          <button onClick={() => setFilterMode("custom")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors flex items-center gap-1 ${filterMode==="custom"?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-          ><Calendar className="h-3.5 w-3.5"/>Custom</button>
-        </div>
-        {filterMode!=="all"&&filterMode!=="custom"&&(
-          <div className="flex items-center gap-1 border rounded-lg px-2 py-1.5 bg-background text-sm">
-            <button onClick={()=>setFilterYear(y=>y-1)} className="text-muted-foreground hover:text-foreground p-0.5"><ChevronLeft className="h-4 w-4"/></button>
-            <span className="font-medium w-12 text-center">{filterYear}</span>
-            <button onClick={()=>setFilterYear(y=>y+1)} disabled={filterYear>=currentYear} className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-30"><ChevronRight className="h-4 w-4"/></button>
+      <div className="flex flex-wrap items-center gap-2">
+        {(["all", "q1", "q2", "q3", "q4"] as FilterMode[]).map((m) => (
+          <button key={m} type="button" onClick={() => setFilterMode(m)} className={filterPill(filterMode === m)}>
+            {m === "all" ? (workingYear.active ? workingYear.label : "All Time") : m.toUpperCase()}
+          </button>
+        ))}
+        <button type="button" onClick={() => setFilterMode("custom")} className={filterPill(filterMode === "custom")}>
+          <Calendar className="h-3.5 w-3.5" /> Custom
+        </button>
+        {filterMode !== "all" && filterMode !== "custom" && (
+          <div className="flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-sm">
+            <button type="button" onClick={() => setFilterYear((y) => y - 1)} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A]"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="w-12 text-center font-semibold text-[#1E3A8A]">{filterYear}</span>
+            <button type="button" onClick={() => setFilterYear((y) => y + 1)} disabled={filterYear >= currentYear} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A] disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
           </div>
         )}
-        {filterMode==="custom"&&(
+        {filterMode === "custom" && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={customFrom} onChange={e=>setCustomFrom(e.target.value)} className="h-9 w-36 text-sm"/>
-            <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={customTo} onChange={e=>setCustomTo(e.target.value)} className="h-9 w-36 text-sm"/>
+            <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
+            <span className="text-sm text-[#64748B]">to</span>
+            <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
           </div>
         )}
-        {filterMode!=="all"&&(
-          <span className="text-xs text-muted-foreground ml-1">
-            {filteredByDate.length} note{filteredByDate.length!==1?"s":""}
-            {filterMode!=="custom"?` in ${filterMode.toUpperCase()} ${filterYear}`:""}
+        {filterMode !== "all" && (
+          <span className="ml-1 text-xs text-[#64748B]">
+            {filteredByDate.length} note{filteredByDate.length !== 1 ? "s" : ""}
+            {filterMode !== "custom" ? ` in ${filterMode.toUpperCase()} ${filterYear}` : ""}
           </span>
         )}
       </div>
@@ -289,110 +316,112 @@ export default function DebitNoteList() {
         partyNames={bulk.partyNames}
         onPartyChange={bulk.onPartyChange}
         selectedCount={bulk.selectedDocs.length}
+        partyCount={bulk.partyGroups.length}
+        selectedPartyName={bulk.partyGroups.length === 1 ? bulk.partyGroups[0].partyName : undefined}
+        selectedDocs={bulk.selectedDocs}
+        itemNoun="debit notes"
+        onClear={() => bulk.setSelectedIds(new Set())}
         onSend={() => bulk.setEmailOpen(true)}
       />
 
-      {isLoading && <div className="text-center py-16 text-gray-400 text-sm">Loading…</div>}
-
-      {!isLoading && (
-        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b-2 border-gray-200 bg-gray-50">
-                <BulkSelectHeader allSelected={allSelected} someSelected={someSelected} disabled={sendable.length === 0} onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)} label="Select all debit notes" />
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">DN Number</th>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Vendor</th>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Ref Invoice</th>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Date</th>
-                <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Amount</th>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Status</th>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Sent To</th>
-                <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="text-center py-16 text-gray-400">
-                    {search || filterMode !== "all" || bulk.partyFilter !== "all" ? "No debit notes match your filters." : "No debit notes yet. Create your first one."}
-                    {search && (
-                      <div className="mt-2">
-                        <Button variant="link" onClick={() => setSearch("")}><Search className="h-4 w-4 mr-1 inline" />Clear search</Button>
-                      </div>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        {isLoading ? (
+          <p className="py-16 text-center text-sm text-[#6B7280]">Loading…</p>
+        ) : filtered.length === 0 ? (
+          <ManagementEmptyState
+            title={search || filterMode !== "all" || bulk.partyFilter !== "all" ? "No debit notes match your filters." : "No debit notes yet. Create your first one."}
+            action={search ? <Button variant="link" onClick={() => setSearch("")}>Clear search</Button> : undefined}
+          />
+        ) : (
+          <ManagementTableContainer>
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-0 hover:bg-transparent">
+                  <BulkSelectHeader allSelected={allSelected} someSelected={someSelected} disabled={sendable.length === 0} onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)} label="Select all debit notes" />
+                  <th className={thClass()}>DN Number</th>
+                  <th className={thClass()}>Vendor</th>
+                  <th className={thClass()}>Ref Invoice</th>
+                  <th className={thClass()}>Date</th>
+                  <th className={thClass(false, "text-right")}>Amount</th>
+                  <th className={thClass()}>Status</th>
+                  <th className={thClass()}>Sent To</th>
+                  <th className={thClass(true, "text-right")}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedItems.map((note) => (
+                  <tr
+                    key={note.id}
+                    className={cn(
+                      "cursor-pointer border-b border-[#E8EDF5] hover:bg-[#F8FAFC]",
+                      note.status === "void" ? "opacity-60" : "",
                     )}
-                  </td>
-                </tr>
-              )}
-              {paginatedItems.map(note => (
-                <tr
-                  key={note.id}
-                  className={cn(
-                    "border-b border-gray-100 hover:bg-gray-50/50 transition-colors cursor-pointer",
-                    note.status === "void" ? "opacity-60" : "",
-                  )}
-                  onClick={() => setLocation(`/debit-notes/${note.id}/edit`)}
-                >
-                  <BulkSelectCell
-                    checked={bulk.selectedIds.has(note.id)}
-                    disabled={!bulk.isSendable(note)}
-                    onToggle={(checked) => bulk.toggleRow(note.id, checked)}
-                    label={`Select ${note.dnNumber}`}
-                  />
-                  <td className="px-4 py-3 font-mono font-semibold text-gray-800">{note.dnNumber}</td>
-                  <td className="px-4 py-3 text-gray-700">{note.customerName}</td>
-                  <td className="px-4 py-3 font-mono text-gray-500">{note.refInvNumber || "—"}</td>
-                  <td className="px-4 py-3 font-medium">{fmtDate(note.issueDate)}</td>
-                  <td className="px-4 py-3 text-right font-mono font-semibold text-gray-800">
-                    {note.currency} {new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2 }).format(note.totalAmount)}
-                  </td>
-                  <td className="px-4 py-3">{statusBadge(note.status)}</td>
-                  <td className="px-4 py-3"><SentToCell emailSentTo={note.emailSentTo} /></td>
-                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-end gap-1">
-                      <Link href={`/debit-notes/${note.id}`}>
-                        <Button size="icon" variant="ghost" className="h-8 w-8" title="View">
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                      </Link>
-                      <Link href={`/debit-notes/${note.id}/edit`}>
-                        <Button size="icon" variant="ghost" className="h-8 w-8" title="Edit">
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                      </Link>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-        </div>
-      )}
+                    onClick={() => setLocation(`/debit-notes/${note.id}`)}
+                  >
+                    <BulkSelectCell
+                      checked={bulk.selectedIds.has(note.id)}
+                      disabled={!bulk.isSendable(note)}
+                      onToggle={(checked) => bulk.toggleRow(note.id, checked)}
+                      label={`Select ${note.dnNumber}`}
+                    />
+                    <td className="px-4 py-3.5 font-mono font-semibold text-gray-800">{note.dnNumber}</td>
+                    <td className="px-4 py-3.5 text-gray-700">{note.customerName}</td>
+                    <td className="px-4 py-3.5 font-mono text-gray-500">{note.refInvNumber || "—"}</td>
+                    <td className="px-4 py-3.5 font-medium">{fmtDate(note.issueDate)}</td>
+                    <td className="px-4 py-3.5 text-right font-mono font-semibold text-gray-800">
+                      {note.currency} {new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2 }).format(note.totalAmount)}
+                    </td>
+                    <td className="px-4 py-3.5">{statusBadge(note.status)}</td>
+                    <td className="px-4 py-3.5"><SentToCell emailSentTo={note.emailSentTo} /></td>
+                    <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1">
+                        <Link href={`/debit-notes/${note.id}`}>
+                          <Button size="icon" variant="ghost" className="h-8 w-8" title="View">
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                        </Link>
+                        <Link href={`/debit-notes/${note.id}/edit`}>
+                          <Button size="icon" variant="ghost" className="h-8 w-8" title="Edit">
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ManagementTableContainer>
+        )}
+      </ManagementTableCard>
 
       <ListBulkEmailDialog
         open={bulk.emailOpen}
         onOpenChange={bulk.setEmailOpen}
         companyName={companyName}
-        partyName={bulk.partyFilter !== "all" ? bulk.partyFilter : (bulk.selectedDocs[0]?.customerName || "customer")}
-        contactName={bulk.selectedDocs.find(d => d.contactPerson)?.contactPerson || "Sir/Madam"}
-        email={bulk.selectedDocs.find(d => d.contactEmail)?.contactEmail || ""}
+        partyLabel="Vendor"
         docLabel="Debit Notes"
-        numbers={bulk.selectedDocs.map(d => d.dnNumber)}
-        generateAttachments={async () => {
-          const attachments: { filename: string; content: string }[] = [];
-          for (const doc of bulk.selectedDocs) {
-            const full = await fetchDocJson("debit-notes", doc.id).catch(() => doc);
-            const content = await generateDebitNote_PDF({ ...full, items: full.items || [] }, selectedCompany, { returnBase64: true });
-            if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.dnNumber}.`);
-            attachments.push({ filename: `${doc.dnNumber}.pdf`, content });
-          }
-          return attachments;
-        }}
-        onSuccess={async (recipients) => {
-          await markDocsSent("debit-notes", bulk.selectedDocs.map(d => d.id), recipients);
-          await qc.invalidateQueries({ queryKey: ["debit-notes"] });
-          bulk.setSelectedIds(new Set());
-        }}
+        partyGroups={bulk.partyGroups}
+        getGroupProps={(group) => ({
+          contactName: group.docs.find((d: any) => d.contactPerson)?.contactPerson || "Sir/Madam",
+          email: group.docs.find((d: any) => d.contactEmail)?.contactEmail || "",
+          numbers: group.docs.map((d: any) => d.dnNumber),
+          generateAttachments: async () => {
+            const attachments: { filename: string; content: string }[] = [];
+            for (const doc of group.docs) {
+              const full = await fetchDocJson("debit-notes", doc.id).catch(() => doc);
+              const content = await generateDebitNote_PDF({ ...full, items: full.items || [] }, selectedCompany, { returnBase64: true });
+              if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.dnNumber}.`);
+              attachments.push({ filename: `${doc.dnNumber}.pdf`, content });
+            }
+            return attachments;
+          },
+          onSuccess: async (recipients) => {
+            await markDocsSent("debit-notes", group.docs.map((d: any) => d.id), recipients);
+            await qc.invalidateQueries({ queryKey: ["debit-notes"] });
+          },
+        })}
+        onAllDone={() => bulk.setSelectedIds(new Set())}
       />
     </div>
   );

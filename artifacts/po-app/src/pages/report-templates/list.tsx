@@ -3,8 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -28,6 +27,32 @@ import {
 import type { ReportTemplate } from "@/lib/report-designer/types";
 import { mergeReportTypeOptions } from "@/lib/report-designer/document-types";
 import { Copy, Eye, FileText, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventorySelectTriggerClass,
+  inventoryThClass,
+  inventoryTrClass,
+} from "@/pages/inventory/inventory-page-ui";
+
+const rtFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+const rtModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
+const rtCancelBtnClass =
+  "h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[17px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
 
 function statusBadge(tpl: ReportTemplate) {
   if (tpl.isSystemTemplate) return <Badge variant="outline">SYSTEM DEFAULT</Badge>;
@@ -71,7 +96,10 @@ export default function ReportTemplateList() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["report-templates"] });
 
   const handleCreate = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      toast({ title: "Name required", description: "Enter a template name.", variant: "destructive" });
+      return;
+    }
     setCreating(true);
     try {
       const created = await createReportTemplate({
@@ -118,7 +146,10 @@ export default function ReportTemplateList() {
 
   const handleSetAs = async () => {
     const chosen = rows.find((t) => String(t.id) === setAsTemplateId);
-    if (!chosen) return;
+    if (!chosen) {
+      toast({ title: "Select a template", description: "Choose which template to apply.", variant: "destructive" });
+      return;
+    }
     setSettingAs(true);
     try {
       if (chosen.isSystemTemplate) {
@@ -166,107 +197,128 @@ export default function ReportTemplateList() {
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Report Templates</h1>
-        </div>
-        {canCreate && (
-          <Button className="gap-2" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />Create Template
-          </Button>
-        )}
-      </div>
+    <div className="space-y-6 animate-in fade-in duration-300 pb-8">
+      <ManagementPageHeader
+        title="Report Templates"
+        action={
+          canCreate ? (
+            <Button
+              className={cn("gap-2", inventoryCreateButtonClass)}
+              style={inventoryCreateButtonStyle}
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="h-4 w-4" />Create Template
+            </Button>
+          ) : undefined
+        }
+      />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <FileText className="h-4 w-4" /> Document templates
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">Template Name</th>
-                    <th className="py-2 pr-3 font-medium">Report Type</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
-                    <th className="py-2 font-medium text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((tpl) => (
-                    <tr key={tpl.id} className="border-b last:border-0 hover:bg-muted/30">
-                      <td className="py-3 pr-3 font-medium">{tpl.name}</td>
-                      <td className="py-3 pr-3">{tpl.reportTypeName || "—"}</td>
-                      <td className="py-3 pr-3">{statusBadge(tpl)}</td>
-                      <td className="py-3 text-right">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => setLocation(`/report-templates/${tpl.id}/edit?mode=view`)}>
-                              <Eye className="h-4 w-4 mr-2" />View
+      <ManagementTableCard>
+        <div className="flex items-center gap-2 border-b border-[#E8EDF5] px-5 py-3">
+          <FileText className="h-4 w-4 text-[#2B7BE8]" />
+          <p className="text-sm font-semibold text-[#0F172A]">Document templates</p>
+        </div>
+        {isLoading ? (
+          <div className="space-y-2 p-4"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-0">
+                  <th className={cn(inventoryThClass, "rounded-l-xl")}>Template Name</th>
+                  <th className={inventoryThClass}>Report Type</th>
+                  <th className={inventoryThClass}>Status</th>
+                  <th className={cn(inventoryThClass, "rounded-r-xl text-right")}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((tpl) => (
+                  <tr key={tpl.id} className={inventoryTrClass}>
+                    <td className="px-4 py-3.5 font-medium text-[#111827]">{tpl.name}</td>
+                    <td className="px-4 py-3.5 text-[#475569]">{tpl.reportTypeName || "—"}</td>
+                    <td className="px-4 py-3.5">{statusBadge(tpl)}</td>
+                    <td className="px-4 py-3.5 text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => setLocation(`/report-templates/${tpl.id}/edit?mode=view`)}>
+                            <Eye className="h-4 w-4 mr-2" />View
+                          </DropdownMenuItem>
+                          {canEdit && (
+                            <DropdownMenuItem onClick={() => setLocation(`/report-templates/${tpl.id}/edit`)}>
+                              <Pencil className="h-4 w-4 mr-2" />Edit
                             </DropdownMenuItem>
-                            {canEdit && (
-                              <DropdownMenuItem onClick={() => setLocation(`/report-templates/${tpl.id}/edit`)}>
-                                <Pencil className="h-4 w-4 mr-2" />Edit
-                              </DropdownMenuItem>
-                            )}
-                            {canCreate && (
-                              <DropdownMenuItem onClick={() => handleDuplicate(tpl)}>
-                                <Copy className="h-4 w-4 mr-2" />Duplicate
-                              </DropdownMenuItem>
-                            )}
-                            {canEdit && (
-                              <DropdownMenuItem onClick={() => openSetAs(tpl)}>
-                                <Star className="h-4 w-4 mr-2" />Set As
-                              </DropdownMenuItem>
-                            )}
-                            {canDelete && !tpl.isSystemTemplate && (
-                              <DropdownMenuItem className="text-red-600" onClick={() => setDeleteId(tpl.id)}>
-                                <Trash2 className="h-4 w-4 mr-2" />Delete
-                              </DropdownMenuItem>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </td>
-                    </tr>
-                  ))}
-                  {rows.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="py-10 text-center text-muted-foreground">No templates yet.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                          )}
+                          {canCreate && (
+                            <DropdownMenuItem onClick={() => handleDuplicate(tpl)}>
+                              <Copy className="h-4 w-4 mr-2" />Duplicate
+                            </DropdownMenuItem>
+                          )}
+                          {canEdit && (
+                            <DropdownMenuItem onClick={() => openSetAs(tpl)}>
+                              <Star className="h-4 w-4 mr-2" />Set As
+                            </DropdownMenuItem>
+                          )}
+                          {canDelete && !tpl.isSystemTemplate && (
+                            <DropdownMenuItem className="text-red-600" onClick={() => setDeleteId(tpl.id)}>
+                              <Trash2 className="h-4 w-4 mr-2" />Delete
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-12 text-center text-[#6B7280]">No templates yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ManagementTableCard>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-2xl sm:max-w-2xl max-h-[min(90vh,720px)] flex flex-col overflow-hidden">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>Create Template</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground shrink-0">
-            The default {selectedType?.name || "document"} layout will load automatically. You will not start from a blank canvas.
-          </p>
-          <div className="space-y-3 min-h-0 overflow-y-auto pr-1">
-            <div>
-              <Label>Template Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`Modern ${selectedType?.name || "Invoice"}`} />
+        <DialogContent className={cn(rtModalShellClass, "w-[calc(100vw-2rem)] max-w-2xl sm:max-w-2xl")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <div
+              className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+              aria-hidden
+            />
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <FileText className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Create Template
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    The default {selectedType?.name || "document"} layout will load automatically. You will not start from a blank canvas.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+          <div className="space-y-4 px-6 py-5">
+            <div className="space-y-1.5">
+              <Label className={rtFieldLabelClass}>Template Name</Label>
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={`Modern ${selectedType?.name || "Invoice"}`}
+                className={inventoryFieldClass}
+              />
             </div>
-            <div>
-              <Label>Report Type</Label>
+            <div className="space-y-1.5">
+              <Label className={rtFieldLabelClass}>Report Type</Label>
               <Select value={reportType} onValueChange={setReportType}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger className={inventorySelectTriggerClass}><SelectValue /></SelectTrigger>
                 <SelectContent className="max-h-[11rem]">
                   <SelectGroup>
                     <SelectLabel>Sales</SelectLabel>
@@ -284,20 +336,20 @@ export default function ReportTemplateList() {
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Page Size</Label>
+              <div className="space-y-1.5">
+                <Label className={rtFieldLabelClass}>Page Size</Label>
                 <Select value={pageSize} onValueChange={(v) => setPageSize(v as any)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger className={inventorySelectTriggerClass}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="A4">A4</SelectItem>
                     <SelectItem value="Letter">Letter</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-              <div>
-                <Label>Orientation</Label>
+              <div className="space-y-1.5">
+                <Label className={rtFieldLabelClass}>Orientation</Label>
                 <Select value={orientation} onValueChange={(v) => setOrientation(v as any)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger className={inventorySelectTriggerClass}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="portrait">Portrait</SelectItem>
                     <SelectItem value="landscape">Landscape</SelectItem>
@@ -306,9 +358,14 @@ export default function ReportTemplateList() {
               </div>
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button disabled={!name.trim() || creating} onClick={handleCreate}>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <Button variant="outline" onClick={() => setCreateOpen(false)} className={rtCancelBtnClass}>Cancel</Button>
+            <Button
+              disabled={creating}
+              onClick={handleCreate}
+              className={cn(inventoryCreateButtonClass, "px-5")}
+              style={inventoryCreateButtonStyle}
+            >
               {creating ? "Creating…" : "Open Designer"}
             </Button>
           </DialogFooter>
@@ -316,17 +373,28 @@ export default function ReportTemplateList() {
       </Dialog>
 
       <Dialog open={setAsFor != null} onOpenChange={(open) => { if (!open) setSetAsFor(null); }}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-lg sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Set As</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Choose which {setAsFor?.reportTypeName || "document"} template to use when generating PDFs.
-          </p>
-          <div className="space-y-2">
-            <Label>Template</Label>
+        <DialogContent className={cn(rtModalShellClass, "w-[calc(100vw-2rem)] max-w-lg sm:max-w-lg")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Star className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Set As
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Choose which {setAsFor?.reportTypeName || "document"} template to use when generating PDFs.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+          <div className="space-y-1.5 px-6 py-5">
+            <Label className={rtFieldLabelClass}>Template</Label>
             <Select value={setAsTemplateId} onValueChange={setSetAsTemplateId}>
-              <SelectTrigger><SelectValue placeholder="Select a template" /></SelectTrigger>
+              <SelectTrigger className={inventorySelectTriggerClass}><SelectValue placeholder="Select a template" /></SelectTrigger>
               <SelectContent className="max-h-[11rem]">
                 <SelectGroup>
                   <SelectLabel>System default</SelectLabel>
@@ -349,9 +417,14 @@ export default function ReportTemplateList() {
               </SelectContent>
             </Select>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSetAsFor(null)}>Cancel</Button>
-            <Button disabled={!setAsTemplateId || settingAs} onClick={handleSetAs}>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <Button variant="outline" onClick={() => setSetAsFor(null)} className={rtCancelBtnClass}>Cancel</Button>
+            <Button
+              disabled={settingAs}
+              onClick={handleSetAs}
+              className={cn(inventoryCreateButtonClass, "px-5")}
+              style={inventoryCreateButtonStyle}
+            >
               {settingAs ? "Saving…" : "Apply"}
             </Button>
           </DialogFooter>

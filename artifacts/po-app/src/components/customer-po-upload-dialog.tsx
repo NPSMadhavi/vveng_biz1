@@ -204,7 +204,7 @@ export function CustomerPoUploadDialog({ open, onOpenChange, onApply }: Customer
                   onChange={(v) => setExtracted((p) => (p ? { ...p, customerName: v } : p))}
                 />
                 <HeaderField
-                  label="PO Reference"
+                  label="Customer PO Reference"
                   value={extracted.poRefNo || ""}
                   onChange={(v) => setExtracted((p) => (p ? { ...p, poRefNo: v } : p))}
                 />

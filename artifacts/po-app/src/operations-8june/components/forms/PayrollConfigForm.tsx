@@ -1,9 +1,10 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Form,
   FormControl,
@@ -28,6 +29,7 @@ import {
   Calculator,
   Check,
   ChevronDown,
+  ChevronRight,
   DollarSign,
   Pencil,
   Plus,
@@ -55,10 +57,6 @@ import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { calculateSyncBridgePayrollPreview, CPF_WAGE_CEILING } from "@/operations-8june/lib/payroll-utils";
 import { listEmployeePayrollMonths, recordPayrollMonthYear } from "@/operations-8june/lib/payroll-batch-utils";
-import {
-  payrollCancelButtonClass,
-  payrollPrimaryButtonClass,
-} from "@/operations-8june/lib/payroll-ui";
 import {
   deploymentEmployees,
   loadDeployments,
@@ -269,8 +267,8 @@ function formatRatePercent(rate: number): string {
   return `${rate}%`;
 }
 
-const formLabelClass = "text-sm font-medium text-[#111827]";
-const payheadLabelClass = "text-base font-medium text-[#111827]";
+const formLabelClass = "text-[17px] font-semibold text-[#334155]";
+const payheadLabelClass = "text-[17px] font-semibold text-[#334155]";
 const readOnlyInputClass = "bg-[#F8FAFC] text-[#111827]";
 
 type Payhead = { id: string; label: string };
@@ -686,6 +684,30 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
   const [deductionStore, setDeductionStore] = useState<PayheadStore>(() => loadPayheadStore("deduction"));
   const [customEarningAmounts, setCustomEarningAmounts] = useState<Record<string, number | undefined>>({});
   const [customDeductionAmounts, setCustomDeductionAmounts] = useState<Record<string, number | undefined>>({});
+  const [selectedBulkEmployeeIds, setSelectedBulkEmployeeIds] = useState<number[]>([]);
+  const [savedBulkEmployeeIds, setSavedBulkEmployeeIds] = useState<number[]>([]);
+  const [expandedBulkEmployeeIds, setExpandedBulkEmployeeIds] = useState<number[]>([]);
+  const [bulkPayheadDrafts, setBulkPayheadDrafts] = useState<
+    Record<
+      number,
+      {
+        baseSalary?: number;
+        overtimeRate?: number;
+        hourlyRate?: number;
+        payrollPeriod?: "monthly" | "bi_weekly" | "weekly";
+        workingDays?: number;
+        allowanceTransport?: number;
+        allowanceMeal?: number;
+        allowancePhone?: number;
+        allowanceOthers?: number;
+        deductionMedical?: number;
+        deductionAdvance?: number;
+        deductionOthers?: number;
+        customEarnings: Record<string, number | undefined>;
+        customDeductions: Record<string, number | undefined>;
+      }
+    >
+  >({});
   const [payheadDialog, setPayheadDialog] = useState<{
     kind: PayheadKind;
     mode: "create" | "edit";
@@ -712,6 +734,142 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
   const { data: payrollRecords = [] } = useQuery<any[]>({
     queryKey: ["/api/payroll/records"],
   });
+
+  useEffect(() => {
+    if (!isAllEmployees) {
+      setSelectedBulkEmployeeIds([]);
+      setSavedBulkEmployeeIds([]);
+      setExpandedBulkEmployeeIds([]);
+      setBulkPayheadDrafts({});
+      return;
+    }
+    // Placeholder so zod baseSalary validation passes; real amounts come from each employee draft.
+    const current = Number(form.getValues("baseSalary"));
+    if (!current || current < 1) {
+      form.setValue("baseSalary", 1, { shouldValidate: false });
+    }
+  }, [isAllEmployees, form]);
+
+  const buildBulkDraftForEmployee = (employee: any) => {
+    const values = form.getValues();
+    const monthDays =
+      selectedPayrollMonth != null ? getDaysInMonth(selectedPayrollMonth, selectedPayrollYear) : undefined;
+    return {
+      baseSalary: Number(employee.salary) || Number(values.baseSalary) || undefined,
+      overtimeRate: values.overtimeRate,
+      hourlyRate: values.hourlyRate,
+      payrollPeriod: (values.payrollPeriod as "monthly" | "bi_weekly" | "weekly") || "monthly",
+      workingDays: values.workingDays ?? monthDays,
+      allowanceTransport: values.allowanceTransport,
+      allowanceMeal: values.allowanceMeal,
+      allowancePhone: values.allowancePhone,
+      allowanceOthers: values.allowanceOthers,
+      deductionMedical: values.deductionMedical,
+      deductionAdvance: values.deductionAdvance,
+      deductionOthers: values.deductionOthers,
+      customEarnings: { ...customEarningAmounts },
+      customDeductions: { ...customDeductionAmounts },
+    };
+  };
+
+  const toggleBulkEmployee = (id: number, checked: boolean) => {
+    setSelectedBulkEmployeeIds((prev) =>
+      checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id),
+    );
+    if (checked) {
+      const employee = activeEmployees.find((item) => Number(item.id) === id);
+      setBulkPayheadDrafts((prev) => ({
+        ...prev,
+        [id]: prev[id] || buildBulkDraftForEmployee(employee),
+      }));
+      setExpandedBulkEmployeeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    } else {
+      setSavedBulkEmployeeIds((prev) => prev.filter((item) => item !== id));
+      setExpandedBulkEmployeeIds((prev) => prev.filter((item) => item !== id));
+    }
+  };
+
+  const toggleBulkEmployeeExpand = (id: number) => {
+    setExpandedBulkEmployeeIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      return [...prev, id];
+    });
+    setSelectedBulkEmployeeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setBulkPayheadDrafts((prev) => {
+      if (prev[id]) return prev;
+      const employee = activeEmployees.find((item) => Number(item.id) === id);
+      return { ...prev, [id]: buildBulkDraftForEmployee(employee) };
+    });
+  };
+
+  const bulkEmployeeIdsToCreate = useMemo(
+    () => Array.from(new Set([...selectedBulkEmployeeIds, ...savedBulkEmployeeIds].map(Number))),
+    [selectedBulkEmployeeIds, savedBulkEmployeeIds],
+  );
+
+  const markBulkDraftDirty = (id: number) => {
+    setSavedBulkEmployeeIds((prev) => prev.filter((item) => item !== id));
+  };
+
+  const updateBulkDraft = (
+    id: number,
+    key:
+      | "baseSalary"
+      | "overtimeRate"
+      | "hourlyRate"
+      | "workingDays"
+      | "allowanceTransport"
+      | "allowanceMeal"
+      | "allowancePhone"
+      | "allowanceOthers"
+      | "deductionMedical"
+      | "deductionAdvance"
+      | "deductionOthers",
+    value: number | undefined,
+  ) => {
+    markBulkDraftDirty(id);
+    setBulkPayheadDrafts((prev) => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || buildBulkDraftForEmployee(activeEmployees.find((e) => Number(e.id) === id))),
+        [key]: value,
+      },
+    }));
+  };
+
+  const updateBulkPeriod = (id: number, value: "monthly" | "bi_weekly" | "weekly") => {
+    markBulkDraftDirty(id);
+    setBulkPayheadDrafts((prev) => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || buildBulkDraftForEmployee(activeEmployees.find((e) => Number(e.id) === id))),
+        payrollPeriod: value,
+      },
+    }));
+  };
+
+  const updateBulkCustomAmount = (
+    id: number,
+    kind: "customEarnings" | "customDeductions",
+    fieldId: string,
+    value: number | undefined,
+  ) => {
+    markBulkDraftDirty(id);
+    setBulkPayheadDrafts((prev) => {
+      const current =
+        prev[id] || buildBulkDraftForEmployee(activeEmployees.find((e) => Number(e.id) === id));
+      return {
+        ...prev,
+        [id]: {
+          ...current,
+          [kind]: {
+            ...current[kind],
+            [fieldId]: value,
+          },
+        },
+      };
+    });
+  };
 
   const { data: customers = [] } = useQuery<any[]>({
     queryKey: ["/api/customers"],
@@ -794,10 +952,67 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
   };
 
   const [selectedPayrollYear, setSelectedPayrollYear] = useState<number>(new Date().getFullYear());
+
+  const pendingBulkEmployees = useMemo(() => {
+    if (!isAllEmployees || selectedPayrollMonth == null) return [];
+    return activeEmployees.filter((employee) => {
+      if (!employee.dateOfBirth) return false;
+      if (calculateAge(new Date(employee.dateOfBirth)) < 16) return false;
+      const months = listEmployeePayrollMonths(payrollRecords, Number(employee.id));
+      return !months.some(
+        (row) => row.year === selectedPayrollYear && row.month === selectedPayrollMonth,
+      );
+    });
+  }, [
+    isAllEmployees,
+    selectedPayrollMonth,
+    selectedPayrollYear,
+    activeEmployees,
+    payrollRecords,
+  ]);
+
+  useEffect(() => {
+    if (!isAllEmployees) return;
+    setSelectedBulkEmployeeIds([]);
+    setSavedBulkEmployeeIds([]);
+    setExpandedBulkEmployeeIds([]);
+    setBulkPayheadDrafts({});
+  }, [isAllEmployees, selectedPayrollMonth, selectedPayrollYear]);
+
   const savedMonths = useMemo(
-    () => listEmployeePayrollMonths(payrollRecords, Number(selectedEmployeeId) || 0),
-    [payrollRecords, selectedEmployeeId],
+    () =>
+      isAllEmployees
+        ? []
+        : listEmployeePayrollMonths(payrollRecords, Number(selectedEmployeeId) || 0),
+    [payrollRecords, selectedEmployeeId, isAllEmployees],
   );
+
+  /** Months already created — for All Employees, only when every eligible employee has that month. */
+  const completedMonthKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (isAllEmployees) {
+      const eligible = activeEmployees.filter((employee) => {
+        if (!employee.dateOfBirth) return false;
+        return calculateAge(new Date(employee.dateOfBirth)) >= 16;
+      });
+      if (eligible.length === 0) return keys;
+      const counts = new Map<string, number>();
+      for (const employee of eligible) {
+        for (const row of listEmployeePayrollMonths(payrollRecords, Number(employee.id))) {
+          const key = `${row.year}-${row.month}`;
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+      }
+      for (const [key, count] of counts) {
+        if (count >= eligible.length) keys.add(key);
+      }
+      return keys;
+    }
+    for (const row of savedMonths) {
+      keys.add(`${row.year}-${row.month}`);
+    }
+    return keys;
+  }, [isAllEmployees, activeEmployees, payrollRecords, savedMonths]);
   const timesheetCustomers = useMemo((): CustomerHoursRow[] => {
     if (!selectedEmployee || isAllEmployees || selectedPayrollMonth == null) return [];
     return consolidateEmployeeMonthTimesheets({
@@ -1258,10 +1473,17 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
       };
 
       if (creatingForEveryone) {
+        const selectedIds = new Set(
+          [...selectedBulkEmployeeIds, ...savedBulkEmployeeIds].map(Number),
+        );
+        if (selectedIds.size === 0) {
+          throw new Error("Select at least one employee to create payroll.");
+        }
         const customerEmployeeIds = selectedCustomer
           ? (deploymentLinks.customerToEmployees.get(String(selectedCustomer.id)) || new Set<number>())
           : null;
         const targets = activeEmployees.filter((employee) => {
+          if (!selectedIds.has(Number(employee.id))) return false;
           if (customerEmployeeIds && !customerEmployeeIds.has(Number(employee.id))) return false;
           if (!employee.dateOfBirth) return false;
           return calculateAge(new Date(employee.dateOfBirth)) >= 16;
@@ -1282,11 +1504,29 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
         }
         const created = [];
         for (const employee of pendingTargets) {
+          const empId = Number(employee.id);
+          const draft = bulkPayheadDrafts[empId] || buildBulkDraftForEmployee(employee);
+          const employeeExtraAllowances: Record<string, number> = {};
+          const employeeExtraDeductions: Record<string, number> = {};
+          for (const item of earningCatalog) {
+            if (!RESERVED_EARNING_IDS.has(item.id) || SEPARATE_EARNING_IDS.has(item.id)) {
+              employeeExtraAllowances[item.id] = Number(draft.customEarnings?.[item.id]) || 0;
+            }
+          }
+          for (const item of deductionCatalog) {
+            if (!RESERVED_DEDUCTION_IDS.has(item.id)) {
+              employeeExtraDeductions[item.id] = Number(draft.customDeductions?.[item.id]) || 0;
+            }
+          }
           const dob = new Date(employee.dateOfBirth);
           const age = calculateAge(dob);
           const citizenship = mapNationalityToCitizenship(employee.nationality);
           const employeeHourly = String(employee.workType || "") === "hourly";
-          const employeeBasic = parseFloat(employee.salary || "0") || Number(data.baseSalary) || 0;
+          const employeeBasic =
+            Number(draft.baseSalary) ||
+            parseFloat(employee.salary || "0") ||
+            Number(data.baseSalary) ||
+            0;
           const employeeRate = employeeHourly ? Number(employee.perHourCharge) || 0 : 0;
           const employeeDays = employeeHourly && selectedPayrollMonth != null
             ? countWeekdays(selectedPayrollYear, selectedPayrollMonth)
@@ -1301,24 +1541,31 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
             ...buildPayrollConfigPayload(
               {
                 ...data,
-                employeeId: Number(employee.id),
+                employeeId: empId,
                 age,
                 dateOfBirth: toDateInputValue(dob),
                 citizenshipStatus: citizenship,
-                ...(employeeHourly
-                  ? {
-                      baseSalary: employeeNormalPay > 0 ? employeeNormalPay : employeeBasic,
-                      overtimeRate: undefined,
-                      hourlyRate: undefined,
-                    }
-                  : {}),
+                payrollPeriod: draft.payrollPeriod || data.payrollPeriod || "monthly",
+                workingDays: draft.workingDays ?? data.workingDays,
+                baseSalary: employeeHourly
+                  ? (employeeNormalPay > 0 ? employeeNormalPay : employeeBasic)
+                  : employeeBasic,
+                overtimeRate: employeeHourly ? undefined : draft.overtimeRate,
+                hourlyRate: employeeHourly ? undefined : draft.hourlyRate,
+                allowanceTransport: draft.allowanceTransport,
+                allowanceMeal: draft.allowanceMeal,
+                allowancePhone: draft.allowancePhone,
+                allowanceOthers: draft.allowanceOthers,
+                deductionMedical: draft.deductionMedical,
+                deductionAdvance: draft.deductionAdvance,
+                deductionOthers: draft.deductionOthers,
               },
               employee,
               citizenship,
               age,
               monthDays,
-              extraAllowances,
-              extraDeductions,
+              employeeExtraAllowances,
+              employeeExtraDeductions,
               earningIds,
               deductionIds,
             ),
@@ -1384,11 +1631,19 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
       setMonthError("Month is required");
       return;
     }
+    if (isAllEmployees && bulkEmployeeIdsToCreate.length === 0) {
+      toast({
+        title: "Select employees",
+        description: "Check at least one employee (or Save for an employee) to create payroll.",
+        variant: "destructive",
+      });
+      return;
+    }
     const monthAlreadyCreated = savedMonths.some(
       (row) => row.year === selectedPayrollYear && row.month === selectedPayrollMonth,
     );
     // Create Payroll: once a month is saved, only Edit is allowed.
-    if (!editData?.id && monthAlreadyCreated) {
+    if (!editData?.id && !isAllEmployees && monthAlreadyCreated) {
       setMonthError("Already month completed");
       toast({
         title: "Already month completed",
@@ -1399,6 +1654,36 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
     }
     setMonthError("");
     savePayrollConfigMutation.mutate(data);
+  };
+
+  const selectAllBulkEmployees = () => {
+    const ids = pendingBulkEmployees.map((employee) => Number(employee.id));
+    setSelectedBulkEmployeeIds(ids);
+    setBulkPayheadDrafts((prev) => {
+      const next = { ...prev };
+      for (const employee of pendingBulkEmployees) {
+        const id = Number(employee.id);
+        if (!next[id]) next[id] = buildBulkDraftForEmployee(employee);
+      }
+      return next;
+    });
+  };
+
+  const clearBulkEmployees = () => {
+    setSelectedBulkEmployeeIds([]);
+    setSavedBulkEmployeeIds([]);
+    setExpandedBulkEmployeeIds([]);
+  };
+
+  const saveOneBulkEmployee = (employeeId: number) => {
+    const employee = activeEmployees.find((item) => Number(item.id) === employeeId);
+    if (!employee) return;
+    const draft = bulkPayheadDrafts[employeeId] || buildBulkDraftForEmployee(employee);
+    setBulkPayheadDrafts((prev) => ({ ...prev, [employeeId]: draft }));
+    setSelectedBulkEmployeeIds((prev) => (prev.includes(employeeId) ? prev : [...prev, employeeId]));
+    setSavedBulkEmployeeIds((prev) => (prev.includes(employeeId) ? prev : [...prev, employeeId]));
+    setExpandedBulkEmployeeIds((prev) => prev.filter((item) => item !== employeeId));
+    toast({ title: "Saved" });
   };
 
   const commitPayheadStore = (kind: PayheadKind, next: PayheadStore) => {
@@ -1572,7 +1857,8 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                       <div className="grid grid-cols-3 gap-2">
                         {payrollMonthChoices.map((month) => {
                           const selected = selectedPayrollMonth === month.month && selectedPayrollYear === month.year;
-                          const done = savedMonths.some((row) => row.year === month.year && row.month === month.month);
+                          const done = completedMonthKeys.has(`${month.year}-${month.month}`);
+                          const locked = done && !isEditMode;
                           return (
                             <button
                               key={`${month.year}-${month.month}`}
@@ -1580,17 +1866,27 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                               role="option"
                               value={month.label}
                               aria-selected={selected}
-                              aria-disabled={!month.enabled}
-                              disabled={!month.enabled}
+                              aria-disabled={!month.enabled || locked}
+                              disabled={!month.enabled || locked}
                               className={cn(
                                 "relative rounded-md border px-2 py-2 text-center text-xs text-[#111827]",
-                                month.enabled
-                                  ? "border-[#BFDBFE] bg-white hover:bg-[#EFF6FF]"
-                                  : "cursor-not-allowed border-[#E5E7EB] bg-[#F3F4F6] text-[#9CA3AF]",
-                                selected && "border-[#2563EB] bg-[#EFF6FF] font-medium text-[#1D4ED8]",
+                                !month.enabled &&
+                                  "cursor-not-allowed border-[#E5E7EB] bg-[#F3F4F6] text-[#9CA3AF]",
+                                month.enabled &&
+                                  !done &&
+                                  "border-[#BFDBFE] bg-white hover:bg-[#EFF6FF]",
+                                month.enabled &&
+                                  done &&
+                                  "cursor-not-allowed border-[#86EFAC] bg-[#DCFCE7] font-medium text-[#166534]",
+                                selected &&
+                                  !done &&
+                                  "border-[#2563EB] bg-[#EFF6FF] font-medium text-[#1D4ED8]",
+                                selected &&
+                                  done &&
+                                  "border-[#16A34A] bg-[#BBF7D0] font-medium text-[#166534]",
                               )}
                               onClick={() => {
-                                if (!month.enabled) return;
+                                if (!month.enabled || locked) return;
                                 applyMonthSelection(month.month, month.year);
                               }}
                             >
@@ -1607,6 +1903,264 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                   {monthError ? <p className="text-sm font-medium text-destructive">{monthError}</p> : null}
                 </FormItem>
               </div>
+
+              {isAllEmployees && selectedPayrollMonth != null && (
+                <div className="space-y-3 rounded-xl border border-[#BFDBFE] bg-[#F8FBFF] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#0F172A]">
+                        Employees ({pendingBulkEmployees.length})
+                      </p>
+                      <p className="text-xs text-[#64748B]">
+                        Check employees and enter allowances if needed. Bottom Save creates payroll for checked/saved employees even if some have no allowances.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-lg border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8]"
+                        onClick={selectAllBulkEmployees}
+                        disabled={pendingBulkEmployees.length === 0}
+                      >
+                        Select all
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-lg border-[#E2E8F0] text-xs font-semibold text-[#64748B]"
+                        onClick={clearBulkEmployees}
+                        disabled={selectedBulkEmployeeIds.length === 0}
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
+                    {pendingBulkEmployees.length === 0 ? (
+                      <p className="py-6 text-center text-sm text-[#94A3B8]">
+                        No pending employees for this month.
+                      </p>
+                    ) : (
+                      pendingBulkEmployees.map((employee) => {
+                        const id = Number(employee.id);
+                        const isSaved = savedBulkEmployeeIds.includes(id);
+                        const checked = selectedBulkEmployeeIds.includes(id) || isSaved;
+                        const open = expandedBulkEmployeeIds.includes(id);
+                        const draft = bulkPayheadDrafts[id] || buildBulkDraftForEmployee(employee);
+                        return (
+                          <div
+                            key={id}
+                            className={cn(
+                              "rounded-xl border bg-white",
+                              isSaved ? "border-[#86EFAC]" : "border-[#E2E8F0]",
+                            )}
+                          >
+                            <div className="flex items-start gap-3 px-3 py-2.5">
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={(next) => toggleBulkEmployee(id, Boolean(next))}
+                                className="mt-1"
+                              />
+                              <button
+                                type="button"
+                                className="min-w-0 flex-1 text-left"
+                                onClick={() => toggleBulkEmployeeExpand(id)}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  {open ? (
+                                    <ChevronDown className="h-3.5 w-3.5 text-[#2563EB]" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5 text-[#94A3B8]" />
+                                  )}
+                                  <span className="truncate text-sm font-semibold text-[#0F172A]">
+                                    {employee.name}
+                                  </span>
+                                  <span className="truncate text-xs text-[#94A3B8]">
+                                    ({employee.employeeId || id})
+                                  </span>
+                                  {isSaved ? (
+                                    <span className="rounded-md bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#15803D]">
+                                      Saved
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-0.5 text-xs text-[#64748B]">
+                                  {employee.department || "—"} · {employee.designation || "—"}
+                                </div>
+                                <div className="mt-1 text-xs text-[#64748B]">
+                                  Basic:{" "}
+                                  <strong className="text-[#0F172A]">
+                                    {formatCurrency(Number(draft.baseSalary) || parseFloat(employee.salary || "0") || 0)}
+                                  </strong>
+                                </div>
+                              </button>
+                            </div>
+
+                            {open ? (
+                              <div className="space-y-4 border-t border-[#EEF2F7] px-3 py-3">
+                                <div className="space-y-2">
+                                  <p className="text-xs font-semibold uppercase tracking-wide text-[#1D4ED8]">
+                                    Earnings
+                                  </p>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <FormItem>
+                                      <FormLabel className={payheadLabelClass}>Basic Salary *</FormLabel>
+                                      <OptionalAmountInput
+                                        field={{
+                                          name: `bulk-${id}-baseSalary`,
+                                          value: draft.baseSalary,
+                                          onChange: (value) => updateBulkDraft(id, "baseSalary", value),
+                                        }}
+                                      />
+                                    </FormItem>
+                                    <FormItem>
+                                      <FormLabel className={payheadLabelClass}>Payroll Period *</FormLabel>
+                                      <Select
+                                        value={draft.payrollPeriod || "monthly"}
+                                        onValueChange={(value) =>
+                                          updateBulkPeriod(id, value as "monthly" | "bi_weekly" | "weekly")
+                                        }
+                                      >
+                                        <SelectTrigger>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="monthly">Monthly</SelectItem>
+                                          <SelectItem value="bi_weekly">Bi-weekly</SelectItem>
+                                          <SelectItem value="weekly">Weekly</SelectItem>
+                                        </SelectContent>
+                                      </Select>
+                                    </FormItem>
+                                    <FormItem>
+                                      <FormLabel className={payheadLabelClass}>No of Working Days</FormLabel>
+                                      <OptionalAmountInput
+                                        field={{
+                                          name: `bulk-${id}-workingDays`,
+                                          value: draft.workingDays,
+                                          onChange: (value) => updateBulkDraft(id, "workingDays", value),
+                                        }}
+                                      />
+                                    </FormItem>
+                                    <FormItem>
+                                      <FormLabel className={payheadLabelClass}>Overtime Hours</FormLabel>
+                                      <OptionalAmountInput
+                                        field={{
+                                          name: `bulk-${id}-overtimeRate`,
+                                          value: draft.overtimeRate,
+                                          onChange: (value) => updateBulkDraft(id, "overtimeRate", value),
+                                        }}
+                                      />
+                                    </FormItem>
+                                    <FormItem>
+                                      <FormLabel className={payheadLabelClass}>Overtime pay (SGD)</FormLabel>
+                                      <OptionalAmountInput
+                                        field={{
+                                          name: `bulk-${id}-hourlyRate`,
+                                          value: draft.hourlyRate,
+                                          onChange: (value) => updateBulkDraft(id, "hourlyRate", value),
+                                        }}
+                                      />
+                                    </FormItem>
+                                    {earningCatalog.map((item) => {
+                                      const fieldName = EARNING_FORM_FIELDS[item.id];
+                                      if (fieldName) {
+                                        return (
+                                          <FormItem key={item.id}>
+                                            <FormLabel className={payheadLabelClass}>{item.label}</FormLabel>
+                                            <OptionalAmountInput
+                                              field={{
+                                                name: `bulk-${id}-${fieldName}`,
+                                                value: draft[fieldName],
+                                                onChange: (value) => updateBulkDraft(id, fieldName, value),
+                                              }}
+                                            />
+                                          </FormItem>
+                                        );
+                                      }
+                                      return (
+                                        <FormItem key={item.id}>
+                                          <FormLabel className={payheadLabelClass}>{item.label}</FormLabel>
+                                          <OptionalAmountInput
+                                            field={{
+                                              name: `bulk-${id}-earn-${item.id}`,
+                                              value: draft.customEarnings?.[item.id],
+                                              onChange: (value) =>
+                                                updateBulkCustomAmount(id, "customEarnings", item.id, value),
+                                            }}
+                                          />
+                                        </FormItem>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                  <p className="text-xs font-semibold uppercase tracking-wide text-[#B91C1C]">
+                                    Deductions
+                                  </p>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    {deductionCatalog.map((item) => {
+                                      const fieldName = DEDUCTION_FORM_FIELDS[item.id];
+                                      if (fieldName) {
+                                        return (
+                                          <FormItem key={item.id}>
+                                            <FormLabel className={payheadLabelClass}>{item.label}</FormLabel>
+                                            <OptionalAmountInput
+                                              field={{
+                                                name: `bulk-${id}-${fieldName}`,
+                                                value: draft[fieldName],
+                                                onChange: (value) => updateBulkDraft(id, fieldName, value),
+                                              }}
+                                            />
+                                          </FormItem>
+                                        );
+                                      }
+                                      return (
+                                        <FormItem key={item.id}>
+                                          <FormLabel className={payheadLabelClass}>{item.label}</FormLabel>
+                                          <OptionalAmountInput
+                                            field={{
+                                              name: `bulk-${id}-ded-${item.id}`,
+                                              value: draft.customDeductions?.[item.id],
+                                              onChange: (value) =>
+                                                updateBulkCustomAmount(id, "customDeductions", item.id, value),
+                                            }}
+                                          />
+                                        </FormItem>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => saveOneBulkEmployee(id)}
+                                    className="h-9 rounded-lg px-4 text-xs font-semibold text-white"
+                                    style={{
+                                      backgroundImage: isSaved
+                                        ? undefined
+                                        : "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                                      backgroundColor: isSaved ? "#16A34A" : "#2B7BE8",
+                                    }}
+                                  >
+                                    {isSaved ? "Saved" : "Save for this employee"}
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
 
               {selectedEmployee && !isAllEmployees && selectedPayrollMonth != null && (
                 <div className="space-y-2">
@@ -1683,7 +2237,27 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                         </>
                       ) : null}
                       <InfoItem label="Nationality" value={formatNationalityDisplay(selectedEmployee)} />
-                      <InfoItem label="PR Status" value={formatPrStatusDisplay(selectedEmployee.prStatus)} />
+                      {selectedEmployee.nationality === "PR" ? (
+                        <InfoItem label="PR Status" value={formatPrStatusDisplay(selectedEmployee.prStatus)} />
+                      ) : null}
+                      {selectedEmployee.nationality === "Foreigner" ? (
+                        <InfoItem
+                          label="Employee Type"
+                          value={
+                            selectedEmployee.visaType === "work_permit"
+                              ? "Work Permit"
+                              : selectedEmployee.visaType === "s_pass"
+                                ? "S Pass"
+                                : selectedEmployee.visaType === "employment_pass"
+                                  ? "Employment Pass"
+                                  : selectedEmployee.employmentType === "full_time"
+                                    ? "Full time"
+                                    : selectedEmployee.employmentType === "part_time"
+                                      ? "Part time"
+                                      : selectedEmployee.visaType || selectedEmployee.employmentType || "-"
+                          }
+                        />
+                      ) : null}
                       <InfoItem
                         label="Date of Birth"
                         value={formatDisplayDate(selectedEmployee.dateOfBirth)}
@@ -1894,7 +2468,7 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
               </section>
             )}
 
-            {!isHourlyEmployee && (
+            {!isHourlyEmployee && !isAllEmployees && (
             <section className="space-y-4">
               <div className="mb-1">
                 <h3 className="text-lg font-semibold text-[#111827]">Payheads</h3>
@@ -1907,14 +2481,14 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                   </h4>
                   <PayheadMenu
                     buttonLabel="Add earnings"
-                    buttonClassName="border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                    buttonClassName="h-10 rounded-xl border-2 border-[#93C5FD] bg-[#EFF6FF] px-4 text-sm font-semibold text-[#1D4ED8] shadow-[0_2px_8px_rgba(43,123,232,0.16)] hover:bg-[#DBEAFE]"
                     items={earningCatalog}
                     onCreate={() => openPayheadDialog("earning", "create")}
                     onEdit={(item) => openPayheadDialog("earning", "edit", item)}
                     onDelete={(item) => deletePayhead("earning", item.id)}
                   />
                 </div>
-                <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
                   <FormField
                     control={form.control}
                     name="baseSalary"
@@ -2028,7 +2602,7 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                   )}
                   {earningCatalog.length > 0 && (
                     // The assistant reads these (getScreenState sections): "how many earnings are there?"
-                    <div className="col-span-full grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" data-veda-section="Earnings">
+                    <div className="contents" data-veda-section="Earnings">
                       {earningCatalog.map((item) => {
                         const fieldName = EARNING_FORM_FIELDS[item.id];
                         const fieldBody = fieldName ? (
@@ -2077,14 +2651,14 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                   </h4>
                   <PayheadMenu
                     buttonLabel="Add deductions"
-                    buttonClassName="border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]"
+                    buttonClassName="h-10 rounded-xl border-2 border-[#FCA5A5] bg-[#FEF2F2] px-4 text-sm font-semibold text-[#B91C1C] shadow-[0_2px_8px_rgba(185,28,28,0.12)] hover:bg-[#FEE2E2]"
                     items={deductionCatalog}
                     onCreate={() => openPayheadDialog("deduction", "create")}
                     onEdit={(item) => openPayheadDialog("deduction", "edit", item)}
                     onDelete={(item) => deletePayhead("deduction", item.id)}
                   />
                 </div>
-                <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-3" data-veda-section="Deductions">
+                <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-4" data-veda-section="Deductions">
                   {deductionCatalog.map((item) => {
                     const fieldName = DEDUCTION_FORM_FIELDS[item.id];
                     if (fieldName) {
@@ -2122,7 +2696,7 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 items-start gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
                 <FormItem>
                   <FormLabel className={formLabelClass}>Salary for CPF</FormLabel>
                   <FormControl>
@@ -2150,27 +2724,30 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
             )}
 
             <div className="flex justify-end gap-3">
-              <Button
+              <button
                 type="button"
-                variant="outline"
                 onClick={onCancel}
-                className={payrollCancelButtonClass}
+                className="h-11 rounded-xl border-2 border-[#CBD5E1] bg-white px-6 text-[17px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
               >
                 Cancel
-              </Button>
-              <Button
+              </button>
+              <button
                 type="submit"
                 disabled={savePayrollConfigMutation.isPending}
-                className={payrollPrimaryButtonClass}
+                className="h-11 rounded-xl border-0 px-6 text-base font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95 disabled:opacity-50"
+                style={{
+                  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                  backgroundColor: "#2B7BE8",
+                }}
               >
                 {savePayrollConfigMutation.isPending
                   ? isEditMode
                     ? "Updating..."
-                    : "Creating..."
+                    : "Saving..."
                   : isEditMode
                     ? "Update Payroll"
-                    : "Create Payroll"}
-              </Button>
+                    : "Save"}
+              </button>
             </div>
             <Dialog open={payheadDialog != null} onOpenChange={(open) => { if (!open) setPayheadDialog(null); }}>
               <DialogContent className="max-w-md">

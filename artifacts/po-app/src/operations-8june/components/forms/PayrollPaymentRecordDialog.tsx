@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -25,13 +26,22 @@ import {
   formatPayrollMonthLabel,
   recordPayrollMonthYear,
 } from "@/operations-8june/lib/payroll-batch-utils";
-import {
-  payrollCancelButtonClass,
-  payrollFormLabelClass,
-  payrollPrimaryButtonClass,
-} from "@/operations-8june/lib/payroll-ui";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { Banknote, Building2 } from "lucide-react";
+import { apiRequest } from "@/operations-8june/lib/queryClient";
+import { Banknote, Building2, ChevronDown, ChevronRight, Wallet } from "lucide-react";
+
+const orgFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+const orgInputClass =
+  "h-11 rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25";
+const modalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
 
 const ALL_EMPLOYEES_ID = 0;
 
@@ -58,12 +68,27 @@ type ExpenseRow = {
 };
 
 export type SalaryConfigPreview = {
+  configId?: number;
   employeeId: number;
+  employeeName?: string;
+  department?: string;
+  designation?: string;
   baseSalary: number;
   netPay: number;
   employeeCpf: number;
   employerCpf: number;
   totalCpf: number;
+  allowances?: Record<string, number>;
+  deductions?: Record<string, number>;
+};
+
+type EmployeePayheadDraft = {
+  overtime: string;
+  allowance: string;
+  bonus: string;
+  medical: string;
+  advance: string;
+  others: string;
 };
 
 type PayrollPaymentRecordDialogProps = {
@@ -126,6 +151,9 @@ export function PayrollPaymentRecordDialog({
   const [notes, setNotes] = useState("");
   const [ledgerId, setLedgerId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
+  const [payheadDrafts, setPayheadDrafts] = useState<Record<number, EmployeePayheadDraft>>({});
+  const [savingPayheadsFor, setSavingPayheadsFor] = useState<number | null>(null);
 
   const { data: accounts = [] } = useQuery<AccountOption[]>({
     queryKey: ["/api/accounts"],
@@ -358,9 +386,132 @@ export function PayrollPaymentRecordDialog({
     setBankAccount("");
     setBankReference("");
     setNotes("");
+    setSelectedEmployeeIds([]);
+    setPayheadDrafts({});
     const defId = getDefaultLedgerId("salaries");
     setLedgerId(defId);
   }, [open, ledgerOptions]);
+
+  const configByEmployeeId = useMemo(() => {
+    const map = new Map<number, SalaryConfigPreview>();
+    for (const config of salaryConfigs) {
+      map.set(Number(config.employeeId), config);
+    }
+    return map;
+  }, [salaryConfigs]);
+
+  const allEmployeeRows = useMemo(() => {
+    return employees.map((employee) => {
+      const config = configByEmployeeId.get(Number(employee.id));
+      const balance =
+        paymentType === "cpf"
+          ? Math.max(0, cpfForEmployee(employee.id) - paidForEmployee(employee.id))
+          : Math.max(0, netForEmployee(employee.id) - paidForEmployee(employee.id));
+      const processed = month
+        ? payrollRecords.some((record) => {
+            if (Number(record.employeeId) !== Number(employee.id)) return false;
+            const period = recordPayrollMonthYear(record);
+            const [year, monthNumber] = month.split("-").map(Number);
+            return period.year === year && period.month === monthNumber;
+          })
+        : false;
+      return {
+        employee,
+        config,
+        balance,
+        processed,
+        pending: !processed || balance > 0,
+      };
+    }).filter((row) => (month ? row.pending : true));
+  }, [employees, configByEmployeeId, paymentType, month, payrollRecords, expenses]);
+
+  const totalEmployeesBasicSalary = useMemo(
+    () => allEmployeeRows.reduce((sum, row) => sum + (row.config?.baseSalary || 0), 0),
+    [allEmployeeRows],
+  );
+
+  const buildDraftFromConfig = (config?: SalaryConfigPreview): EmployeePayheadDraft => {
+    const allowances = config?.allowances || {};
+    const deductions = config?.deductions || {};
+    return {
+      overtime: allowances.overtime != null ? String(allowances.overtime) : "",
+      allowance: allowances.allowance != null ? String(allowances.allowance) : "",
+      bonus: allowances.bonus != null ? String(allowances.bonus) : "",
+      medical: deductions.medical != null ? String(deductions.medical) : "",
+      advance: deductions.advance != null ? String(deductions.advance) : "",
+      others: deductions.others != null ? String(deductions.others) : "",
+    };
+  };
+
+  const toggleEmployeePayheads = (id: number, checked: boolean) => {
+    setSelectedEmployeeIds((prev) =>
+      checked ? [...prev, id] : prev.filter((item) => item !== id),
+    );
+    if (checked) {
+      setPayheadDrafts((prev) => ({
+        ...prev,
+        [id]: prev[id] || buildDraftFromConfig(configByEmployeeId.get(id)),
+      }));
+    }
+  };
+
+  const updatePayheadDraft = (id: number, key: keyof EmployeePayheadDraft, value: string) => {
+    if (value !== "" && !/^\d*\.?\d*$/.test(value)) return;
+    setPayheadDrafts((prev) => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || buildDraftFromConfig(configByEmployeeId.get(id))),
+        [key]: value,
+      },
+    }));
+  };
+
+  const saveEmployeePayheads = async (id: number) => {
+    const config = configByEmployeeId.get(id);
+    if (!config?.configId) {
+      toast({
+        title: "Payroll config missing",
+        description: "Create payroll for this employee first.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const draft = payheadDrafts[id] || buildDraftFromConfig(config);
+    const nextAllowances = { ...(config.allowances || {}) };
+    const nextDeductions = { ...(config.deductions || {}) };
+    const setOrClear = (map: Record<string, number>, key: string, raw: string) => {
+      if (raw === "") delete map[key];
+      else map[key] = Number(raw) || 0;
+    };
+    setOrClear(nextAllowances, "overtime", draft.overtime);
+    setOrClear(nextAllowances, "allowance", draft.allowance);
+    setOrClear(nextAllowances, "bonus", draft.bonus);
+    setOrClear(nextDeductions, "medical", draft.medical);
+    setOrClear(nextDeductions, "advance", draft.advance);
+    setOrClear(nextDeductions, "others", draft.others);
+
+    setSavingPayheadsFor(id);
+    try {
+      await apiRequest("PUT", `/api/employee-payroll/${config.configId}`, {
+        allowances: nextAllowances,
+        deductions: nextDeductions,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["/api/payroll/configs"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/employee-payroll"] });
+      toast({
+        title: "Saved",
+        description: `Earnings and deductions saved for ${config.employeeName || "employee"}.`,
+      });
+    } catch (error) {
+      toast({
+        title: "Could not save",
+        description: error instanceof Error ? error.message : "Failed to save earnings/deductions",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingPayheadsFor(null);
+    }
+  };
 
   useEffect(() => {
     if (!ledgerId && ledgerOptions.length > 0) {
@@ -547,21 +698,38 @@ export function PayrollPaymentRecordDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex w-[calc(100%-1.5rem)] max-w-lg max-h-[min(42rem,calc(100dvh-2.5rem))] flex-col gap-3 overflow-hidden p-4 sm:p-5">
-        <DialogHeader className="shrink-0 pb-1 pr-6">
-          <DialogTitle>Payment Record</DialogTitle>
-        </DialogHeader>
+      <DialogContent className={cn(modalShellClass, "flex max-h-[min(48rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] flex-col sm:max-w-[720px]")}>
+        <div className="relative shrink-0 overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+          <div
+            className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+            aria-hidden
+          />
+          <DialogHeader className="relative space-y-0 text-left">
+            <div className="flex items-start gap-3 pr-10">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                <Wallet className="h-5 w-5" strokeWidth={2.1} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                  Payment Record
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                  Record salary or CPF payments for your employees
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
 
-        {/* Tab Selector: Salaries vs CPF */}
-        <div className="grid shrink-0 grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1">
+        <div className="grid shrink-0 grid-cols-2 gap-2 px-6 pt-4">
           <button
             type="button"
             onClick={() => handlePaymentTypeChange("salaries")}
             className={cn(
-              "flex items-center justify-center gap-2 py-2 px-3 text-sm font-medium rounded-md transition-all",
+              "flex items-center justify-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition-all",
               paymentType === "salaries"
-                ? "bg-white text-blue-600 font-semibold shadow-sm border border-slate-200"
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+                ? "border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] shadow-[0_0_0_3px_rgba(37,99,235,0.18)]"
+                : "border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#BFDBFE] hover:bg-[#F8FBFF]",
             )}
           >
             <Banknote className="h-4 w-4" />
@@ -571,10 +739,10 @@ export function PayrollPaymentRecordDialog({
             type="button"
             onClick={() => handlePaymentTypeChange("cpf")}
             className={cn(
-              "flex items-center justify-center gap-2 py-2 px-3 text-sm font-medium rounded-md transition-all",
+              "flex items-center justify-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition-all",
               paymentType === "cpf"
-                ? "bg-white text-blue-600 font-semibold shadow-sm border border-slate-200"
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+                ? "border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] shadow-[0_0_0_3px_rgba(37,99,235,0.18)]"
+                : "border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#BFDBFE] hover:bg-[#F8FBFF]",
             )}
           >
             <Building2 className="h-4 w-4" />
@@ -582,23 +750,24 @@ export function PayrollPaymentRecordDialog({
           </button>
         </div>
 
-        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [&_input:not([type=checkbox]):not([type=radio])]:min-w-0 [&_input:not([type=checkbox]):not([type=radio])]:w-full [&_input:not([type=checkbox]):not([type=radio])]:rounded-lg [&_input:not([type=checkbox]):not([type=radio])]:border-[#E5E7EB] [&_input:not([type=checkbox]):not([type=radio])]:bg-[#F8FAFC] [&_input:not([type=checkbox]):not([type=radio])]:shadow-none [&_textarea]:rounded-lg [&_textarea]:border-[#E5E7EB] [&_textarea]:bg-[#F8FAFC] [&_textarea]:shadow-none [&_[role=combobox]]:min-w-0 [&_[role=combobox]]:rounded-lg [&_[role=combobox]]:border-[#E5E7EB] [&_[role=combobox]]:bg-[#F8FAFC] [&_[role=combobox]]:shadow-none">
+        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-6 py-4 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>Employee *</Label>
+              <Label className={orgFieldLabelClass}>Employee *</Label>
               <EmployeeCombobox
                 employees={employeeOptions}
                 value={employeeId}
                 onChange={(id) => {
                   setEmployeeId(id);
                   setAmountEdited(false);
+                  setSelectedEmployeeIds([]);
                 }}
                 placeholder="Select employee"
                 searchPlaceholder="Search employee..."
               />
             </div>
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>Month *</Label>
+              <Label className={orgFieldLabelClass}>Month *</Label>
               <Select
                 value={month || undefined}
                 onValueChange={(value) => {
@@ -606,7 +775,7 @@ export function PayrollPaymentRecordDialog({
                   setAmountEdited(false);
                 }}
               >
-                <SelectTrigger className="focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] focus:ring-offset-0 data-[state=open]:border-[#2563EB] data-[state=open]:ring-1 data-[state=open]:ring-[#2563EB]">
+                <SelectTrigger className={cn(orgInputClass, "focus:ring-0")}>
                   <SelectValue placeholder="Select month" />
                 </SelectTrigger>
                 <SelectContent>
@@ -620,7 +789,155 @@ export function PayrollPaymentRecordDialog({
             </div>
           </div>
 
-          <div className="space-y-1.5 rounded-lg bg-muted/50 p-3 text-sm">
+          {isAllEmployees ? (
+            <div className="space-y-3 rounded-xl border border-[#BFDBFE] bg-[#F8FBFF] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-[#0F172A]">
+                    All Employees ({allEmployeeRows.length})
+                  </p>
+                  <p className="text-xs text-[#64748B]">
+                    {month
+                      ? "Employees not fully processed/paid for the selected month"
+                      : "Select a month to filter pending employees"}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#BFDBFE] bg-white px-3 py-1.5 text-right">
+                  <p className="text-[11px] font-medium text-[#64748B]">Total Basic Salary</p>
+                  <p className="text-sm font-bold text-[#1D4ED8]">{money(totalEmployeesBasicSalary)}</p>
+                </div>
+              </div>
+
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {allEmployeeRows.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-[#94A3B8]">
+                    {month ? "No pending employees for this month." : "No employees found."}
+                  </p>
+                ) : (
+                  allEmployeeRows.map((row) => {
+                    const id = Number(row.employee.id);
+                    const open = selectedEmployeeIds.includes(id);
+                    const draft = payheadDrafts[id] || buildDraftFromConfig(row.config);
+                    return (
+                      <div key={id} className="rounded-xl border border-[#E2E8F0] bg-white">
+                        <div className="flex items-start gap-3 px-3 py-2.5">
+                          <Checkbox
+                            checked={open}
+                            onCheckedChange={(checked) => toggleEmployeePayheads(id, Boolean(checked))}
+                            className="mt-1"
+                          />
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 text-left"
+                            onClick={() => toggleEmployeePayheads(id, !open)}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              {open ? (
+                                <ChevronDown className="h-3.5 w-3.5 text-[#2563EB]" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 text-[#94A3B8]" />
+                              )}
+                              <span className="truncate text-sm font-semibold text-[#0F172A]">
+                                {row.employee.name}
+                              </span>
+                              <span className="truncate text-xs text-[#94A3B8]">
+                                ({row.employee.employeeId || id})
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-xs text-[#64748B]">
+                              {row.config?.department || row.employee.department || "—"} ·{" "}
+                              {row.config?.designation || row.employee.designation || "—"}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                              <span>Basic: <strong>{money(row.config?.baseSalary || 0)}</strong></span>
+                              <span>
+                                {paymentType === "cpf" ? "CPF" : "Net"}:{" "}
+                                <strong>{money(paymentType === "cpf" ? cpfForEmployee(id) : netForEmployee(id))}</strong>
+                              </span>
+                              <span>
+                                Balance:{" "}
+                                <strong className={row.balance > 0 ? "text-orange-600" : "text-emerald-600"}>
+                                  {money(row.balance)}
+                                </strong>
+                              </span>
+                            </div>
+                          </button>
+                        </div>
+
+                        {open ? (
+                          <div className="space-y-3 border-t border-[#EEF2F7] px-3 py-3">
+                            <div>
+                              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#1D4ED8]">
+                                Earnings
+                              </p>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                {(
+                                  [
+                                    ["overtime", "Overtime"],
+                                    ["allowance", "Allowance"],
+                                    ["bonus", "Bonus"],
+                                  ] as const
+                                ).map(([key, label]) => (
+                                  <div key={key} className="space-y-1">
+                                    <Label className="text-[12px] text-[#64748B]">{label}</Label>
+                                    <Input
+                                      inputMode="decimal"
+                                      placeholder="0.00"
+                                      value={draft[key]}
+                                      onChange={(e) => updatePayheadDraft(id, key, e.target.value)}
+                                      className="h-9 rounded-lg border-[#E2E8F0] text-sm"
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                            <div>
+                              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#B91C1C]">
+                                Deductions
+                              </p>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                {(
+                                  [
+                                    ["medical", "Medical"],
+                                    ["advance", "Advance"],
+                                    ["others", "Others"],
+                                  ] as const
+                                ).map(([key, label]) => (
+                                  <div key={key} className="space-y-1">
+                                    <Label className="text-[12px] text-[#64748B]">{label}</Label>
+                                    <Input
+                                      inputMode="decimal"
+                                      placeholder="0.00"
+                                      value={draft[key]}
+                                      onChange={(e) => updatePayheadDraft(id, key, e.target.value)}
+                                      className="h-9 rounded-lg border-[#E2E8F0] text-sm"
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="flex justify-end">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={savingPayheadsFor === id}
+                                onClick={() => void saveEmployeePayheads(id)}
+                                className="h-8 rounded-lg bg-[#2563EB] px-3 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                              >
+                                {savingPayheadsFor === id ? "Saving..." : "Save for this employee"}
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-sm">
             {paymentType === "cpf" ? (
               <>
                 <div className="flex justify-between">
@@ -682,12 +999,17 @@ export function PayrollPaymentRecordDialog({
 
           <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>Payment Date</Label>
-              <Input type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
+              <Label className={orgFieldLabelClass}>Payment Date</Label>
+              <Input
+                type="date"
+                value={paymentDate}
+                onChange={(event) => setPaymentDate(event.target.value)}
+                className={orgInputClass}
+              />
             </div>
             <div className="space-y-1.5">
-              <Label className={payrollFormLabelClass}>
-                Amount <span className="text-destructive">*</span>
+              <Label className={orgFieldLabelClass}>
+                Amount <span className="text-[#EF4444]">*</span>
               </Label>
               <Input
                 inputMode="decimal"
@@ -697,6 +1019,7 @@ export function PayrollPaymentRecordDialog({
                   setAmountEdited(true);
                   setAmount(event.target.value.replace(/[^0-9.]/g, ""));
                 }}
+                className={orgInputClass}
               />
             </div>
           </div>
@@ -710,18 +1033,19 @@ export function PayrollPaymentRecordDialog({
           />
 
           <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Bank Reference / UTR</Label>
+            <Label className={orgFieldLabelClass}>Bank Reference / UTR</Label>
             <Input
               placeholder="Transaction reference number"
               value={bankReference}
               onChange={(event) => setBankReference(event.target.value)}
+              className={orgInputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Ledger *</Label>
+            <Label className={orgFieldLabelClass}>Ledger *</Label>
             <Select value={ledgerId} onValueChange={setLedgerId}>
-              <SelectTrigger>
+              <SelectTrigger className={cn(orgInputClass, "focus:ring-0")}>
                 <SelectValue placeholder="Select ledger" />
               </SelectTrigger>
               <SelectContent className="max-h-64 [&_[data-radix-select-viewport]]:[-ms-overflow-style:none] [&_[data-radix-select-viewport]]:[scrollbar-width:none] [&_[data-radix-select-viewport]::-webkit-scrollbar]:hidden">
@@ -735,26 +1059,36 @@ export function PayrollPaymentRecordDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label className={payrollFormLabelClass}>Notes</Label>
+            <Label className={orgFieldLabelClass}>Notes</Label>
             <Textarea
               placeholder="Optional notes..."
               rows={2}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
+              className="min-h-[72px] resize-y rounded-xl border-[#E2E8F0] px-3 py-2.5 text-[14px] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25"
             />
           </div>
         </div>
-        <DialogFooter className="relative z-10 shrink-0 gap-2 bg-background pt-1 sm:flex-wrap sm:space-x-0">
+        <DialogFooter className="relative z-10 shrink-0 gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
           <Button
             type="button"
             variant="outline"
-            className={cn(payrollCancelButtonClass, "min-w-0")}
+            className="h-10 min-w-0 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[17px] font-semibold text-[#334155] shadow-sm hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
             onClick={() => onOpenChange(false)}
             disabled={saving}
           >
             Cancel
           </Button>
-          <Button type="button" className={cn(payrollPrimaryButtonClass, "min-w-0 whitespace-normal")} onClick={() => void handleSave()} disabled={saving}>
+          <Button
+            type="button"
+            className="h-10 min-w-0 whitespace-normal rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95 disabled:opacity-50"
+            style={{
+              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+              backgroundColor: "#2B7BE8",
+            }}
+            onClick={() => void handleSave()}
+            disabled={saving}
+          >
             {saving ? "Saving..." : `Record ${paymentType === "cpf" ? "CPF" : "Salary"} Payment`}
           </Button>
         </DialogFooter>

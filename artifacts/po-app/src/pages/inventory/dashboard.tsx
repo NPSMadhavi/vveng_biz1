@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
 import { inventoryApi } from "@/lib/inventory-api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Package, Warehouse, AlertTriangle, TrendingDown, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  InventoryPageHeader,
+  InventoryKpiCard,
+  InventorySectionCard,
+  inventoryThClass,
+  inventoryTrClass,
+} from "./inventory-page-ui";
 
 export default function InventoryDashboard() {
   const [data, setData] = useState<any>(null);
@@ -15,78 +22,70 @@ export default function InventoryDashboard() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <div className="p-8 text-muted-foreground">Loading dashboard...</div>;
+  if (loading) return <div className="p-8 text-[#6B7280]">Loading dashboard...</div>;
   if (!data) return <div className="p-8 text-destructive">Failed to load inventory dashboard.</div>;
 
   const cards = [
-    { label: "Total Warehouses", value: data.totalWarehouses, icon: Warehouse },
-    { label: "Total Items", value: data.totalItems, icon: Package },
-    { label: "Stock Value", value: `$${Number(data.totalStockValue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, icon: Package },
-    { label: "Low Stock", value: data.lowStock, icon: AlertTriangle, variant: "warning" as const },
-    { label: "Out of Stock", value: data.outOfStock, icon: TrendingDown, variant: "destructive" as const },
-    { label: "Near Reorder", value: data.nearReorder, icon: AlertTriangle, variant: "secondary" as const },
-    { label: "Today's Receipts", value: data.todayReceipts, icon: ArrowDownToLine },
-    { label: "Today's Issues", value: data.todayIssues, icon: ArrowUpFromLine },
+    { label: "Total Warehouses", value: data.totalWarehouses, icon: Warehouse, tone: "blue" as const },
+    { label: "Total Items", value: data.totalItems, icon: Package, tone: "blue" as const },
+    { label: "Stock Value", value: `$${Number(data.totalStockValue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, icon: Package, tone: "green" as const },
+    { label: "Low Stock", value: data.lowStock, icon: AlertTriangle, tone: "orange" as const },
+    { label: "Out of Stock", value: data.outOfStock, icon: TrendingDown, tone: "red" as const },
+    { label: "Near Reorder", value: data.nearReorder, icon: AlertTriangle, tone: "orange" as const },
+    { label: "Today's Receipts", value: data.todayReceipts, icon: ArrowDownToLine, tone: "green" as const },
+    { label: "Today's Issues", value: data.todayIssues, icon: ArrowUpFromLine, tone: "purple" as const },
   ];
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      <div>
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-1">Inventory</p>
-        <h1 className="text-2xl font-bold">Inventory Dashboard</h1>
-      </div>
+      <InventoryPageHeader title="Inventory Dashboard" />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map(c => (
-          <Card key={c.label}>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">{c.label}</CardTitle>
-              <c.icon className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{c.value}</div>
-            </CardContent>
-          </Card>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map((c) => (
+          <InventoryKpiCard
+            key={c.label}
+            label={c.label}
+            value={c.value}
+            icon={c.icon}
+            tone={c.tone}
+          />
         ))}
       </div>
 
-      <Card>
-        <CardHeader><CardTitle>Recent Movements</CardTitle></CardHeader>
-        <CardContent>
-          {!data.recentMovements?.length ? (
-            <p className="text-sm text-muted-foreground">No movements yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-muted-foreground">
-                    <th className="py-2 pr-4">Date</th>
-                    <th className="py-2 pr-4">Type</th>
-                    <th className="py-2 pr-4">Document</th>
-                    <th className="py-2 pr-4">Item</th>
-                    <th className="py-2 pr-4">Warehouse</th>
-                    <th className="py-2 pr-4 text-right">In</th>
-                    <th className="py-2 text-right">Out</th>
+      <InventorySectionCard title="Recent Movements" contentClassName="p-0">
+        {!data.recentMovements?.length ? (
+          <p className="px-5 py-8 text-sm text-[#6B7280]">No movements yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-0">
+                  <th className={cn(inventoryThClass, "rounded-l-xl")}>Date</th>
+                  <th className={inventoryThClass}>Type</th>
+                  <th className={inventoryThClass}>Document</th>
+                  <th className={inventoryThClass}>Item</th>
+                  <th className={inventoryThClass}>Warehouse</th>
+                  <th className={cn(inventoryThClass, "text-right")}>In</th>
+                  <th className={cn(inventoryThClass, "rounded-r-xl text-right")}>Out</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.recentMovements.map((m: any) => (
+                  <tr key={m.id} className={inventoryTrClass}>
+                    <td className="px-4 py-3.5">{new Date(m.movementDate).toLocaleDateString()}</td>
+                    <td className="px-4 py-3.5"><Badge variant="outline">{m.transactionType}</Badge></td>
+                    <td className="px-4 py-3.5 font-mono">{m.documentNumber}</td>
+                    <td className="px-4 py-3.5">{m.itemCode}</td>
+                    <td className="px-4 py-3.5">{m.warehouseName}</td>
+                    <td className="px-4 py-3.5 text-right text-green-600">{Number(m.quantityIn) || "-"}</td>
+                    <td className="px-4 py-3.5 text-right text-red-600">{Number(m.quantityOut) || "-"}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {data.recentMovements.map((m: any) => (
-                    <tr key={m.id} className="border-b border-border/50">
-                      <td className="py-2 pr-4">{new Date(m.movementDate).toLocaleDateString()}</td>
-                      <td className="py-2 pr-4"><Badge variant="outline">{m.transactionType}</Badge></td>
-                      <td className="py-2 pr-4 font-mono">{m.documentNumber}</td>
-                      <td className="py-2 pr-4">{m.itemCode}</td>
-                      <td className="py-2 pr-4">{m.warehouseName}</td>
-                      <td className="py-2 pr-4 text-right text-green-600">{Number(m.quantityIn) || "-"}</td>
-                      <td className="py-2 text-right text-red-600">{Number(m.quantityOut) || "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </InventorySectionCard>
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { Check } from "lucide-react";
 import {
   Command,
   CommandEmpty,
@@ -124,13 +123,8 @@ export function EmployeeCombobox({
                       onChange(id);
                       setOpen(false);
                     }}
+                    className={cn(selectedId === id && "bg-[#EFF6FF]")}
                   >
-                    <Check
-                      className={cn(
-                        "mr-2 h-4 w-4 shrink-0",
-                        selectedId === id ? "opacity-100" : "opacity-0"
-                      )}
-                    />
                     <span className="truncate">{employeeLabel(employee)}</span>
                   </CommandItem>
                 );

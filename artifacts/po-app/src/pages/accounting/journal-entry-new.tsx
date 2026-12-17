@@ -1,10 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback, type ReactNode } from "react";
+import { OptionalMark } from "@/components/optional-mark";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Popover, PopoverContent, PopoverTrigger,
 } from "@/components/ui/popover";
@@ -12,8 +12,20 @@ import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Plus, Trash2, CheckCircle2, AlertTriangle, ChevronsUpDown, Check } from "lucide-react";
+import { Plus, Trash2, CheckCircle2, AlertTriangle, ChevronsUpDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import { FormStickyActions } from "@/components/form-sticky-actions";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctThClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
 
 interface Account {
   id: number;
@@ -91,21 +103,21 @@ function AccountPicker({
           role="combobox"
           aria-expanded={open}
           className={cn(
-            "w-full justify-between font-normal text-left h-9 px-3",
-            !selected && "text-muted-foreground"
+            "h-10 w-full justify-between rounded-xl border-[#E5E7EB] bg-white px-3 text-left text-sm font-normal shadow-none",
+            !selected && "text-[#94A3B8]"
           )}
         >
           <span className="truncate">
             {selected
-              ? <span><span className="font-mono text-xs mr-2 text-muted-foreground">{selected.code}</span>{selected.name}</span>
+              ? <span><span className="mr-2 font-mono text-xs text-[#94A3B8]">{selected.code}</span>{selected.name}</span>
               : "Select account…"}
           </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-80 p-0" align="start">
+      <PopoverContent className="w-80 rounded-xl border-[#E5E7EB] p-0 shadow-lg" align="start">
         <Command>
-          <CommandInput placeholder="Search accounts…" className="h-9" />
+          <CommandInput placeholder="Search accounts…" className="h-10" />
           <CommandList>
             <CommandEmpty>No account found.</CommandEmpty>
             {grouped.map(({ type, accs }) => (
@@ -117,9 +129,9 @@ function AccountPicker({
                     onSelect={() => { onChange(a.id); setOpen(false); }}
                     className="gap-2"
                   >
-                    <span className="font-mono text-xs text-muted-foreground w-10 shrink-0">{a.code}</span>
+                    <span className="w-10 shrink-0 font-mono text-xs text-[#94A3B8]">{a.code}</span>
                     <span className="flex-1">{a.name}</span>
-                    {a.id === value && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    {a.id === value && <Check className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -176,12 +188,10 @@ export default function JournalEntryNew() {
     ? new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
     : "—";
 
-  // Auto-fill the other side when a line has one amount and nothing on the other
   function handleAmountBlur(idx: number, side: "debit" | "credit") {
     const line = lines[idx];
     const val = parseAmt(line[side]);
     if (val <= 0) return;
-    // If only one line has the opposite side empty and the balance needs it, fill
     const otherSide = side === "debit" ? "credit" : "debit";
     const remaining = side === "debit" ? totalDebit - totalCredit : totalCredit - totalDebit;
     const emptyOthers = lines.filter((l, i) => i !== idx && parseAmt(l[otherSide]) === 0 && parseAmt(l[side]) === 0);
@@ -223,158 +233,190 @@ export default function JournalEntryNew() {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => setLocation("/accounting/journal-entries")}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">New Journal Entry</h1>
-        </div>
-      </div>
+    <div className="space-y-5 animate-in fade-in duration-300 pb-24">
+      <ManagementPageHeader
+        title="New Journal Entry"
+        onBack={() => setLocation("/accounting/journal-entries")}
+      />
 
-      {/* Entry details */}
-      <Card>
-        <CardHeader className="pb-4"><CardTitle className="text-lg">Entry Details</CardTitle></CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-start">
+      <ManagementTableCard>
+        <div className="border-b border-[#E8EDF5] px-4 py-3">
+          <h3 className="text-[16px] font-bold text-[#0F172A]">Entry Details</h3>
+        </div>
+        <div className="grid grid-cols-1 gap-4 px-4 py-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="entry-date">Entry Date <span className="text-destructive">*</span></Label>
+            <Label htmlFor="entry-date" className={acctFilterLabelClass}>
+              Entry Date <span className="text-red-500">*</span>
+            </Label>
             <Input
               id="entry-date"
               type="date"
               value={entryDate}
               max={getToday()}
               onChange={e => setEntryDate(e.target.value)}
+              className={acctInputClass}
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="entry-desc">Description <span className="text-destructive">*</span></Label>
+            <Label htmlFor="entry-desc" className={acctFilterLabelClass}>
+              Description <span className="text-red-500">*</span>
+            </Label>
             <Input
               id="entry-desc"
               placeholder="e.g. Record sales revenue for June 2026"
               value={description}
               onChange={e => setDescription(e.target.value)}
+              className={acctInputClass}
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </ManagementTableCard>
 
-      {/* Lines */}
-      <Card className="overflow-hidden">
-        <CardHeader className="pb-4 border-b bg-muted/20">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">Journal Lines</CardTitle>
-            {/* Balance indicator */}
-            {(totalDebit > 0 || totalCredit > 0) && (
-              <div className={cn(
-                "flex items-center gap-2 text-sm font-medium px-3 py-1.5 rounded-md",
-                isBalanced ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
-              )}>
-                {isBalanced
-                  ? <><CheckCircle2 className="h-4 w-4" /> Balanced</>
-                  : <><AlertTriangle className="h-4 w-4" /> Off by {diff.toFixed(2)}</>
-                }
-              </div>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {/* Column headers */}
-          <div className="grid grid-cols-[1fr_1fr_120px_120px_40px] gap-2 px-4 py-2 bg-muted/30 border-b text-xs font-medium text-muted-foreground uppercase tracking-wide">
-            <span>Account</span>
-            <span>Note (optional)</span>
-            <span className="text-right">Debit (SGD)</span>
-            <span className="text-right">Credit (SGD)</span>
-            <span />
-          </div>
-
-          <div className="divide-y">
-            {lines.map((line, idx) => (
-              <div
-                key={idx}
-                className="grid grid-cols-[1fr_1fr_120px_120px_40px] gap-2 px-4 py-3 items-center"
-              >
-                {/* Account picker */}
-                <AccountPicker
-                  accounts={accounts}
-                  value={line.accountId}
-                  onChange={id => setLine(idx, { accountId: id })}
-                />
-
-                {/* Note */}
-                <Input
-                  placeholder="Optional note…"
-                  value={line.description}
-                  onChange={e => setLine(idx, { description: e.target.value })}
-                  className="h-9"
-                />
-
-                {/* Debit */}
-                <Input
-                  placeholder="0.00"
-                  value={line.debit}
-                  onChange={e => setLine(idx, { debit: e.target.value, credit: e.target.value ? "" : line.credit })}
-                  onBlur={() => handleAmountBlur(idx, "debit")}
-                  className={cn("h-9 text-right font-mono", parseAmt(line.debit) > 0 && "bg-blue-50")}
-                  disabled={parseAmt(line.credit) > 0}
-                />
-
-                {/* Credit */}
-                <Input
-                  placeholder="0.00"
-                  value={line.credit}
-                  onChange={e => setLine(idx, { credit: e.target.value, debit: e.target.value ? "" : line.debit })}
-                  onBlur={() => handleAmountBlur(idx, "credit")}
-                  className={cn("h-9 text-right font-mono", parseAmt(line.credit) > 0 && "bg-amber-50")}
-                  disabled={parseAmt(line.debit) > 0}
-                />
-
-                {/* Remove */}
-                <Button
-                  variant="ghost" size="icon"
-                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                  onClick={() => removeLine(idx)}
-                  disabled={lines.length <= 2}
-                  tabIndex={-1}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ))}
-          </div>
-
-          {/* Totals row */}
-          <div className="grid grid-cols-[1fr_1fr_120px_120px_40px] gap-2 px-4 py-3 border-t bg-muted/30 items-center">
-            <div className="col-span-2">
-              <Button
-                type="button" variant="ghost" size="sm"
-                className="gap-1.5 h-7 text-xs text-muted-foreground hover:text-foreground"
-                onClick={addLine}
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Line
-              </Button>
+      <ManagementTableCard>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EDF5] px-4 py-3">
+          <h3 className="text-[16px] font-bold text-[#0F172A]">Journal Lines</h3>
+          {(totalDebit > 0 || totalCredit > 0) && (
+            <div className={cn(
+              "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-sm font-semibold",
+              isBalanced
+                ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+            )}>
+              {isBalanced
+                ? <><CheckCircle2 className="h-4 w-4" /> Balanced</>
+                : <><AlertTriangle className="h-4 w-4" /> Off by {diff.toFixed(2)}</>
+              }
             </div>
-            <div className="text-right font-mono font-semibold text-sm">{fmtAmt(totalDebit)}</div>
-            <div className="text-right font-mono font-semibold text-sm">{fmtAmt(totalCredit)}</div>
-            <div />
-          </div>
-        </CardContent>
-      </Card>
+          )}
+        </div>
 
-      {/* Action buttons */}
-      <div className="flex items-center justify-between">
-        <Button variant="outline" onClick={() => setLocation("/accounting/journal-entries")}>
+        <ManagementTableContainer>
+          <table className="w-full min-w-[720px] border-collapse">
+            <thead>
+              <tr className="border-0">
+                {(
+                  [
+                  { label: "Account", align: "left" as const },
+                  {
+                    label: (
+                      <>
+                        Note <OptionalMark className="text-xs" />
+                      </>
+                    ),
+                    align: "left" as const,
+                  },
+                  { label: "Debit (SGD)", align: "right" as const },
+                  { label: "Credit (SGD)", align: "right" as const },
+                  { label: "", align: "right" as const },
+                ] as { label: ReactNode; align: "left" | "right" }[]
+                ).map((col, index, arr) => (
+                  <th
+                    key={index}
+                    className={acctThClass({
+                      align: col.align,
+                      first: index === 0,
+                      last: index === arr.length - 1,
+                      className: index === arr.length - 1 ? "w-12" : undefined,
+                    })}
+                  >
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((line, idx) => (
+                <tr key={idx} className={acctTrClass}>
+                  <td className="px-4 py-2.5">
+                    <AccountPicker
+                      accounts={accounts}
+                      value={line.accountId}
+                      onChange={id => setLine(idx, { accountId: id })}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <Input
+                      placeholder="Optional note…"
+                      value={line.description}
+                      onChange={e => setLine(idx, { description: e.target.value })}
+                      className={cn(acctInputClass, "h-10")}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <Input
+                      placeholder="0.00"
+                      value={line.debit}
+                      onChange={e => setLine(idx, { debit: e.target.value, credit: e.target.value ? "" : line.credit })}
+                      onBlur={() => handleAmountBlur(idx, "debit")}
+                      className={cn(
+                        acctInputClass,
+                        "h-10 text-right font-mono",
+                        parseAmt(line.debit) > 0 && "bg-[#EFF6FF]",
+                      )}
+                      disabled={parseAmt(line.credit) > 0}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <Input
+                      placeholder="0.00"
+                      value={line.credit}
+                      onChange={e => setLine(idx, { credit: e.target.value, debit: e.target.value ? "" : line.debit })}
+                      onBlur={() => handleAmountBlur(idx, "credit")}
+                      className={cn(
+                        acctInputClass,
+                        "h-10 text-right font-mono",
+                        parseAmt(line.credit) > 0 && "bg-[#FFFBEB]",
+                      )}
+                      disabled={parseAmt(line.debit) > 0}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <Button
+                      variant="ghost" size="icon"
+                      className="h-8 w-8 text-[#64748B] hover:text-destructive"
+                      onClick={() => removeLine(idx)}
+                      disabled={lines.length <= 2}
+                      tabIndex={-1}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
+                <td colSpan={2} className="px-4 py-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9 gap-1.5 rounded-xl border-[#BFDBFE] text-sm font-semibold text-[#2563EB] hover:bg-[#F8FBFF]"
+                    onClick={addLine}
+                  >
+                    <Plus className="h-4 w-4" /> Add Line
+                  </Button>
+                </td>
+                <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums text-[#111827]">{fmtAmt(totalDebit)}</td>
+                <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums text-[#111827]">{fmtAmt(totalCredit)}</td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </ManagementTableContainer>
+      </ManagementTableCard>
+
+      <FormStickyActions>
+        <Button type="button" variant="outline" onClick={() => setLocation("/accounting/journal-entries")}>
           Cancel
         </Button>
         <Button
+          type="button"
           onClick={handleSubmit}
           disabled={submitting || !isBalanced || totalDebit === 0}
-          className="gap-2 min-w-36"
         >
           {submitting ? "Posting…" : "Post Journal Entry"}
         </Button>
-      </div>
+      </FormStickyActions>
     </div>
   );
 }

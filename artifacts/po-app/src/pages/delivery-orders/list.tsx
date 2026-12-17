@@ -2,21 +2,30 @@ import { useEffect, useState, useMemo } from "react";
 import { isoInBounds } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useListDeliveryOrders, getListDeliveryOrdersQueryKey } from "@workspace/api-client-react";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link, useLocation, useSearch } from "wouter";
-import { Search, Plus, Eye, Pencil, MailCheck, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { Plus, Eye, Pencil, MailCheck, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { fmtDate, cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { useAuth } from "@/contexts/auth-context";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBulkPartyEmail } from "@/hooks/use-bulk-party-email";
 import { BulkEmailBar, BulkSelectHeader, BulkSelectCell, ListBulkEmailDialog, markDocsSent, fetchDocJson } from "@/components/bulk-email-bar";
 import { generateDO_PDF } from "@/lib/pdf";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+
+const createButtonStyle = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+} as const;
 
 const QUARTERS = [
   { label: "Q1", months: [0,1,2] }, { label: "Q2", months: [3,4,5] },
@@ -120,100 +129,122 @@ export default function DeliveryOrderList() {
     }
   };
 
+  const filterPill = (active: boolean) =>
+    cn(
+      "rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+      active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+        : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+    );
+
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Delivery Orders</h1>
-        </div>
-        <Link href="/delivery-orders/new">
-          <Button className="gap-2"><Plus className="h-4 w-4" />Create Delivery Order</Button>
-        </Link>
-      </div>
+    <>
+      <ManagementPageHeader
+        title="Delivery Orders"
+        action={
+          <Link href="/delivery-orders/new">
+            <Button
+              className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={createButtonStyle}
+            >
+              <Plus className="mr-2 h-4 w-4" /> Create Delivery Order
+            </Button>
+          </Link>
+        }
+      />
 
       {/* Quarter filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(["all","q1","q2","q3","q4"] as FilterMode[]).map(m => (
-            <button key={m} onClick={() => setFilterMode(m)}
-              className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode===m?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-            >{m==="all"?(workingYear.active ? workingYear.label : "All Time"):m.toUpperCase()}</button>
+            <button key={m} type="button" onClick={() => setFilterMode(m)} className={filterPill(filterMode === m)}>
+              {m === "all" ? (workingYear.active ? workingYear.label : "All Time") : m.toUpperCase()}
+            </button>
           ))}
-          <button onClick={() => setFilterMode("custom")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors flex items-center gap-1 ${filterMode==="custom"?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-          ><Calendar className="h-3.5 w-3.5"/>Custom</button>
+          <button type="button" onClick={() => setFilterMode("custom")} className={cn(filterPill(filterMode === "custom"), "inline-flex items-center gap-1")}>
+            <Calendar className="h-3.5 w-3.5" /> Custom
+          </button>
         </div>
-        {filterMode!=="all"&&filterMode!=="custom"&&(
-          <div className="flex items-center gap-1 border rounded-lg px-2 py-1.5 bg-background text-sm">
-            <button onClick={()=>setFilterYear(y=>y-1)} className="text-muted-foreground hover:text-foreground p-0.5"><ChevronLeft className="h-4 w-4"/></button>
-            <span className="font-medium w-12 text-center">{filterYear}</span>
-            <button onClick={()=>setFilterYear(y=>y+1)} disabled={filterYear>=currentYear} className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-30"><ChevronRight className="h-4 w-4"/></button>
+        {filterMode !== "all" && filterMode !== "custom" && (
+          <div className="flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-sm">
+            <button type="button" onClick={() => setFilterYear(y => y - 1)} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A]"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="w-12 text-center font-semibold text-[#1E3A8A]">{filterYear}</span>
+            <button type="button" onClick={() => setFilterYear(y => y + 1)} disabled={filterYear >= currentYear} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A] disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
           </div>
         )}
-        {filterMode==="custom"&&(
+        {filterMode === "custom" && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={customFrom} onChange={e=>setCustomFrom(e.target.value)} className="h-9 w-36 text-sm"/>
-            <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={customTo} onChange={e=>setCustomTo(e.target.value)} className="h-9 w-36 text-sm"/>
+            <Input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} className="h-9 w-36 rounded-xl text-sm" />
+            <span className="text-sm text-[#64748B]">to</span>
+            <Input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} className="h-9 w-36 rounded-xl text-sm" />
           </div>
         )}
-        {filterMode!=="all"&&(
-          <span className="text-xs text-muted-foreground ml-1">
-            {filteredByDate.length} order{filteredByDate.length!==1?"s":""}
-            {filterMode!=="custom"?` in ${filterMode.toUpperCase()} ${filterYear}`:""}
+        {filterMode !== "all" && (
+          <span className="ml-1 text-xs text-[#64748B]">
+            {filteredByDate.length} order{filteredByDate.length !== 1 ? "s" : ""}
+            {filterMode !== "custom" ? ` in ${filterMode.toUpperCase()} ${filterYear}` : ""}
           </span>
         )}
       </div>
 
-      <BulkEmailBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search by DO Number or Customer..."
-        partyLabel="Customer"
-        partyFilter={bulk.partyFilter}
-        partyNames={bulk.partyNames}
-        onPartyChange={bulk.onPartyChange}
-        selectedCount={bulk.selectedDocs.length}
-        onSend={() => bulk.setEmailOpen(true)}
-      />
+      <div className="mb-3">
+        <BulkEmailBar
+          searchTerm={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder="Search by DO Number or Customer..."
+          partyLabel="Customer"
+          partyFilter={bulk.partyFilter}
+          partyNames={bulk.partyNames}
+          onPartyChange={bulk.onPartyChange}
+          selectedCount={bulk.selectedDocs.length}
+          partyCount={bulk.partyGroups.length}
+          selectedPartyName={bulk.partyGroups.length === 1 ? bulk.partyGroups[0].partyName : undefined}
+          selectedDocs={bulk.selectedDocs}
+          itemNoun="delivery orders"
+          onClear={() => bulk.setSelectedIds(new Set())}
+          onSend={() => bulk.setEmailOpen(true)}
+        />
+      </div>
 
-      <Card>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
               <tr>
                 <BulkSelectHeader allSelected={allSelected} someSelected={someSelected} disabled={sendable.length === 0} onToggle={(checked) => bulk.toggleSelectAll(filtered, checked)} label="Select all delivery orders" />
-                <th className="px-6 py-4 font-medium">DO Number</th>
-                <th className="px-6 py-4 font-medium">Sales Order</th>
-                <th className="px-6 py-4 font-medium">Date</th>
-                <th className="px-6 py-4 font-medium">Customer</th>
-                <th className="px-6 py-4 font-medium">Delivery Date</th>
-                <th className="px-6 py-4 font-medium text-center">Status</th>
-                <th className="px-6 py-4 font-medium">Sent To</th>
-                <th className="px-6 py-4 font-medium text-right">Actions</th>
+                {["DO Number", "Sales Order Ref No", "Date", "Customer", "Delivery Date", "Status", "Sent To", "Actions"].map((label, index, arr) => (
+                  <th
+                    key={label}
+                    className={cn(
+                      "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+                      index === arr.length - 1 && "rounded-r-xl",
+                    )}
+                  >
+                    {label}
+                  </th>
+                ))}
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody>
               {isLoading ? (
                 Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>{[...Array(9)].map((_, j) => <td key={j} className="px-6 py-4"><Skeleton className="h-4 w-full"/></td>)}</tr>
+                  <tr key={i} className="border-b border-[#E8EDF5]">{[...Array(9)].map((_, j) => <td key={j} className="px-4 py-3.5"><Skeleton className="h-4 w-full" /></td>)}</tr>
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-muted-foreground">
-                    <div className="flex flex-col items-center space-y-3">
-                      <Search className="h-8 w-8 text-muted-foreground/50"/>
-                      <p>No delivery orders found.</p>
-                      {searchTerm && <Button variant="link" onClick={() => setSearchTerm("")}>Clear search</Button>}
-                    </div>
+                  <td colSpan={9} className="p-0">
+                    <ManagementEmptyState
+                      title="No delivery orders found."
+                      action={searchTerm ? <Button variant="link" onClick={() => setSearchTerm("")}>Clear search</Button> : undefined}
+                    />
                   </td>
                 </tr>
               ) : (
                 paginatedItems.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-muted/50 transition-colors">
+                  <tr key={doc.id} className="border-b border-[#E8EDF5] hover:bg-[#F8FAFC]">
                     <BulkSelectCell checked={bulk.selectedIds.has(doc.id)} disabled={!bulk.isSendable(doc)} onToggle={(checked) => bulk.toggleRow(doc.id, checked)} label={`Select ${doc.doNumber}`} />
-                    <td className="px-6 py-4 font-medium cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.doNumber}</td>
-                    <td className="px-6 py-4 font-mono">
+                    <td className="cursor-pointer px-4 py-3.5 font-medium" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.doNumber}</td>
+                    <td className="px-4 py-3.5 font-mono">
                       {(doc as any).soNumber ? (
                         <button
                           type="button"
@@ -229,13 +260,13 @@ export default function DeliveryOrderList() {
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-6 py-4 font-medium cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{fmtDate(doc.createdAt)}</td>
-                    <td className="px-6 py-4 font-medium cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.customerName}</td>
-                    <td className="px-6 py-4 font-medium cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.deliveryDate ? fmtDate(doc.deliveryDate) : "—"}</td>
-                    <td className="px-6 py-4 text-center cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{getStatusBadge(doc.status)}</td>
-                    <td className="px-6 py-4 cursor-pointer" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}><SentToCell emailSentTo={(doc as any).emailSentTo}/></td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1">
+                    <td className="cursor-pointer px-4 py-3.5 font-medium" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{fmtDate(doc.createdAt)}</td>
+                    <td className="cursor-pointer px-4 py-3.5 font-medium" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.customerName}</td>
+                    <td className="cursor-pointer px-4 py-3.5 font-medium" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{doc.deliveryDate ? fmtDate(doc.deliveryDate) : "—"}</td>
+                    <td className="cursor-pointer px-4 py-3.5" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}>{getStatusBadge(doc.status)}</td>
+                    <td className="cursor-pointer px-4 py-3.5" onClick={() => setLocation(`/delivery-orders/${doc.id}`)}><SentToCell emailSentTo={(doc as any).emailSentTo} /></td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center justify-start gap-1">
                         <Button
                           variant="ghost"
                           size="icon"
@@ -268,34 +299,36 @@ export default function DeliveryOrderList() {
             </tbody>
           </table>
         </div>
-        <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </Card>
+      </ManagementTableCard>
 
       <ListBulkEmailDialog
         open={bulk.emailOpen}
         onOpenChange={bulk.setEmailOpen}
         companyName={companyName}
-        partyName={bulk.partyFilter !== "all" ? bulk.partyFilter : (bulk.selectedDocs[0]?.customerName || "customer")}
-        contactName={bulk.selectedDocs.find(d => d.customerContact)?.customerContact || "Sir/Madam"}
-        email={(bulk.selectedDocs.find(d => (d as any).customerContactEmail) as any)?.customerContactEmail || ""}
+        partyLabel="Customer"
         docLabel="Delivery Orders"
-        numbers={bulk.selectedDocs.map(d => d.doNumber)}
-        generateAttachments={async () => {
-          const attachments: { filename: string; content: string }[] = [];
-          for (const doc of bulk.selectedDocs) {
-            const full = await fetchDocJson("delivery-orders", doc.id).catch(() => doc);
-            const content = await generateDO_PDF(full, selectedCompany, { returnBase64: true });
-            if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.doNumber}.`);
-            attachments.push({ filename: `${doc.doNumber}.pdf`, content });
-          }
-          return attachments;
-        }}
-        onSuccess={async (recipients) => {
-          await markDocsSent("delivery-orders", bulk.selectedDocs.map(d => d.id), recipients);
-          await queryClient.invalidateQueries({ queryKey: getListDeliveryOrdersQueryKey() });
-          bulk.setSelectedIds(new Set());
-        }}
+        partyGroups={bulk.partyGroups}
+        getGroupProps={(group) => ({
+          contactName: group.docs.find((d: any) => d.customerContact)?.customerContact || "Sir/Madam",
+          email: group.docs.find((d: any) => (d as any).customerContactEmail)?.customerContactEmail || "",
+          numbers: group.docs.map((d: any) => d.doNumber),
+          generateAttachments: async () => {
+            const attachments: { filename: string; content: string }[] = [];
+            for (const doc of group.docs) {
+              const full = await fetchDocJson("delivery-orders", doc.id).catch(() => doc);
+              const content = await generateDO_PDF(full, selectedCompany, { returnBase64: true });
+              if (typeof content !== "string" || !content) throw new Error(`Could not generate PDF for ${doc.doNumber}.`);
+              attachments.push({ filename: `${doc.doNumber}.pdf`, content });
+            }
+            return attachments;
+          },
+          onSuccess: async (recipients) => {
+            await markDocsSent("delivery-orders", group.docs.map((d: any) => d.id), recipients);
+            await queryClient.invalidateQueries({ queryKey: getListDeliveryOrdersQueryKey() });
+          },
+        })}
+        onAllDone={() => bulk.setSelectedIds(new Set())}
       />
-    </div>
+    </>
   );
 }

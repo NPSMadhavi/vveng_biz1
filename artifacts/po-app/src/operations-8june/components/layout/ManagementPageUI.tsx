@@ -1,20 +1,32 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Search, ChevronLeft, ArrowLeft } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ListPagination } from "@/components/list-pagination";
 
+export const managementExportButtonClass =
+  "h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm";
+
+export const managementCreateButtonClass =
+  "bg-[#2563EB] text-white shadow-sm hover:bg-[#1D4ED8]";
+
+export const managementCreateButtonStyle: CSSProperties = {
+  backgroundColor: "#2563EB",
+};
+
 export function ManagementPageHeader({
   title,
   description,
   action,
   onBack,
+  titleClassName,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
   onBack?: () => void;
+  titleClassName?: string;
 }) {
   return (
     <div className="mb-5 flex flex-col gap-4 py-2 sm:flex-row sm:items-center sm:justify-between">
@@ -30,7 +42,9 @@ export function ManagementPageHeader({
           </button>
         ) : null}
         <div className="min-w-0">
-          <h2 className="text-2xl font-bold tracking-tight text-[#2563EB]">{title}</h2>
+          <h2 className={cn("text-[32px] font-bold leading-tight tracking-tight text-[#1E3A8A]", titleClassName)}>
+            {title}
+          </h2>
           {description ? <p className="mt-1 text-sm text-[#6B7280]">{description}</p> : null}
         </div>
       </div>

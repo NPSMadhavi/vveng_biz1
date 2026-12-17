@@ -1,5 +1,4 @@
 import { useState, useMemo, useRef, useEffect } from "react";
-import { useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +29,6 @@ import {
   syncStoredBanksToChartOfAccounts,
 } from "@/components/bank-account-field";
 import {
-  ArrowLeft,
   Upload,
   CheckCircle2,
   AlertCircle,
@@ -41,19 +39,21 @@ import {
   FileText,
   Download,
   FileSpreadsheet,
-  Sparkles,
   Search,
   Check,
   ArrowRight,
   Landmark,
   BookOpen,
   Loader2,
+  Trash2,
+  Clock,
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
 import { GST_TREATMENTS, type GstTreatment } from "@/lib/gst-classification";
 
 const VOUCHER_GST_LABELS: Record<string, string> = {
+  select: "SELECT",
   standard_rated: "Standard-Rated (9%)",
   zero_rated: "Zero-Rated (0%)",
   exempt: "Exempt",
@@ -420,7 +420,6 @@ function isoFromBankDateParts(day: string, monthOrName: string, year: string): s
 }
 
 export default function BankReconciliation() {
-  const [, setLocation] = useLocation();
   const { toast } = useToast();
   const { selectedCompany, user } = useAuth();
   const queryClient = useQueryClient();
@@ -442,7 +441,7 @@ export default function BankReconciliation() {
   const [selectedTxForVoucher, setSelectedTxForVoucher] = useState<BankTransaction | null>(null);
   const [voucherType, setVoucherType] = useState("payment");
   const [ledgerAccount, setLedgerAccount] = useState<string>("");
-  const [voucherGstTreatment, setVoucherGstTreatment] = useState<GstTreatment | string>("out_of_scope");
+  const [voucherGstTreatment, setVoucherGstTreatment] = useState<GstTreatment | string>("select");
   const [voucherDesc, setVoucherDescription] = useState("");
   const [quickMatchDialog, setQuickMatchDialog] = useState<QuickMatchDialogState>({
     open: false,
@@ -2350,8 +2349,8 @@ export default function BankReconciliation() {
     setSelectedTxForVoucher(tx);
     setVoucherType(tx.type === "debit" ? "payment" : "receipt");
     setVoucherDescription(tx.description);
-    // Same GST Treatment options as Expenses — default Out of Scope for bank lines
-    setVoucherGstTreatment("out_of_scope");
+    // Same GST Treatment options as Expenses — start on SELECT so user picks one
+    setVoucherGstTreatment("select");
 
     // Auto select ledger account if possible
     if (tx.description.toLowerCase().includes("charge")) {
@@ -2369,6 +2368,14 @@ export default function BankReconciliation() {
         title: "Missing Information",
         description: "Please select a ledger account and ensure a bank account is selected.",
         variant: "destructive"
+      });
+      return;
+    }
+    if (!voucherGstTreatment || voucherGstTreatment === "select") {
+      toast({
+        title: "GST Treatment required",
+        description: "Please select a GST Treatment before saving.",
+        variant: "destructive",
       });
       return;
     }
@@ -2610,99 +2617,99 @@ export default function BankReconciliation() {
   return (
     <div className="space-y-6 pb-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => setLocation("/dashboard")} className="h-9 w-9">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Bank Reconciliation</h1>
-              {step === 4 && (
-                <Badge className={reconSummary.isBalanced ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"}>
-                  {reconSummary.isBalanced ? "Reconciled" : "Not Reconciled"}
-                </Badge>
-              )}
-            </div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[32px] font-bold leading-tight tracking-tight text-[#1E3A8A]">Bank Reconciliation</h1>
+            {step === 4 && (
+              <Badge className={reconSummary.isBalanced ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"}>
+                {reconSummary.isBalanced ? "Reconciled" : "Not Reconciled"}
+              </Badge>
+            )}
           </div>
         </div>
 
         {/* Wizard Steps indicator */}
-        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground bg-muted/40 p-1.5 rounded-lg border">
-          <span className={`px-2.5 py-1 rounded-md ${step === 1 ? "bg-white shadow text-primary font-semibold" : ""}`}>1. Upload & Match</span>
-          <ChevronRight className="h-3 w-3" />
-          <span className={`px-2.5 py-1 rounded-md ${step === 2 ? "bg-white shadow text-primary font-semibold" : ""}`}>2. Review & Resolve</span>
-          <ChevronRight className="h-3 w-3" />
-          <span className={`px-2.5 py-1 rounded-md ${step === 3 ? "bg-white shadow text-primary font-semibold" : ""}`}>3. Reconciliation</span>
-          <ChevronRight className="h-3 w-3" />
-          <span className={`px-2.5 py-1 rounded-md ${step === 4 ? "bg-white shadow text-primary font-semibold" : ""}`}>4. Finish</span>
+        <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold">
+          {[
+            { n: 1, label: "1. Upload & Match" },
+            { n: 2, label: "2. Review & Resolve" },
+            { n: 3, label: "3. Reconciliation" },
+            { n: 4, label: "4. Finish" },
+          ].map((s, i) => (
+            <div key={s.n} className="flex items-center gap-2">
+              {i > 0 && <ChevronRight className="h-4 w-4 text-[#94A3B8]" />}
+              <span
+                className={
+                  step === s.n
+                    ? "rounded-full bg-[#2563EB] px-4 py-2 text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]"
+                    : "rounded-full border border-[#E2E8F0] bg-white px-4 py-2 text-[#64748B]"
+                }
+              >
+                {s.label}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 
       {/* STEP 1: Match dashboard (empty landing upload page skipped — use Upload New below) */}
       {step === 1 && (
-        <>
-            {/* Active Reconciliation Dashboard */}
-            <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
-              {/* Main Content Area */}
-              <div className="xl:col-span-3 space-y-6 min-w-0">
-                {/* Filters Bar — one line at 100%, two lines at 150% */}
-                <div className="@container min-w-0">
-                  <div className="flex flex-col gap-3 bg-card p-3 sm:p-4 rounded-xl border shadow-sm @[820px]:flex-row @[820px]:items-center">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <select
-                        value={selectedAccount}
-                        onChange={(e) => setSelectedAccount(e.target.value)}
-                        className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm font-medium shadow-sm focus:outline-none"
-                      >
-                        {bankAccounts.length > 0 ? (
-                          bankAccounts.map(a => (
-                            <option key={a.id} value={String(a.id)}>{a.code} {a.name}</option>
-                          ))
-                        ) : (
-                          <option value="">No Bank Accounts Found</option>
-                        )}
-                      </select>
+        <div className="space-y-6">
+            {/* Filters + KPIs full width */}
+            <div className="space-y-6">
+                {/* Filters Bar */}
+                <div className="min-w-0">
+                  <div className="grid w-full grid-cols-1 items-center gap-2 rounded-2xl border border-[#E5E7EB] bg-white p-3 shadow-sm sm:grid-cols-[minmax(0,1.4fr)_minmax(130px,0.9fr)_auto_minmax(130px,0.9fr)_auto_auto] sm:gap-2.5 sm:p-3.5">
+                    <select
+                      value={selectedAccount}
+                      onChange={(e) => setSelectedAccount(e.target.value)}
+                      className="h-9 w-full min-w-0 truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[15px] font-medium text-[#0F172A] shadow-sm focus:border-[#2563EB] focus:outline-none"
+                    >
+                      {bankAccounts.length > 0 ? (
+                        bankAccounts.map(a => (
+                          <option key={a.id} value={String(a.id)}>{a.code} {a.name}</option>
+                        ))
+                      ) : (
+                        <option value="">No Bank Accounts Found</option>
+                      )}
+                    </select>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="w-[158px] shrink-0 overflow-hidden rounded-md">
-                          <SyncBridgeDatePicker
-                            value={dateFrom}
-                            onChange={setDateFrom}
-                            placeholder="From"
-                            max={dateTo || undefined}
-                            className="h-9"
-                          />
-                        </div>
-                        <span className="text-xs text-muted-foreground shrink-0">to</span>
-                        <div className="w-[158px] shrink-0 overflow-hidden rounded-md">
-                          <SyncBridgeDatePicker
-                            value={dateTo}
-                            onChange={setDateTo}
-                            placeholder="To"
-                            min={dateFrom || undefined}
-                            className="h-9"
-                          />
-                        </div>
-                      </div>
+                    <div className="min-w-0 overflow-hidden rounded-lg">
+                      <SyncBridgeDatePicker
+                        value={dateFrom}
+                        onChange={setDateFrom}
+                        placeholder="From"
+                        max={dateTo || undefined}
+                        className="h-9 w-full"
+                      />
+                    </div>
+                    <span className="hidden self-center justify-self-center text-[13px] leading-none text-[#94A3B8] sm:inline">to</span>
+                    <div className="min-w-0 overflow-hidden rounded-lg">
+                      <SyncBridgeDatePicker
+                        value={dateTo}
+                        onChange={setDateTo}
+                        placeholder="To"
+                        min={dateFrom || undefined}
+                        className="h-9 w-full"
+                      />
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        variant="outline"
-                        onClick={() => setTransactions([])}
-                        className="h-9 shrink-0 whitespace-nowrap px-3 text-sm text-rose-600 border-rose-200 hover:bg-rose-50"
-                      >
-                        Clear Statement
-                      </Button>
-                      <Button
-                        onClick={() => fileInputRef.current?.click()}
-                        className="bg-[#2563EB] hover:bg-[#1D4ED8] gap-1.5 h-9 shrink-0 overflow-hidden whitespace-nowrap px-3 text-sm inline-flex items-center justify-center"
-                      >
-                        <Upload className="h-4 w-4 shrink-0" />
-                        <span>Upload Statement</span>
-                      </Button>
-                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() => setTransactions([])}
+                      className="h-9 w-full gap-1.5 whitespace-nowrap rounded-lg border-rose-200 px-3 text-[14px] font-semibold text-rose-600 hover:bg-rose-50 sm:w-auto"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear Statement
+                    </Button>
+                    <Button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#2563EB] px-3.5 text-[14px] font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)] hover:bg-[#1D4ED8] sm:w-auto"
+                    >
+                      <Upload className="h-3.5 w-3.5 shrink-0" />
+                      <span>Upload Statement</span>
+                    </Button>
                     <input
                       type="file"
                       ref={fileInputRef}
@@ -2714,150 +2721,175 @@ export default function BankReconciliation() {
                 </div>
 
                 {/* KPI Cards */}
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <Card className="border-l-4 border-l-emerald-500 shadow-sm">
-                    <CardContent className="p-4 flex flex-col justify-between h-full">
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-5 md:gap-4">
+                  <Card className="rounded-2xl border border-emerald-100 bg-[#F0FDF4] shadow-sm">
+                    <CardContent className="flex h-full flex-col justify-between p-4 sm:p-5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground font-medium">Auto Matched</span>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                        <span className="text-sm font-semibold text-emerald-700">Auto Matched</span>
+                        <CheckCircle2 className="h-5 w-5 text-emerald-500" />
                       </div>
                       <div className="mt-2">
-                        <p className="text-2xl font-bold text-emerald-600">{stats.matchedCount}</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">{formatCurrency(stats.matchedAmount)}</p>
+                        <p className="text-3xl font-bold text-emerald-600">{stats.matchedCount}</p>
+                        <p className="mt-0.5 text-xs font-medium text-emerald-700/70">{formatCurrency(stats.matchedAmount)}</p>
                       </div>
                     </CardContent>
                   </Card>
 
-                  <Card className="border-l-4 border-l-amber-500 shadow-sm">
-                    <CardContent className="p-4 flex flex-col justify-between h-full">
+                  <Card className="rounded-2xl border border-amber-100 bg-[#FFFBEB] shadow-sm">
+                    <CardContent className="flex h-full flex-col justify-between p-4 sm:p-5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground font-medium">Need Review</span>
-                        <AlertCircle className="h-4 w-4 text-amber-500" />
+                        <span className="text-sm font-semibold text-amber-700">Need Review</span>
+                        <Clock className="h-5 w-5 text-amber-500" />
                       </div>
                       <div className="mt-2">
-                        <p className="text-2xl font-bold text-amber-600">{stats.needReviewCount}</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">{formatCurrency(stats.needReviewAmount)}</p>
+                        <p className="text-3xl font-bold text-amber-600">{stats.needReviewCount}</p>
+                        <p className="mt-0.5 text-xs font-medium text-amber-700/70">{formatCurrency(stats.needReviewAmount)}</p>
                       </div>
                     </CardContent>
                   </Card>
 
-                  <Card className="border-l-4 border-l-rose-500 shadow-sm">
-                    <CardContent className="p-4 flex flex-col justify-between h-full">
+                  <Card className="rounded-2xl border border-rose-100 bg-[#FFF1F2] shadow-sm">
+                    <CardContent className="flex h-full flex-col justify-between p-4 sm:p-5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground font-medium">Unmatched</span>
-                        <XCircle className="h-4 w-4 text-rose-500" />
+                        <span className="text-sm font-semibold text-rose-700">Unmatched</span>
+                        <AlertCircle className="h-5 w-5 text-rose-500" />
                       </div>
                       <div className="mt-2">
-                        <p className="text-2xl font-bold text-rose-600">{stats.unmatchedCount}</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">{formatCurrency(stats.unmatchedAmount)}</p>
+                        <p className="text-3xl font-bold text-rose-600">{stats.unmatchedCount}</p>
+                        <p className="mt-0.5 text-xs font-medium text-rose-700/70">{formatCurrency(stats.unmatchedAmount)}</p>
                       </div>
                     </CardContent>
                   </Card>
 
-                  <Card className="border-l-4 border-l-gray-400 shadow-sm">
-                    <CardContent className="p-4 flex flex-col justify-between h-full">
+                  <Card className="rounded-2xl border border-slate-200 bg-[#F8FAFC] shadow-sm">
+                    <CardContent className="flex h-full flex-col justify-between p-4 sm:p-5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground font-medium">Ignored</span>
-                        <MinusCircle className="h-4 w-4 text-gray-400" />
+                        <span className="text-sm font-semibold text-slate-600">Ignored</span>
+                        <MinusCircle className="h-5 w-5 text-slate-400" />
                       </div>
                       <div className="mt-2">
-                        <p className="text-2xl font-bold text-gray-600">{stats.ignoredCount}</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">{formatCurrency(stats.ignoredAmount)}</p>
+                        <p className="text-3xl font-bold text-slate-600">{stats.ignoredCount}</p>
+                        <p className="mt-0.5 text-xs font-medium text-slate-500">{formatCurrency(stats.ignoredAmount)}</p>
                       </div>
                     </CardContent>
                   </Card>
 
-                  <Card className="shadow-sm bg-gradient-to-br from-blue-50 to-indigo-50 border-blue-100">
-                    <CardContent className="p-4 flex flex-col justify-between h-full">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-blue-700 font-semibold">Progress</span>
-                        <Sparkles className="h-4 w-4 text-blue-500 animate-pulse" />
+                  <Card className="rounded-2xl border border-blue-100 bg-gradient-to-br from-[#EFF6FF] to-[#DBEAFE] shadow-sm">
+                    <CardContent className="flex h-full items-center gap-3 p-4 sm:p-5">
+                      <div
+                        className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full"
+                        style={{
+                          background: `conic-gradient(#2563EB ${Math.min(100, stats.progressPercent)}%, #BFDBFE 0)`,
+                        }}
+                      >
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-xs font-bold text-[#2563EB]">
+                          {stats.progressPercent}%
+                        </div>
                       </div>
-                      <div className="mt-2">
-                        <p className="text-2xl font-bold text-blue-700">{stats.progressPercent}%</p>
-                        <p className="text-[11px] text-blue-600 mt-0.5">{stats.matchedCount} / {stats.totalCount} Txns</p>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#1D4ED8]">Progress</p>
+                        <p className="mt-0.5 text-[13px] font-semibold text-[#2563EB]">
+                          {stats.matchedCount}/{stats.totalCount} Items
+                        </p>
                       </div>
                     </CardContent>
                   </Card>
                 </div>
 
-                {/* Transactions Table Area */}
-                <Card className="shadow-sm">
-                  <CardHeader className="pb-3 border-b">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      {/* Tabs */}
-                      <div className="flex flex-wrap items-center gap-1.5 border p-1 rounded-lg bg-muted/30 text-xs font-medium w-fit">
-                        <button onClick={() => setActiveTab("all")} className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === "all" ? "bg-white shadow text-primary" : "text-muted-foreground hover:text-foreground"}`}>All ({stats.totalCount})</button>
-                        <button onClick={() => setActiveTab("matched")} className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === "matched" ? "bg-white shadow text-emerald-600" : "text-muted-foreground hover:text-foreground"}`}>Auto Matched ({stats.matchedCount})</button>
-                        <button onClick={() => setActiveTab("need_review")} className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === "need_review" ? "bg-white shadow text-amber-600" : "text-muted-foreground hover:text-foreground"}`}>Need Review ({stats.needReviewCount})</button>
-                        <button onClick={() => setActiveTab("unmatched")} className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === "unmatched" ? "bg-white shadow text-rose-600" : "text-muted-foreground hover:text-foreground"}`}>Unmatched ({stats.unmatchedCount})</button>
-                        <button onClick={() => setActiveTab("ignored")} className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === "ignored" ? "bg-white shadow text-gray-600" : "text-muted-foreground hover:text-foreground"}`}>Ignored ({stats.ignoredCount})</button>
+            </div>
+
+            {/* Table + sidebar: same bottom edge */}
+            <div className="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-4">
+              <div className="flex min-h-[560px] min-w-0 flex-col xl:col-span-3">
+                <Card className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] shadow-sm">
+                  <CardHeader className="shrink-0 border-b border-[#EEF2F7] pb-3.5 pt-4">
+                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                      <div className="flex w-fit flex-wrap items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1.5 text-sm font-semibold">
+                        <button onClick={() => setActiveTab("all")} className={`rounded-lg px-3.5 py-2 transition-colors ${activeTab === "all" ? "bg-white text-[#2563EB] shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}>All ({stats.totalCount})</button>
+                        <button onClick={() => setActiveTab("matched")} className={`rounded-lg px-3.5 py-2 transition-colors ${activeTab === "matched" ? "bg-white text-emerald-600 shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}>Auto Matched ({stats.matchedCount})</button>
+                        <button onClick={() => setActiveTab("need_review")} className={`rounded-lg px-3.5 py-2 transition-colors ${activeTab === "need_review" ? "bg-white text-amber-600 shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}>Need Review ({stats.needReviewCount})</button>
+                        <button onClick={() => setActiveTab("unmatched")} className={`rounded-lg px-3.5 py-2 transition-colors ${activeTab === "unmatched" ? "bg-white text-rose-600 shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}>Unmatched ({stats.unmatchedCount})</button>
+                        <button onClick={() => setActiveTab("ignored")} className={`rounded-lg px-3.5 py-2 transition-colors ${activeTab === "ignored" ? "bg-white text-slate-600 shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}>Ignored ({stats.ignoredCount})</button>
                       </div>
 
-                      {/* Search */}
-                      <div className="relative w-full sm:w-64">
-                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                        <Input 
-                          placeholder="Search description, ref..." 
-                          className="pl-8 h-8 text-xs"
+                      <div className="relative w-full max-w-md sm:w-72">
+                        <Search className="absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-[#94A3B8]" />
+                        <Input
+                          placeholder="Search description, reference..."
+                          className="h-11 rounded-xl border-[#E2E8F0] bg-white pl-10 text-sm placeholder:text-[#94A3B8] focus-visible:border-[#2563EB] focus-visible:ring-[#2563EB]/25"
                           value={searchQuery}
                           onChange={(e) => setSearchTerm(e.target.value)}
                         />
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="p-0">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm border-collapse">
+                  <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+                    <div className="min-h-0 flex-1 overflow-x-auto">
+                      <table className="w-full border-collapse text-[13px]">
                         <thead>
-                          <tr className="border-b bg-muted/20 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            <th className="px-3 py-3 text-left whitespace-nowrap">Transaction Date</th>
-                            <th className="px-3 py-3 text-left whitespace-nowrap">Value Date</th>
-                            <th className="px-3 py-3 text-left min-w-[200px]">Transaction Details</th>
-                            <th className="px-3 py-3 text-left whitespace-nowrap">Chq / Ref No.</th>
-                            <th className="px-3 py-3 text-right whitespace-nowrap">Credit</th>
-                            <th className="px-3 py-3 text-right whitespace-nowrap">Debit</th>
-                            <th className="px-3 py-3 text-right whitespace-nowrap">Balance</th>
-                            <th className="px-3 py-3 text-left">Matched with (Books)</th>
-                            <th className="px-3 py-3 text-center">Status</th>
-                            <th className="px-3 py-3 text-right">Actions</th>
+                          <tr className="border-b border-[#EEF2F7] bg-[#F8FAFC] font-sans text-[13px] font-semibold uppercase tracking-wider text-[#334155]">
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-left">Transaction Date</th>
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-left">Value Date</th>
+                            <th className="min-w-[200px] px-3.5 py-3.5 text-left">Transaction Details</th>
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-left">Chq / Ref No.</th>
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-right">Credit</th>
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-right">Debit</th>
+                            <th className="whitespace-nowrap px-3.5 py-3.5 text-right">Balance</th>
+                            <th className="px-3.5 py-3.5 text-left">Matched With (Books)</th>
+                            <th className="px-3.5 py-3.5 text-center">Status</th>
+                            <th className="px-3.5 py-3.5 text-right">Actions</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y text-xs">
+                        <tbody className="divide-y divide-[#EEF2F7] text-[13px]">
+                          {paginatedTransactions.length === 0 ? (
+                            <tr>
+                              <td colSpan={10} className="px-6 py-20">
+                                <div className="mx-auto flex max-w-md flex-col items-center text-center">
+                                  <div className="mb-4 flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                                    <Search className="h-8 w-8" strokeWidth={1.75} />
+                                  </div>
+                                  <p className="text-[15px] font-semibold text-[#0F172A]">No transactions found</p>
+                                  <p className="mt-1.5 text-sm leading-relaxed text-[#64748B]">
+                                    Upload a bank statement to view and match transactions.
+                                  </p>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
                           {paginatedTransactions.map((tx) => (
                             <tr key={tx.id} className="hover:bg-muted/10 transition-colors">
-                              <td className="px-3 py-3 font-medium text-muted-foreground whitespace-pre-line leading-snug">
+                              <td className="px-3.5 py-3.5 font-medium text-muted-foreground whitespace-pre-line leading-snug">
                                 {tx.dateDisplay || formatPeriodDate(tx.date) || tx.date}
                               </td>
-                              <td className="px-3 py-3 text-muted-foreground whitespace-nowrap">
+                              <td className="px-3.5 py-3.5 text-muted-foreground whitespace-nowrap">
                                 {tx.valueDateDisplay || (tx.valueDate ? formatPeriodDate(tx.valueDate) : "—")}
                               </td>
-                              <td className="px-3 py-3 font-medium max-w-[320px]" title={tx.description}>
+                              <td className="px-3.5 py-3.5 font-medium max-w-[320px]" title={tx.description}>
                                 <span className="whitespace-normal break-words leading-snug">{tx.description}</span>
                               </td>
-                              <td className="px-3 py-3 font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                              <td className="px-3.5 py-3.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
                                 {tx.refNo || "—"}
                               </td>
-                              <td className="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap text-emerald-600">
+                              <td className="px-3.5 py-3.5 text-right font-bold tabular-nums whitespace-nowrap text-emerald-600">
                                 {tx.type === "credit" ? formatIndianAmount(tx.amount) : "—"}
                               </td>
-                              <td className="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap text-rose-600">
+                              <td className="px-3.5 py-3.5 text-right font-bold tabular-nums whitespace-nowrap text-rose-600">
                                 {tx.type === "debit" ? formatIndianAmount(tx.amount) : "—"}
                               </td>
-                              <td className="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap text-slate-800">
+                              <td className="px-3.5 py-3.5 text-right font-bold tabular-nums whitespace-nowrap text-slate-800">
                                 {tx.balanceDisplay ?? (tx.balance != null ? formatIndianAmount(tx.balance) : "—")}
                               </td>
-                              <td className="px-3 py-3 font-semibold text-slate-700">
+                              <td className="px-3.5 py-3.5 font-semibold text-slate-700">
                                 {tx.matchedType ? (
                                   <span className="flex items-center gap-1">
-                                    <FileText className="h-3 w-3 text-blue-500" />
-                                    {tx.matchedType} <span className="font-mono text-[10px] text-muted-foreground">({tx.matchedRef})</span>
+                                    <FileText className="h-3.5 w-3.5 text-blue-500" />
+                                    {tx.matchedType} <span className="font-mono text-[11px] text-muted-foreground">({tx.matchedRef})</span>
                                   </span>
                                 ) : (
                                   <span className="text-muted-foreground italic">No Match Found</span>
                                 )}
                               </td>
-                              <td className="px-3 py-3 text-center whitespace-nowrap">
+                              <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
                                 {tx.status === "matched" ? (
                                   <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-50 shadow-none">Matched</Badge>
                                 ) : tx.status === "need_review" ? (
@@ -2872,23 +2904,23 @@ export default function BankReconciliation() {
                                 <div className="flex items-center justify-end gap-1.5">
                                   {tx.status === "need_review" && (
                                     <>
-                                      <Button size="sm" variant="outline" className="h-7 text-[10px] border-emerald-500 text-emerald-600 hover:bg-emerald-50" disabled={quickMatchLoadingId === tx.id} onClick={() => handleActionClick(tx, "match")}>
-                                        {quickMatchLoadingId === tx.id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Quick Match"}
+                                      <Button size="sm" variant="outline" className="h-8 text-xs border-emerald-500 text-emerald-600 hover:bg-emerald-50" disabled={quickMatchLoadingId === tx.id} onClick={() => handleActionClick(tx, "match")}>
+                                        {quickMatchLoadingId === tx.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Quick Match"}
                                       </Button>
-                                      <Button size="sm" variant="outline" className="h-7 text-[10px]" onClick={() => { setStep(2); handleCreateVoucherClick(tx); }}>Create Voucher</Button>
+                                      <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => { setStep(2); handleCreateVoucherClick(tx); }}>Create Voucher</Button>
                                     </>
                                   )}
                                   {tx.status === "unmatched" && (
                                     <>
-                                      <Button size="sm" variant="outline" className="h-7 text-[10px] border-amber-500 text-amber-600 hover:bg-amber-50" onClick={() => handleActionClick(tx, "review")}>Mark Review</Button>
-                                      <Button size="sm" variant="outline" className="h-7 text-[10px]" onClick={() => handleActionClick(tx, "ignore")}>Ignore</Button>
+                                      <Button size="sm" variant="outline" className="h-8 text-xs border-amber-500 text-amber-600 hover:bg-amber-50" onClick={() => handleActionClick(tx, "review")}>Mark Review</Button>
+                                      <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => handleActionClick(tx, "ignore")}>Ignore</Button>
                                     </>
                                   )}
                                   {tx.status === "matched" && (
                                     <span className="text-emerald-600 font-semibold flex items-center gap-1"><Check className="h-4.5 w-4.5" /> Verified</span>
                                   )}
                                   {tx.status === "ignored" && (
-                                    <Button size="sm" variant="ghost" className="h-7 text-[10px] text-muted-foreground" onClick={() => handleActionClick(tx, "review")}>Restore</Button>
+                                    <Button size="sm" variant="ghost" className="h-8 text-xs text-muted-foreground" onClick={() => handleActionClick(tx, "review")}>Restore</Button>
                                   )}
                                 </div>
                               </td>
@@ -2896,49 +2928,41 @@ export default function BankReconciliation() {
                           ))}
                         </tbody>
                       </table>
-                      <ListPagination page={txPage} totalPages={txTotalPages} onPageChange={setTxPage} />
                     </div>
+                    <ListPagination page={txPage} totalPages={txTotalPages} onPageChange={setTxPage} alwaysShow />
                   </CardContent>
                 </Card>
-
-                {/* Bottom buttons */}
-                <div className="flex justify-end items-center bg-card p-4 rounded-xl border shadow-sm">
-                  <Button onClick={() => setStep(2)} className="bg-[#2563EB] hover:bg-[#1D4ED8] gap-2">
-                    Next: Review {stats.needReviewCount} Items <ArrowRight className="h-4 w-4" />
-                  </Button>
-                </div>
               </div>
 
               {/* Right Sidebar */}
-              <div className="space-y-6 min-w-0">
-                {/* Reconciliation Summary Card */}
-                <Card className="shadow-sm overflow-hidden min-w-0">
-                  <CardHeader className="pb-3 border-b">
-                    <CardTitle className="text-sm font-bold text-slate-800">Reconciliation Summary</CardTitle>
-                    <p className="text-[11px] text-muted-foreground">as on 31 Jul 2026</p>
+              <div className="flex min-w-0 flex-col gap-4 self-start">
+                <Card className="min-w-0 shrink-0 overflow-hidden rounded-2xl border border-[#E5E7EB] shadow-sm">
+                  <CardHeader className="border-b border-[#EEF2F7] pb-3.5 pt-4">
+                    <CardTitle className="text-base font-bold text-[#0F172A]">Reconciliation Summary</CardTitle>
+                    <p className="text-xs text-[#94A3B8]">as on 31 Jul 2026</p>
                   </CardHeader>
-                  <CardContent className="p-4 space-y-4 text-xs min-w-0">
-                    <div className="flex justify-between items-start gap-3 min-w-0">
-                      <span className="text-muted-foreground min-w-0 flex-1 leading-snug">Bank Statement Closing Balance</span>
-                      <span className="font-bold text-slate-800 shrink-0 tabular-nums text-right">
+                  <CardContent className="min-w-0 space-y-4 p-4 text-sm">
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <span className="min-w-0 flex-1 leading-snug text-[#64748B]">Bank Statement Closing Balance</span>
+                      <span className="shrink-0 text-right font-bold tabular-nums text-[#0F172A]">
                         {formatCurrency(reconSummary.adjustedBankBalance)}
                       </span>
                     </div>
-                    <div className="flex justify-between items-start gap-3 min-w-0">
-                      <span className="text-muted-foreground min-w-0 flex-1 leading-snug">Book Balance (As per Books)</span>
-                      <span className="font-bold text-slate-800 shrink-0 tabular-nums text-right">
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <span className="min-w-0 flex-1 leading-snug text-[#64748B]">Book Balance (As per Books)</span>
+                      <span className="shrink-0 text-right font-bold tabular-nums text-[#0F172A]">
                         {formatCurrency(reconSummary.booksBalance)}
                       </span>
                     </div>
-                    <div className="border-t pt-3 space-y-2 min-w-0">
-                      <div className="flex justify-between items-center gap-3 min-w-0">
-                        <span className="font-semibold text-slate-800 shrink-0">Difference</span>
-                        <p className={`font-bold shrink-0 tabular-nums text-right ${reconSummary.isBalanced ? "text-emerald-600" : "text-rose-600"}`}>
+                    <div className="min-w-0 space-y-2 border-t border-[#EEF2F7] pt-3">
+                      <div className="flex min-w-0 items-center justify-between gap-3">
+                        <span className="shrink-0 font-semibold text-[#0F172A]">Difference</span>
+                        <p className={`shrink-0 text-right font-bold tabular-nums ${reconSummary.isBalanced ? "text-emerald-600" : "text-rose-600"}`}>
                           {formatCurrency(reconSummary.difference)}
                         </p>
                       </div>
-                      <div className="flex justify-end min-w-0">
-                        <Badge className={`max-w-full shadow-none whitespace-nowrap ${reconSummary.isBalanced ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`}>
+                      <div className="flex min-w-0 justify-end">
+                        <Badge className={`max-w-full whitespace-nowrap shadow-none ${transactions.length === 0 ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : reconSummary.isBalanced ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "border border-amber-200 bg-amber-50 text-amber-700"}`}>
                           {transactions.length === 0 ? "No statement" : reconSummary.isBalanced ? "Perfectly Matched" : "Needs Attention"}
                         </Badge>
                       </div>
@@ -2946,76 +2970,102 @@ export default function BankReconciliation() {
                   </CardContent>
                 </Card>
 
-                {/* Breakdown Card */}
-                <Card className="shadow-sm">
-                  <CardHeader className="pb-3 border-b">
-                    <CardTitle className="text-sm font-bold text-slate-800">Breakdown</CardTitle>
+                <Card className="shrink-0 overflow-hidden rounded-2xl border border-[#E5E7EB] shadow-sm">
+                  <CardHeader className="border-b border-[#EEF2F7] py-3">
+                    <CardTitle className="text-base font-bold text-[#0F172A]">Breakdown</CardTitle>
                   </CardHeader>
-                  <CardContent className="p-4 space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                        <span className="text-slate-600">Auto Matched</span>
+                  <CardContent className="space-y-3 p-4 text-sm">
+                    <div className="flex justify-center">
+                      <div
+                        className="relative flex h-20 w-20 items-center justify-center rounded-full"
+                        style={{
+                          background: `conic-gradient(#10B981 0 ${stats.progressPercent}%, #F59E0B ${stats.progressPercent}% ${stats.progressPercent + (stats.totalCount ? (stats.needReviewCount / Math.max(stats.totalCount, 1)) * 100 : 0)}%, #F43F5E ${stats.progressPercent + (stats.totalCount ? (stats.needReviewCount / Math.max(stats.totalCount, 1)) * 100 : 0)}% ${stats.progressPercent + (stats.totalCount ? ((stats.needReviewCount + stats.unmatchedCount) / Math.max(stats.totalCount, 1)) * 100 : 0)}%, #94A3B8 0)`,
+                        }}
+                      >
+                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-sm font-bold text-[#0F172A]">
+                          {stats.totalCount || 0}
+                        </div>
                       </div>
-                      <span className="font-semibold text-slate-800">{stats.matchedCount} ({stats.progressPercent}%)</span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-                        <span className="text-slate-600">Need Review</span>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                          <span className="text-[#64748B]">Auto Matched</span>
+                        </div>
+                        <span className="font-semibold text-[#0F172A]">{stats.matchedCount} ({stats.progressPercent}%)</span>
                       </div>
-                      <span className="font-semibold text-slate-800">{stats.needReviewCount}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
-                        <span className="text-slate-600">Unmatched</span>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                          <span className="text-[#64748B]">Need Review</span>
+                        </div>
+                        <span className="font-semibold text-[#0F172A]">{stats.needReviewCount}</span>
                       </div>
-                      <span className="font-semibold text-slate-800">{stats.unmatchedCount}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-gray-400" />
-                        <span className="text-slate-600">Ignored</span>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                          <span className="text-[#64748B]">Unmatched</span>
+                        </div>
+                        <span className="font-semibold text-[#0F172A]">{stats.unmatchedCount}</span>
                       </div>
-                      <span className="font-semibold text-slate-800">{stats.ignoredCount}</span>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full bg-slate-400" />
+                          <span className="text-[#64748B]">Ignored</span>
+                        </div>
+                        <span className="font-semibold text-[#0F172A]">{stats.ignoredCount}</span>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
 
-                {/* Recent Reconciliations */}
-                <Card className="shadow-sm">
-                  <CardHeader className="pb-3 border-b flex flex-row items-center justify-between">
-                    <CardTitle className="text-sm font-bold text-slate-800">Recent Reconciliations</CardTitle>
-                    <Button variant="link" size="sm" className="text-xs text-[#2563EB] p-0 h-auto">View All</Button>
+                <Card className="shrink-0 overflow-hidden rounded-2xl border border-[#E5E7EB] shadow-sm">
+                  <CardHeader className="flex flex-row items-center justify-between border-b border-[#EEF2F7] py-3">
+                    <CardTitle className="text-base font-bold text-[#0F172A]">Recent Reconciliations</CardTitle>
+                    <Button variant="link" size="sm" className="h-auto p-0 text-sm font-semibold text-[#2563EB]">View All →</Button>
                   </CardHeader>
-                  <CardContent className="p-4 space-y-3 text-xs">
-                    <div className="flex justify-between items-center">
-                      <span className="font-medium text-slate-700">01 Jul - 31 Jul 2026</span>
+                  <CardContent className="space-y-2.5 px-4 py-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#334155]">01 Jul - 31 Jul 2026</span>
                       <div className="flex items-center gap-2">
-                        <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-100 shadow-none">Reconciled</Badge>
-                        <span className="font-semibold text-slate-800">100%</span>
+                        <Badge className="border border-emerald-100 bg-emerald-50 text-emerald-700 shadow-none">Reconciled</Badge>
+                        <span className="font-semibold text-[#0F172A]">100%</span>
                       </div>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="font-medium text-slate-700">01 Jun - 30 Jun 2026</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#334155]">01 Jun - 30 Jun 2026</span>
                       <div className="flex items-center gap-2">
-                        <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-100 shadow-none">Reconciled</Badge>
-                        <span className="font-semibold text-slate-800">100%</span>
+                        <Badge className="border border-emerald-100 bg-emerald-50 text-emerald-700 shadow-none">Reconciled</Badge>
+                        <span className="font-semibold text-[#0F172A]">100%</span>
                       </div>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="font-medium text-slate-700">01 May - 31 May 2026</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#334155]">01 May - 31 May 2026</span>
                       <div className="flex items-center gap-2">
-                        <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-100 shadow-none">Reconciled</Badge>
-                        <span className="font-semibold text-slate-800">100%</span>
+                        <Badge className="border border-emerald-100 bg-emerald-50 text-emerald-700 shadow-none">Reconciled</Badge>
+                        <span className="font-semibold text-[#0F172A]">100%</span>
                       </div>
                     </div>
                   </CardContent>
                 </Card>
               </div>
             </div>
-        </>
+
+            <div className="flex items-center justify-end xl:w-3/4 xl:pr-6">
+              <Button
+                onClick={() => setStep(2)}
+                className="h-12 gap-2 rounded-xl border-0 px-7 text-[15px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+                style={{
+                  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                  backgroundColor: "#2B7BE8",
+                  borderColor: "transparent",
+                }}
+              >
+                Next: Review {stats.needReviewCount} Items <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+        </div>
       )}
 
       {/* STEP 2: REVIEW & RESOLVE */}
@@ -3038,7 +3088,7 @@ export default function BankReconciliation() {
               <div className="overflow-hidden">
                 <table className="w-full text-sm border-collapse">
                   <thead>
-                    <tr className="border-b bg-muted/20 text-xs font-semibold text-muted-foreground uppercase">
+                    <tr className="border-b bg-muted/20 font-sans text-[13px] font-semibold text-[#334155] uppercase">
                       <th className="px-4 py-3 text-left whitespace-nowrap">Date</th>
                       <th className="px-4 py-3 text-left">Description (Bank)</th>
                       <th className="px-4 py-3 text-right whitespace-nowrap">Credit</th>
@@ -3177,13 +3227,14 @@ export default function BankReconciliation() {
                   <div className="space-y-1.5 min-w-0">
                     <label className="text-xs font-semibold text-slate-700">GST Treatment</label>
                     <Select
-                      value={voucherGstTreatment || "out_of_scope"}
+                      value={voucherGstTreatment || "select"}
                       onValueChange={setVoucherGstTreatment}
                     >
                       <SelectTrigger className="h-9 bg-background">
-                        <SelectValue />
+                        <SelectValue placeholder="SELECT" />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="select">SELECT</SelectItem>
                         {GST_TREATMENTS.map((t) => (
                           <SelectItem key={t} value={t}>
                             {VOUCHER_GST_LABELS[t] ?? t}

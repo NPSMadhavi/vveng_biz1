@@ -28,15 +28,20 @@ export function ListPagination({
   totalPages,
   onPageChange,
   className,
+  alwaysShow = false,
 }: {
   page: number;
   totalPages: number;
   onPageChange: (page: number) => void;
   className?: string;
+  alwaysShow?: boolean;
 }) {
-  if (totalPages <= 1) return null;
+  const pagesCount = Math.max(totalPages, alwaysShow ? 1 : 0);
+  if (pagesCount <= 1 && !alwaysShow) return null;
+  if (pagesCount <= 0) return null;
 
-  const pages = getVisiblePages(page, totalPages);
+  const safePage = Math.min(Math.max(page, 1), pagesCount);
+  const pages = getVisiblePages(safePage, pagesCount);
 
   return (
     <div
@@ -47,8 +52,8 @@ export function ListPagination({
     >
       <button
         type="button"
-        disabled={page <= 1}
-        onClick={() => onPageChange(page - 1)}
+        disabled={safePage <= 1}
+        onClick={() => onPageChange(safePage - 1)}
         aria-label="Previous page"
         className="flex h-9 w-9 items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
       >
@@ -66,10 +71,10 @@ export function ListPagination({
             type="button"
             onClick={() => onPageChange(p)}
             aria-label={`Page ${p}`}
-            aria-current={page === p ? "page" : undefined}
+            aria-current={safePage === p ? "page" : undefined}
             className={cn(
               "flex h-9 min-w-9 items-center justify-center rounded-md px-2 text-sm font-medium transition-colors",
-              page === p
+              safePage === p
                 ? "bg-[#2563EB] text-white"
                 : "border border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-gray-50",
             )}
@@ -81,8 +86,8 @@ export function ListPagination({
 
       <button
         type="button"
-        disabled={page >= totalPages}
-        onClick={() => onPageChange(page + 1)}
+        disabled={safePage >= pagesCount}
+        onClick={() => onPageChange(safePage + 1)}
         aria-label="Next page"
         className="flex h-9 w-9 items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
       >

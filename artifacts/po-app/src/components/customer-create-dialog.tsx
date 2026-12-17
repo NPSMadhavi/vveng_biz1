@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -279,7 +280,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
             )}
           </div>)}
           <div className="space-y-1.5">
-            <Label>Quotation Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+            <Label>Quotation Terms &amp; Conditions <OptionalMark className="text-xs" /></Label>
             <Textarea
               value={form.quotationTerms || ""}
               onChange={e => setField("quotationTerms", e.target.value)}
@@ -288,7 +289,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onSuccess, initialNam
             />
           </div>
           <div className="space-y-1.5">
-            <Label>Invoice Terms &amp; Conditions <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+            <Label>Invoice Terms &amp; Conditions <OptionalMark className="text-xs" /></Label>
             <Textarea
               value={form.invoiceTerms || ""}
               onChange={e => setField("invoiceTerms", e.target.value)}

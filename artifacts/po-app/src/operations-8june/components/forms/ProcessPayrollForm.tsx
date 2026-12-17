@@ -29,6 +29,8 @@ import {
   getLastCompletedPayPeriod,
   normalizePayPeriodFromDate,
   payPeriodForFinancialYear,
+  isPayPeriodEligibleForProcessing,
+  PAYROLL_CURRENT_MONTH_ERROR,
 } from "@/operations-8june/lib/payroll-batch-utils";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import {
@@ -586,6 +588,15 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
   });
 
   const onSubmit = (data: ProcessPayrollFormData) => {
+    if (!isPayPeriodEligibleForProcessing(data.payPeriodStart, data.payPeriodEnd)) {
+      toast({
+        title: "Month not ready",
+        description: PAYROLL_CURRENT_MONTH_ERROR,
+        variant: "destructive",
+      });
+      return;
+    }
+
     if (Number(data.employeeId) === ALL_EMPLOYEES_ID) {
       const status = resolveBatchPayrollStatus(
         scopedConfigs,
@@ -743,7 +754,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
         <div className="lg:col-span-2 min-w-0 max-w-2xl">
           <Form {...form}>
-            <form onSubmit={(event) => { event.preventDefault(); }} className="space-y-8 [&_input:not([type=checkbox]):not([type=radio])]:rounded-lg [&_input:not([type=checkbox]):not([type=radio])]:border-[#E5E7EB] [&_input:not([type=checkbox]):not([type=radio])]:bg-[#F8FAFC] [&_input:not([type=checkbox]):not([type=radio])]:shadow-none [&_textarea]:rounded-lg [&_textarea]:border-[#E5E7EB] [&_textarea]:bg-[#F8FAFC] [&_textarea]:shadow-none [&_[role=combobox]]:rounded-lg [&_[role=combobox]]:border-[#E5E7EB] [&_[role=combobox]]:bg-[#F8FAFC] [&_[role=combobox]]:shadow-none">
+            <form onSubmit={(event) => { event.preventDefault(); }} className="space-y-8">
               <section className="space-y-4">
                 <ModalSectionHeader icon={User} title="Employee & Pay Period" />
                 <div className="space-y-4 max-w-2xl">
@@ -753,7 +764,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                       name="employeeId"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel className={payrollFormLabelClass}>Employee *</FormLabel>
+                          <FormLabel className="text-[17px] font-semibold text-[#334155]">Employee *</FormLabel>
                           <FormControl>
                             <EmployeeCombobox
                               employees={processEmployeeOptions}
@@ -782,7 +793,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                                   role="combobox"
                                   aria-expanded={expenseAccountPickerOpen}
                                   className={cn(
-                                    "w-full justify-between font-normal text-left h-9 px-3",
+                                    "h-11 w-full justify-between rounded-xl border-[#D6E4F5] bg-white px-3 text-left font-normal shadow-[0_1px_2px_rgba(43,123,232,0.08)] hover:border-[#BFDBFE]",
                                     !selectedAccount && "text-muted-foreground"
                                   )}
                                 >
@@ -854,7 +865,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                       name="payPeriodStart"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel className={payrollFormLabelClass}>Pay Period Start *</FormLabel>
+                          <FormLabel className="text-[17px] font-semibold text-[#334155]">Pay Period Start *</FormLabel>
                           <FormControl>
                             <StringDatePicker
                               value={field.value ?? ""}
@@ -870,7 +881,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                       name="payPeriodEnd"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel className={payrollFormLabelClass}>Pay Period End *</FormLabel>
+                          <FormLabel className="text-[17px] font-semibold text-[#334155]">Pay Period End *</FormLabel>
                           <FormControl>
                             <StringDatePicker
                               value={field.value ?? ""}
@@ -886,35 +897,38 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
               </section>
 
               <div className="flex justify-end gap-3">
-                <Button
+                <button
                   type="button"
-                  variant="outline"
                   onClick={onCancel}
-                  className={payrollCancelButtonClass}
+                  className="h-11 rounded-xl border-2 border-[#CBD5E1] bg-white px-6 text-[17px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
                 >
                   Cancel
-                </Button>
-                <Button
+                </button>
+                <button
                   type="button"
                   disabled={isSubmitDisabled}
                   onClick={handleProcessClick}
-                  className={payrollPrimaryButtonClass}
+                  className="h-11 rounded-xl border-0 px-6 text-base font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95 disabled:opacity-50"
+                  style={{
+                    backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                    backgroundColor: "#2B7BE8",
+                  }}
                 >
                   {processPayrollMutation.isPending
                     ? "Processing..."
                     : isAllEmployees
                       ? "Process All Employees"
-                      : "Process Payroll"}
-                </Button>
+                      : "Save"}
+                </button>
               </div>
             </form>
           </Form>
         </div>
 
         <div className="lg:col-span-1">
-          <div className="sticky top-4 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] p-5">
-            <h3 className="mb-1 flex items-center gap-2 text-base font-semibold text-[#111827]">
-              <Calculator className="h-4 w-4 text-[#2563EB]" />
+          <div className="sticky top-4 rounded-2xl border border-[#D6E4F5] bg-white p-5 shadow-[0_4px_16px_rgba(43,123,232,0.06)]">
+            <h3 className="mb-1 flex items-center gap-2 text-base font-semibold text-[#0F172A]">
+              <Calculator className="h-4 w-4 text-[#2B7BE8]" />
               Singapore Payroll Calculation
             </h3>
             {calculationPreview?.mode === "all" ? (
@@ -1097,12 +1111,19 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                 : "Payroll Already Processed"}
             </DialogTitle>
             <div className="space-y-2 pt-2 text-sm text-gray-600">
-              {processedDialogMode === "pending" || processedDialogMode === "overwrite" ? (
+              {processedDialogMode === "pending" ? (
                 <p>
                   Payroll for{" "}
                   <span className="font-semibold text-gray-900">{dialogMonthLabel}</span> is not
                   processed for some employees. Do you want to process payroll for all pending
                   employees?
+                </p>
+              ) : processedDialogMode === "overwrite" ? (
+                <p>
+                  Payroll for{" "}
+                  <span className="font-semibold text-gray-900">{dialogMonthLabel}</span> has
+                  already been processed. Do you want to update and re-process payroll with the
+                  latest changes?
                 </p>
               ) : (
                 <>
@@ -1111,13 +1132,13 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                     <span className="font-semibold text-gray-900">{dialogMonthLabel}</span> has
                     already been processed.
                   </p>
-                  <p>Payroll can be processed only once in a month.</p>
+                  <p>You can still re-process payroll if you want to update existing records.</p>
                 </>
               )}
             </div>
           </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0">
-            {processedDialogMode === "pending" ? (
+          <DialogFooter className="gap-2 sm:gap-2">
+            {processedDialogMode === "pending" || processedDialogMode === "overwrite" ? (
               <>
                 <Button
                   type="button"
@@ -1133,18 +1154,37 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                   onClick={handleConfirmOverwrite}
                   disabled={processPayrollMutation.isPending}
                 >
-                  {processPayrollMutation.isPending ? "Processing..." : "Yes, Proceed"}
+                  {processPayrollMutation.isPending
+                    ? "Processing..."
+                    : processedDialogMode === "overwrite"
+                      ? "Yes, Re-process"
+                      : "Yes, Proceed"}
                 </Button>
               </>
             ) : (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={closeProcessedDialog}
-                className={payrollCancelButtonClass}
-              >
-                Close
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeProcessedDialog}
+                  className={payrollCancelButtonClass}
+                >
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  className={payrollPrimaryButtonClass}
+                  onClick={() => {
+                    if (!processedDialogData) return;
+                    const formData = processedDialogData;
+                    closeProcessedDialog();
+                    processPayrollMutation.mutate({ ...formData, forceOverwrite: true });
+                  }}
+                  disabled={processPayrollMutation.isPending}
+                >
+                  {processPayrollMutation.isPending ? "Processing..." : "Re-process Payroll"}
+                </Button>
+              </>
             )}
           </DialogFooter>
         </DialogContent>

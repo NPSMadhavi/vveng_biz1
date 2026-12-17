@@ -10,6 +10,21 @@ import { generateTrialBalance_PDF } from "@/lib/pdf";
 import { AccountActivityPanel } from "@/pages/accounting/account-activity";
 import { useFollowWorkingYear } from "@/components/financial-year-controls";
 import { CashBankOpeningDialog } from "@/components/cash-bank-opening-dialog";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctTdClass,
+  acctTdRightClass,
+  acctTdStrongClass,
+  acctThClass,
+  acctToolbarClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
 
 interface TBRow {
   id: number; code: string; name: string; type: string; subType: string | null;
@@ -129,75 +144,89 @@ export default function TrialBalancePage() {
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
-      <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
-        <div>
-          <h1 className="text-2xl font-bold text-[#2563EB]">Trial Balance</h1>
-          <p className="text-xs text-gray-400 mt-0.5">All amounts in SGD</p>
-        </div>
-        <div className="flex items-end gap-3 flex-wrap">
-          <div className="space-y-1">
-            <Label className="text-xs text-gray-500">From</Label>
-            <Input type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} className="w-36 text-sm h-8 border-gray-200" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-gray-500">To</Label>
-            <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="w-36 text-sm h-8 border-gray-200" />
-          </div>
-          {data && (
-            <span className={cn(
-              "text-xs font-semibold px-2.5 py-1 rounded border mb-0.5",
-              data.balanced ? "border-green-200 text-green-700 bg-green-50" : "border-red-200 text-red-700 bg-red-50"
-            )}>
-              {data.balanced ? "Balanced ✓" : "Out of balance"}
-            </span>
-          )}
-          {canManage && (
-            <Button variant="outline" size="sm" onClick={() => setObDialogOpen(true)} className="border-blue-200 text-blue-700 hover:bg-blue-50 mb-0.5">
-              <Landmark className="h-4 w-4 mr-2" />
-              Opening Balances
-            </Button>
-          )}
-          {hasData && (
-            <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading} className="border-gray-200 text-gray-600 hover:text-gray-900 mb-0.5">
-              {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-              Download PDF
-            </Button>
-          )}
-        </div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Trial Balance</h1>
       </div>
 
       <CashBankOpeningDialog open={obDialogOpen} onOpenChange={setObDialogOpen} defaultFromDate={from} />
 
-      {isLoading && <div className="text-center py-16 text-sm text-gray-400">Loading…</div>}
-      {isError && <div className="text-center py-16 text-sm text-red-500">{(error as Error).message}</div>}
+      <ManagementTableCard>
+        <div className={cn(acctToolbarClass, "lg:items-end")}>
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="space-y-1">
+              <Label className={acctFilterLabelClass}>From</Label>
+              <Input type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} className={cn(acctInputClass, "w-40")} />
+            </div>
+            <div className="space-y-1">
+              <Label className={acctFilterLabelClass}>To</Label>
+              <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className={cn(acctInputClass, "w-40")} />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {data && (
+              <span className={cn(
+                "rounded-xl border px-3 py-2 text-sm font-semibold",
+                data.balanced ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]" : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+              )}>
+                {data.balanced ? "Balanced ✓" : "Out of balance"}
+              </span>
+            )}
+            {canManage && (
+              <Button
+                variant="outline"
+                className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+                onClick={() => setObDialogOpen(true)}
+              >
+                <Landmark className="h-4 w-4 text-[#2563EB]" />
+                Opening Balances
+              </Button>
+            )}
+            {hasData && (
+              <Button
+                variant="outline"
+                className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+                onClick={handleDownloadPDF}
+                disabled={pdfLoading}
+              >
+                {pdfLoading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
+                Download PDF
+              </Button>
+            )}
+          </div>
+        </div>
 
-      {data && (
-        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse">
+        {isLoading && <p className="py-16 text-center text-sm text-[#6B7280]">Loading…</p>}
+        {isError && <p className="py-16 text-center text-sm text-red-600">{(error as Error).message}</p>}
+
+        {data && (
+          <ManagementTableContainer>
+            <table className="w-full border-collapse">
               <thead>
-                <tr className="border-b-2 border-gray-200 bg-gray-50">
-                  <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider w-24">Code</th>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Account Name</th>
-                  <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider w-40">Opening Balance</th>
-                  <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider w-36">Debit</th>
-                  <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider w-36">Credit</th>
-                  <th className="text-right px-4 py-3 text-xs font-bold text-gray-600 uppercase tracking-wider w-40">Closing Balance</th>
+                <tr className="border-0">
+                  {[
+                    { label: "Code", align: "left" as const },
+                    { label: "Account Name", align: "left" as const },
+                    { label: "Opening Balance", align: "right" as const },
+                    { label: "Debit", align: "right" as const },
+                    { label: "Credit", align: "right" as const },
+                    { label: "Closing Balance", align: "right" as const },
+                  ].map((col, index, arr) => (
+                    <th key={col.label} className={acctThClass({ align: col.align, first: index === 0, last: index === arr.length - 1 })}>
+                      {col.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {!hasData && (
-                  <tr><td colSpan={6} className="text-center py-16 text-sm text-gray-400">No journal entries for this period.</td></tr>
+                  <tr><td colSpan={6} className="px-5 py-16 text-center text-sm text-[#6B7280]">No journal entries for this period.</td></tr>
                 )}
                 {TYPE_ORDER.map(type =>
                   grouped[type].length > 0 ? (
                     <Fragment key={type}>
                       <tr>
-                        <td colSpan={6} className="px-4 py-2.5 border-b border-t border-gray-100 bg-gray-50">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-0.5 h-3.5 bg-gray-400 rounded-full" />
-                            <span className="text-xs font-bold text-gray-500 uppercase tracking-widest">{TYPE_LABEL[type]}</span>
-                          </div>
+                        <td colSpan={6} className="border-b border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2.5">
+                          <span className="text-sm font-bold uppercase tracking-wider text-[#64748B]">{TYPE_LABEL[type]}</span>
                         </td>
                       </tr>
                       {grouped[type].map(row => {
@@ -206,32 +235,32 @@ export default function TrialBalancePage() {
                         return (
                           <Fragment key={row.id}>
                             <tr
-                              className={cn("border-b border-gray-100 cursor-pointer hover:bg-blue-50/70", open && "bg-blue-50/40")}
+                              className={cn(acctTrClass, "cursor-pointer", open && "bg-[#EFF6FF]")}
                               onClick={() => toggleRow(row.id)}
                             >
-                              <td className="px-4 py-2.5 font-mono text-xs text-gray-400">{row.code}</td>
-                              <td className="px-4 py-2.5 text-sm text-gray-700">
+                              <td className={acctTdStrongClass}>{row.code}</td>
+                              <td className={acctTdClass}>
                                 <span className="inline-flex items-center gap-2">
-                                  <span className={cn(open && "text-blue-700 font-medium")}>{row.name}</span>
-                                  <ChevronDown className={cn("h-3.5 w-3.5 text-gray-400 transition-transform", open && "rotate-180 text-blue-600")} />
+                                  <span className={cn(open && "font-semibold text-[#2563EB]")}>{row.name}</span>
+                                  <ChevronDown className={cn("h-4 w-4 text-[#94A3B8] transition-transform", open && "rotate-180 text-[#2563EB]")} />
                                 </span>
                               </td>
-                              <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-gray-800">
+                              <td className={acctTdRightClass}>
                                 <SignedAmount value={openingBal} accountType={row.type} />
                               </td>
-                              <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-gray-800">
-                                {fmtAmt(row.totalDebit) ?? <span className="text-gray-300">—</span>}
+                              <td className={acctTdRightClass}>
+                                {fmtAmt(row.totalDebit) ?? <span className="text-[#CBD5E1]">—</span>}
                               </td>
-                              <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-gray-800">
-                                {fmtAmt(row.totalCredit) ?? <span className="text-gray-300">—</span>}
+                              <td className={acctTdRightClass}>
+                                {fmtAmt(row.totalCredit) ?? <span className="text-[#CBD5E1]">—</span>}
                               </td>
-                              <td className="text-right px-4 py-2.5 font-mono text-sm tabular-nums text-gray-800">
+                              <td className={acctTdRightClass}>
                                 <SignedAmount value={row.closingBalance ?? row.balance} accountType={row.type} />
                               </td>
                             </tr>
                             {open && (
-                              <tr className="border-b border-gray-100">
-                                <td colSpan={6} className="p-0 bg-slate-50/80">
+                              <tr className="border-b border-[#E8EDF5]">
+                                <td colSpan={6} className="bg-[#F8FAFC] p-0">
                                   <AccountActivityPanel accountId={row.id} from={from} to={to} returnTo={tbReturnPath(from, to, row.id)} />
                                 </td>
                               </tr>
@@ -244,22 +273,22 @@ export default function TrialBalancePage() {
                 )}
               </tbody>
               <tfoot>
-                <tr className="bg-gray-900 text-white">
-                  <td colSpan={2} className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-gray-300">Grand Total</td>
-                  <td className="text-right px-4 py-3 font-mono text-base font-bold tabular-nums">
+                <tr className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
+                  <td colSpan={2} className={acctTdStrongClass}>Grand Total</td>
+                  <td className={cn(acctTdRightClass, "font-bold")}>
                     <SignedAmount value={data.grandOpening ?? data.rows.reduce((s, r) => s + (r.openingBalance ?? ((r.openingDebit || 0) - (r.openingCredit || 0))), 0)} strong />
                   </td>
-                  <td className="text-right px-4 py-3 font-mono text-base font-bold tabular-nums text-white">{fmtBig(data.grandDebit)}</td>
-                  <td className="text-right px-4 py-3 font-mono text-base font-bold tabular-nums text-white">{fmtBig(data.grandCredit)}</td>
-                  <td className="text-right px-4 py-3 font-mono text-base font-bold tabular-nums">
+                  <td className={cn(acctTdRightClass, "font-bold")}>{fmtBig(data.grandDebit)}</td>
+                  <td className={cn(acctTdRightClass, "font-bold")}>{fmtBig(data.grandCredit)}</td>
+                  <td className={cn(acctTdRightClass, "font-bold")}>
                     <SignedAmount value={data.grandClosing ?? (data.grandDebit - data.grandCredit)} strong />
                   </td>
                 </tr>
               </tfoot>
             </table>
-          </div>
-        </div>
-      )}
+          </ManagementTableContainer>
+        )}
+      </ManagementTableCard>
     </div>
   );
 }

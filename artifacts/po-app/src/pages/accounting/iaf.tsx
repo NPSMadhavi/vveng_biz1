@@ -6,6 +6,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Download, Loader2, FileText, ShoppingCart, BookOpen, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
+
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
 
 interface IafData {
   saCount: number;
@@ -98,20 +109,13 @@ export default function IafPage() {
   ] : [];
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      <div className="flex items-start justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">IRAS Audit File (IAF)</h1>
-        </div>
-        <Button onClick={downloadIaf} disabled={!data || downloading} className="gap-2">
-          {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          Download IAF
-        </Button>
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>IRAS Audit File (IAF)</h1>
       </div>
 
-      {/* Info banner */}
-      <div className="flex gap-3 p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-100 text-sm text-blue-800 dark:text-blue-200">
-        <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+      <div className="flex gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 text-sm text-[#1E3A8A]">
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
         <div className="space-y-1">
           <p className="font-medium">About the IAF format</p>
           <p className="text-xs opacity-80">
@@ -123,39 +127,46 @@ export default function IafPage() {
         </div>
       </div>
 
-      {/* Period selector */}
-      <div className="bg-card border rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap gap-6 items-end">
-          <div className="space-y-1.5">
-            <Label>From</Label>
-            <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="w-40" />
+      <ManagementTableCard>
+        <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>From</Label>
+            <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
           </div>
-          <div className="space-y-1.5">
-            <Label>To</Label>
-            <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="w-40" />
+          <div className="space-y-1">
+            <Label className={acctFilterLabelClass}>To</Label>
+            <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className={cn(acctInputClass, "w-40")} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pb-0.5">
+            {Array.from(new Set([yr, calendarYear, calendarYear - 1])).sort((a, b) => b - a).map(y => (
+              <button
+                key={y}
+                type="button"
+                onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}
+                className={isActive(`${y}-01-01`, `${y}-12-31`) ? acctPillActiveClass : acctPillIdleClass}
+              >
+                FY {y}
+              </button>
+            ))}
+            {QUARTERS.map(q => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => { setFromDate(q.from(yr)); setToDate(q.to(yr)); }}
+                className={isActive(q.from(yr), q.to(yr)) ? acctPillActiveClass : acctPillIdleClass}
+              >
+                {q.label} {yr}
+              </button>
+            ))}
+          </div>
+          <div className="ml-auto flex items-end pb-0.5">
+            <Button variant="outline" onClick={downloadIaf} disabled={!data || downloading} className={highlightBtnClass}>
+              {downloading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
+              Download IAF
+            </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {Array.from(new Set([yr, calendarYear, calendarYear - 1])).sort((a, b) => b - a).map(y => (
-            <button key={y} type="button"
-              onClick={() => { setFromDate(`${y}-01-01`); setToDate(`${y}-12-31`); }}
-              className={cn("px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                isActive(`${y}-01-01`, `${y}-12-31`) ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}
-            >
-              FY {y}
-            </button>
-          ))}
-          {QUARTERS.map(q => (
-            <button key={q.label} type="button"
-              onClick={() => { setFromDate(q.from(yr)); setToDate(q.to(yr)); }}
-              className={cn("px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                isActive(q.from(yr), q.to(yr)) ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}
-            >
-              {q.label} {yr}
-            </button>
-          ))}
-        </div>
-      </div>
+      </ManagementTableCard>
 
       {isLoading ? (
         <div className="flex items-center justify-center py-24">
@@ -166,7 +177,7 @@ export default function IafPage() {
       ) : data ? (
         <div className="space-y-4">
           {/* Period label */}
-          <div className="bg-[#1a365d] text-white rounded-xl px-5 py-4">
+          <div className="bg-[#1E3A8A] text-white rounded-xl px-5 py-4">
             <p className="text-xs text-blue-300 uppercase tracking-wider mb-0.5">Audit Period</p>
             <p className="font-semibold">{fmtDate(fromDate)} – {fmtDate(toDate)}</p>
             <p className="text-xs text-blue-300 mt-1">{data.filename}</p>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useParams, useLocation } from "wouter";
@@ -15,18 +15,24 @@ import { useToast } from "@/hooks/use-toast";
 import { useAiAgentFormFill } from "@/hooks/useAiAgentFormFill";
 import { useAiAgentFormActions } from "@/hooks/useAiAgentFormActions";
 import { useAuth } from "@/contexts/auth-context";
-import { Trash2, Save, Eye, Lock, Plus, Layers, ArrowLeft, FileInput, Package } from "lucide-react";
-import { ImportItemsDialog } from "@/components/import-items-dialog";
+import { Trash2, Save, Eye, Lock, ArrowLeft } from "lucide-react";
 import { useVoucherAttachment } from "@/components/voucher-document-upload";
-import { StockItemPickerDialog, type StockItemSelection } from "@/components/stock-item-picker-dialog";
 import { InvoiceRefPicker, type InvoiceRefOption } from "@/components/invoice-ref-picker";
-import { cn } from "@/lib/utils";
 import { DirectoryPickerButton } from "@/components/directory-picker-button";
-import { IssueDateField, getToday } from "@/components/issue-date-field";
+import { getToday } from "@/components/issue-date-field";
+import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
 import { PdfPreviewModal } from "@/components/pdf-preview-modal";
 import { generateDebitNote_PDF } from "@/lib/pdf";
 import { invalidateDocumentList } from "@/lib/invalidate-document-lists";
-import { RichTextEditor } from "@/components/ui/rich-text-editor";
+import { VendorInvoiceLineItems } from "@/components/vendor-invoice-line-items";
+import {
+  calcViSubtotal,
+  emptyViLineItem,
+  mapDocItemsToViLines,
+  normalizeViItemsForApi,
+  stripHtml,
+  type VendorInvoiceLineItem,
+} from "@/lib/vendor-invoice-items";
 import { Link } from "wouter";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -36,19 +42,9 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { useGetSettings } from "@workspace/api-client-react";
 
 const CURRENCIES = ["SGD", "USD", "EUR", "GBP", "MYR", "INR"];
-
-const itemSchema = z.object({
-  type: z.enum(["item", "section"]).default("item"),
-  sectionLabel: z.string().default(""),
-  partNumber: z.string().default(""),
-  description: z.string().default(""),
-  qty: z.coerce.number().min(0).default(1),
-  unitPrice: z.coerce.number().min(0).default(0),
-  discount: z.coerce.number().min(0).max(100).default(0),
-  amount: z.coerce.number().default(0),
-});
 
 const schema = z.object({
   customerName: z.string().min(1, "Vendor name is required"),
@@ -57,62 +53,18 @@ const schema = z.object({
   contactEmail: z.string().default(""),
   refInvNumber: z.string().default(""),
   reason: z.string().trim().min(1, "Reason for return is required"),
+  vendorInvoiceDate: z.string().default(""),
   issueDate: z.string().default(getToday()),
   currency: z.string().default("SGD"),
+  gstTreatment: z.string().default("standard_rated"),
   taxRate: z.coerce.number().min(0).max(100).default(9),
   discountAmount: z.coerce.number().min(0).default(0),
   paymentTerms: z.string().default(""),
   notes: z.string().default(""),
   isPrivate: z.boolean().default(false),
-  items: z.array(itemSchema).min(1, "At least one item is required"),
 });
 
 type FormValues = z.infer<typeof schema>;
-
-function calcAmount(qty: number, unitPrice: number, discount: number): number {
-  const q = Number(qty) || 0;
-  const p = Number(unitPrice) || 0;
-  const d = Number(discount) || 0;
-  const base = q * p;
-  return base - (base * d / 100);
-}
-
-function stripHtml(html: string): string {
-  return (html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function mapInvoiceItemsToDn(items: any[]): FormValues["items"] {
-  const mapped = (items || []).map((it: any) => {
-    if (it.type === "section") {
-      return {
-        type: "section" as const,
-        sectionLabel: it.sectionLabel || stripHtml(it.description || "") || "Section",
-        partNumber: "",
-        description: "",
-        qty: 1,
-        unitPrice: 0,
-        discount: 0,
-        amount: 0,
-      };
-    }
-    const qty = Number(it.qty) || 0;
-    const unitPrice = Number(it.unitPrice) || 0;
-    const discount = Number(it.discount) || 0;
-    return {
-      type: "item" as const,
-      sectionLabel: "",
-      partNumber: (it.partNumber || "").trim(),
-      description: stripHtml(it.description || it.name || ""),
-      qty,
-      unitPrice,
-      discount,
-      amount: calcAmount(qty, unitPrice, discount),
-    };
-  });
-  return mapped.length > 0
-    ? mapped
-    : [{ type: "item", sectionLabel: "", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 }];
-}
 
 export default function DebitNoteEdit() {
   const { id } = useParams<{ id: string }>();
@@ -125,11 +77,13 @@ export default function DebitNoteEdit() {
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [ready, setReady] = useState(false);
-  const [importExcelOpen, setImportExcelOpen] = useState(false);
-  const [stockPickerIndex, setStockPickerIndex] = useState<number | null>(null);
   const [loadingInvoice, setLoadingInvoice] = useState(false);
+  const [lineItems, setLineItems] = useState<VendorInvoiceLineItem[]>([emptyViLineItem()]);
+  const [docDiscount, setDocDiscount] = useState(0);
   const lastLoadedRef = useRef("");
+  const defaultGstRef = useRef(9);
 
+  const { data: settings } = useGetSettings();
   const { data: doc } = useQuery<any>({
     queryKey: ["debit-note", id],
     queryFn: async () => {
@@ -148,31 +102,29 @@ export default function DebitNoteEdit() {
     resolver: zodResolver(schema),
     defaultValues: {
       customerName: "", customerAddress: "", contactPerson: "", contactEmail: "",
-      refInvNumber: "", reason: "", issueDate: getToday(),
-      currency: "SGD", taxRate: 9, discountAmount: 0,
+      refInvNumber: "", reason: "", vendorInvoiceDate: "", issueDate: getToday(),
+      currency: "SGD", gstTreatment: "standard_rated", taxRate: 9, discountAmount: 0,
       paymentTerms: "", notes: "",
       isPrivate: false,
-      items: [{ type: "item", sectionLabel: "", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 }],
     },
   });
   // Veda: let the assistant fill this form and press Save like a user would.
   useAiAgentFormFill(form);
   useAiAgentFormActions({ onSave: () => { void doSubmit(doc?.status === "confirmed" ? "confirmed" : "draft"); } });
 
-  const { fields, append, remove, replace } = useFieldArray({ control: form.control, name: "items" });
+  useEffect(() => {
+    if (settings?.gstRate) {
+      const rate = parseFloat(String(settings.gstRate));
+      if (Number.isFinite(rate)) defaultGstRef.current = rate;
+    }
+  }, [settings]);
 
   useEffect(() => {
     if (!doc) return;
-    const items = (doc.items ?? []).map((i: any) => ({
-      type: i.type ?? "item",
-      sectionLabel: i.sectionLabel ?? "",
-      partNumber: i.partNumber ?? "",
-      description: i.description ?? "",
-      qty: i.qty ?? 1,
-      unitPrice: i.unitPrice ?? 0,
-      discount: i.discount ?? 0,
-      amount: i.amount ?? 0,
-    }));
+    const disc = Number(doc.discountAmount) || 0;
+    const taxRate = Number(doc.taxRate) || 0;
+    const treatment = taxRate > 0 ? "standard_rated" : "zero_rated";
+    if (taxRate > 0) defaultGstRef.current = taxRate;
     form.reset({
       customerName: doc.customerName ?? "",
       customerAddress: doc.customerAddress ?? "",
@@ -180,51 +132,34 @@ export default function DebitNoteEdit() {
       contactEmail: doc.contactEmail ?? "",
       refInvNumber: doc.refInvNumber ?? "",
       reason: doc.reason ?? "",
+      vendorInvoiceDate: doc.vendorInvoiceDate ?? "",
       issueDate: doc.issueDate ?? getToday(),
       currency: doc.currency ?? "SGD",
-      taxRate: doc.taxRate ?? 9,
-      discountAmount: doc.discountAmount ?? 0,
+      gstTreatment: treatment,
+      taxRate: taxRate || defaultGstRef.current,
+      discountAmount: disc,
       paymentTerms: doc.paymentTerms ?? "",
       notes: doc.notes ?? "",
       isPrivate: doc.isPrivate ?? false,
-      items: items.length > 0 ? items : [{ type: "item", sectionLabel: "", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 }],
     });
+    setDocDiscount(disc);
+    setLineItems(mapDocItemsToViLines(doc.items ?? []));
     lastLoadedRef.current = doc.refInvNumber ?? "";
     setReady(true);
   }, [doc]);
 
-  const watchItems = form.watch("items");
+  const gstTreatment = form.watch("gstTreatment");
   const watchTax = form.watch("taxRate");
-  const watchDiscount = form.watch("discountAmount");
-
-  const subtotal = watchItems.filter(i => i.type !== "section").reduce((s, i) => {
-    return s + calcAmount(i.qty, i.unitPrice, i.discount);
-  }, 0);
-  const docDiscount = Number(watchDiscount) || 0;
-  const taxableAmount = subtotal - docDiscount;
-  const tax = taxableAmount * (Number(watchTax) / 100);
+  const subtotal = calcViSubtotal(lineItems);
+  const taxableAmount = Math.max(0, subtotal - docDiscount);
+  const taxRateNum = gstTreatment === "standard_rated" ? (Number(watchTax) || defaultGstRef.current) : 0;
+  const tax = taxableAmount * (taxRateNum / 100);
   const total = taxableAmount + tax;
+  const isOverseas = gstTreatment === "zero_rated";
 
-  function updateItemAmount(idx: number) {
-    const item = form.getValues(`items.${idx}`);
-    if (!item || item.type === "section") return;
-    form.setValue(
-      `items.${idx}.amount`,
-      calcAmount(Number(item.qty) || 0, Number(item.unitPrice) || 0, Number(item.discount) || 0),
-      { shouldDirty: true },
-    );
-  }
-
-  function setLineNumber(idx: number, field: "qty" | "unitPrice" | "discount", raw: string) {
-    const value = raw.trim() === "" ? 0 : Number(raw);
-    const n = Number.isFinite(value) ? value : 0;
-    form.setValue(`items.${idx}.${field}`, n as never, { shouldDirty: true, shouldTouch: true });
-    const item = form.getValues(`items.${idx}`);
-    if (!item || item.type === "section") return;
-    const qty = field === "qty" ? n : (Number(item.qty) || 0);
-    const unitPrice = field === "unitPrice" ? n : (Number(item.unitPrice) || 0);
-    const discount = field === "discount" ? n : (Number(item.discount) || 0);
-    form.setValue(`items.${idx}.amount`, calcAmount(qty, unitPrice, discount), { shouldDirty: true });
+  function applyGstTreatment(next: string) {
+    form.setValue("gstTreatment", next);
+    form.setValue("taxRate", next === "standard_rated" ? defaultGstRef.current : 0);
   }
 
   function applyInvoiceToForm(inv: InvoiceRefOption) {
@@ -235,6 +170,7 @@ export default function DebitNoteEdit() {
     form.setValue("contactEmail", inv.customerContactEmail || "");
     form.setValue("currency", inv.currency || "SGD");
     form.setValue("paymentTerms", inv.paymentTerms || "");
+    form.setValue("vendorInvoiceDate", inv.issueDate || "");
     if (inv.notes) form.setValue("notes", inv.notes);
 
     const sub = Number(inv.subtotal) || 0;
@@ -242,11 +178,17 @@ export default function DebitNoteEdit() {
     const taxAmt = Number(inv.tax) || 0;
     const taxable = sub - disc;
     if (taxable > 0 && taxAmt > 0) {
-      form.setValue("taxRate", Math.round((taxAmt / taxable) * 1000) / 10);
+      const rate = Math.round((taxAmt / taxable) * 1000) / 10;
+      defaultGstRef.current = rate;
+      applyGstTreatment("standard_rated");
+      form.setValue("taxRate", rate);
+    } else {
+      applyGstTreatment("zero_rated");
     }
-    if (disc > 0) form.setValue("discountAmount", disc);
+    setDocDiscount(disc > 0 ? disc : 0);
+    form.setValue("discountAmount", disc > 0 ? disc : 0);
 
-    replace(mapInvoiceItemsToDn(inv.items || []));
+    setLineItems(mapDocItemsToViLines(inv.items || []));
     lastLoadedRef.current = inv.invNumber || "";
     toast({
       title: "Vendor invoice loaded",
@@ -315,6 +257,16 @@ export default function DebitNoteEdit() {
   async function doSubmit(status: "draft" | "confirmed") {
     const valid = await form.trigger();
     if (!valid) return;
+    const hasLine = lineItems.some(
+      (it) =>
+        it.type === "section"
+          ? stripHtml(it.sectionLabel || "").length > 0
+          : stripHtml(it.description || "").length > 0 || String(it.partNumber || "").trim().length > 0,
+    );
+    if (!hasLine) {
+      toast({ title: "Add at least one line item", variant: "destructive" });
+      return;
+    }
     const values = form.getValues();
     setSubmitting(true);
     try {
@@ -322,10 +274,9 @@ export default function DebitNoteEdit() {
         method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include",
         body: JSON.stringify({
           ...values,
-          items: values.items.map((item) => ({
-            ...item,
-            amount: item.type === "section" ? 0 : calcAmount(item.qty, item.unitPrice, item.discount),
-          })),
+          taxRate: taxRateNum,
+          discountAmount: docDiscount,
+          items: normalizeViItemsForApi(lineItems),
           subtotal, tax, totalAmount: total, status,
           ...attachment.payload,
         }),
@@ -365,7 +316,6 @@ export default function DebitNoteEdit() {
   }
 
   const currency = form.watch("currency");
-  const fmt = (n: number) => new Intl.NumberFormat("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 
   if (!ready) return <div className="text-center py-16 text-gray-400">Loading…</div>;
   if (doc?.status === "void") return (
@@ -395,7 +345,7 @@ export default function DebitNoteEdit() {
       <Form {...form}>
         <form className="space-y-6">
           <div className="space-y-6">
-            <Card>
+            <Card className="rounded-xl border border-[#E8EEF5] shadow-sm">
               <CardHeader className="pb-4">
                 <CardTitle className="text-lg">Vendor Details</CardTitle>
               </CardHeader>
@@ -403,39 +353,51 @@ export default function DebitNoteEdit() {
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <FormField control={form.control} name="customerName" render={({ field }) => (
                     <FormItem>
-                      <div className="flex h-5 items-center justify-between gap-1.5">
-                        <FormLabel className="leading-none">Vendor Name <span className="text-destructive">*</span></FormLabel>
-                        <DirectoryPickerButton type="vendor" onSelect={v => {
-                          form.setValue("customerName", v.name);
-                          form.setValue("customerAddress", v.fullAddress || v.address || "");
-                          form.setValue("contactPerson", v.contactPerson || "");
-                          form.setValue("contactEmail", v.contactEmail || "");
-                          if (v.effectiveGstRate !== undefined) form.setValue("taxRate", v.effectiveGstRate);
-                          if (v.currency) form.setValue("currency", v.currency);
-                        }} />
+                      <div className="flex min-h-7 items-center justify-between gap-2">
+                        <FormLabel className="text-[17px] font-semibold text-[#334155]">Vendor Name <span className="text-destructive">*</span></FormLabel>
+                        <DirectoryPickerButton
+                          className="h-7 px-2.5 text-xs"
+                          type="vendor"
+                          onSelect={
+                            v => {
+                              form.setValue("customerName", v.name);
+                              form.setValue("customerAddress", v.fullAddress || v.address || "");
+                              form.setValue("contactPerson", v.contactPerson || "");
+                              form.setValue("contactEmail", v.contactEmail || "");
+                              if (v.effectiveGstRate !== undefined) {
+                                defaultGstRef.current = v.effectiveGstRate;
+                                applyGstTreatment(v.effectiveGstRate > 0 ? "standard_rated" : "zero_rated");
+                                form.setValue("taxRate", v.effectiveGstRate);
+                              }
+                              if (v.currency) form.setValue("currency", v.currency);
+                            }
+                          }
+                        />
                       </div>
-                      <FormControl><Input {...field} /></FormControl>
+                    <FormControl>
+                            <Input {...field} className="h-11 rounded-xl border-[#E2E8F0] bg-white shadow-none placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25" />
+                          </FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="contactPerson" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="flex h-5 items-center leading-none">Contact Person</FormLabel>
-                      <FormControl><Input {...field} /></FormControl>
+                      <FormLabel className="text-[17px] font-semibold text-[#334155] flex min-h-7 items-center">Contact Person</FormLabel>
+                      <FormControl><Input {...field} className="h-11 rounded-xl border-[#E2E8F0] bg-white shadow-none placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25" /></FormControl>
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="contactEmail" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="flex h-5 items-center leading-none">Contact Email</FormLabel>
-                      <FormControl><Input {...field} type="email" /></FormControl>
+                      <FormLabel className="text-[17px] font-semibold text-[#334155] flex min-h-7 items-center">Contact Email</FormLabel>
+                      <FormControl><Input {...field} type="email" className="h-11 rounded-xl border-[#E2E8F0] bg-white shadow-none placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25" /></FormControl>
                     </FormItem>
                   )} />
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <FormField control={form.control} name="customerAddress" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Address</FormLabel>
-                      <FormControl><Textarea className="resize-none" {...field} rows={3} /></FormControl>
+                      <FormLabel className="text-[17px] font-semibold text-[#334155]">Address</FormLabel>
+                      <FormControl><Textarea className="resize-none rounded-xl border-[#E2E8F0] bg-white shadow-none placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25" {...field} rows={3} /></FormControl>
                     </FormItem>
                   )} />
                 </div>
@@ -447,10 +409,10 @@ export default function DebitNoteEdit() {
                 <CardTitle className="text-lg">Debit Note Details</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <FormField control={form.control} name="refInvNumber" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Reference Invoice No.</FormLabel>
+                    <FormItem className="min-w-0">
+                      <FormLabel>Reference Vendor Invoice No.</FormLabel>
                       <FormControl>
                         <InvoiceRefPicker
                           source="vendor"
@@ -473,25 +435,28 @@ export default function DebitNoteEdit() {
                       </FormControl>
                     </FormItem>
                   )} />
-                  <FormField control={form.control} name="issueDate" render={({ field }) => (
-                    <IssueDateField value={field.value ?? ""} onChange={field.onChange} label="Issue Date" />
-                  )} />
-                  <FormField control={form.control} name="isPrivate" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Private Document</FormLabel>
-                      <div className="flex h-10 items-center gap-3 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-3">
-                        <Lock className="h-4 w-4 text-muted-foreground shrink-0" />
-                        <p className="flex-1 text-xs text-muted-foreground">Only you &amp; admins</p>
-                        <FormControl>
-                          <Switch checked={field.value} onCheckedChange={field.onChange} />
-                        </FormControl>
-                      </div>
+                  <FormField control={form.control} name="vendorInvoiceDate" render={({ field }) => (
+                    <FormItem className="min-w-0">
+                      <FormLabel>Vendor Invoice Date</FormLabel>
+                      <FormControl>
+                        <SyncBridgeDatePicker value={field.value || ""} onChange={field.onChange} placeholder="DD/MM/YYYY" />
+                      </FormControl>
                     </FormItem>
                   )} />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <FormField control={form.control} name="issueDate" render={({ field }) => (
+                    <FormItem className="min-w-0">
+                      <FormLabel>Debit Note Date</FormLabel>
+                      <FormControl>
+                        <SyncBridgeDatePicker
+                          value={field.value || getToday()}
+                          onChange={field.onChange}
+                          placeholder="DD/MM/YYYY"
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )} />
                   <FormField control={form.control} name="currency" render={({ field }) => (
-                    <FormItem>
+                    <FormItem className="min-w-0">
                       <FormLabel>Currency</FormLabel>
                       <Select value={field.value} onValueChange={field.onChange}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
@@ -499,25 +464,45 @@ export default function DebitNoteEdit() {
                       </Select>
                     </FormItem>
                   )} />
-                  <FormField control={form.control} name="taxRate" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>GST %</FormLabel>
-                      <FormControl><Input {...field} type="text" inputMode="decimal" min={0} max={100} step={0.1} /></FormControl>
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="notes" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Notes</FormLabel>
-                      <FormControl><Input {...field} /></FormControl>
-                    </FormItem>
-                  )} />
                 </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <FormField control={form.control} name="gstTreatment" render={({ field }) => (
+                    <FormItem className="min-w-0">
+                      <FormLabel>GST Treatment</FormLabel>
+                      <Select
+                        value={field.value}
+                        onValueChange={(v) => {
+                          field.onChange(v);
+                          applyGstTreatment(v);
+                        }}
+                      >
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="standard_rated">Standard Rate (SR 9%)</SelectItem>
+                          <SelectItem value="zero_rated">Zero-Rated (ZR 0%)</SelectItem>
+                          <SelectItem value="exempt">Exempt (ES)</SelectItem>
+                          <SelectItem value="out_of_scope">Out of Scope (OS)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
                   <FormField control={form.control} name="reason" render={({ field }) => (
-                    <FormItem>
+                    <FormItem className="min-w-0">
                       <FormLabel>Reason for Return <span className="text-destructive">*</span></FormLabel>
                       <FormControl><Input {...field} /></FormControl>
                       <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="isPrivate" render={({ field }) => (
+                    <FormItem className="min-w-0">
+                      <FormLabel>Private Document</FormLabel>
+                      <div className="flex h-11 items-center gap-3 rounded-xl border border-[#E2E8F0] bg-white px-3 focus-within:border-[#2B7BE8] focus-within:ring-1 focus-within:ring-[#3B82F6]/25">
+                        <Lock className="h-4 w-4 shrink-0 text-[#94A3B8]" />
+                        <p className="flex-1 text-xs text-[#94A3B8]">Only you &amp; admins</p>
+                        <FormControl>
+                          <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        </FormControl>
+                      </div>
                     </FormItem>
                   )} />
                 </div>
@@ -525,127 +510,56 @@ export default function DebitNoteEdit() {
             </Card>
           </div>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="text-sm">Line Items</CardTitle>
-              <div className="flex gap-2">
-                <Button type="button" size="sm" variant="outline" className="gap-1.5 text-xs h-8"
-                  onClick={() => append({ type: "section", sectionLabel: "Section Header", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 })}>
-                  <Layers className="h-3.5 w-3.5" />Add Section
-                </Button>
-                <Button type="button" size="sm" variant="outline" className="gap-1.5 text-xs h-8"
-                  onClick={() => append({ type: "item", sectionLabel: "", partNumber: "", description: "", qty: 1, unitPrice: 0, discount: 0, amount: 0 })}>
-                  <Plus className="h-3.5 w-3.5" />Add Item
-                </Button>
-                <Button type="button" size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-primary border-primary/30 hover:bg-primary/5"
-                  onClick={() => setImportExcelOpen(true)}>
-                  <FileInput className="h-3.5 w-3.5" />Import from Excel / PDF
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-gray-50 border-b border-t border-gray-200">
-                    <tr>
-                      <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-500 w-8">#</th>
-                      <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-500 w-32">Part No.</th>
-                      <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-500">Description</th>
-                      <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-20">Qty</th>
-                      <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-28">Unit Price</th>
-                      <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-20">Disc %</th>
-                      <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-500 w-28">Amount</th>
-                      <th className="w-10 px-2"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fields.map((field, idx) => {
-                      const isSection = watchItems[idx]?.type === "section";
-                      return (
-                        <tr key={field.id} className={cn("border-b border-gray-100", isSection ? "bg-gray-50" : "")}>
-                          <td className="px-3 py-2 text-gray-400 text-xs">{isSection ? "" : idx + 1}</td>
-                          {isSection ? (
-                            <td colSpan={6} className="px-3 py-2">
-                              <Input {...form.register(`items.${idx}.sectionLabel`)} className="font-semibold text-gray-700 border-dashed" />
-                            </td>
-                          ) : (
-                            <>
-                              <td className="px-3 py-2">
-                                <div className="flex items-center gap-1">
-                                  <Input {...form.register(`items.${idx}.partNumber`)} className="text-xs h-8" />
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 shrink-0 text-muted-foreground hover:text-primary"
-                                    onClick={() => setStockPickerIndex(idx)}
-                                    title="Pick from stock"
-                                  >
-                                    <Package className="h-3.5 w-3.5" />
-                                  </Button>
-                                </div>
-                              </td>
-                              <td className="px-3 py-2"><Input {...form.register(`items.${idx}.description`)} className="text-xs h-8" /></td>
-                              <td className="px-3 py-2">
-                                <Input type="text" inputMode="decimal" data-allow-autofill="true" value={watchItems[idx]?.qty ?? ""} onChange={(e) => setLineNumber(idx, "qty", e.target.value)} className="text-xs h-8 text-right w-20 ml-auto" />
-                              </td>
-                              <td className="px-3 py-2">
-                                <Input type="text" inputMode="decimal" data-allow-autofill="true" value={watchItems[idx]?.unitPrice ?? ""} onChange={(e) => setLineNumber(idx, "unitPrice", e.target.value)} className="text-xs h-8 text-right w-28 ml-auto" />
-                              </td>
-                              <td className="px-3 py-2">
-                                <Input type="text" inputMode="decimal" data-allow-autofill="true" value={watchItems[idx]?.discount ?? ""} onChange={(e) => setLineNumber(idx, "discount", e.target.value)} className="text-xs h-8 text-right w-20 ml-auto" />
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono text-xs text-gray-700 w-28">
-                                {fmt(calcAmount(watchItems[idx]?.qty || 0, watchItems[idx]?.unitPrice || 0, watchItems[idx]?.discount || 0))}
-                              </td>
-                            </>
-                          )}
-                          <td className="px-2 py-2">
-                            <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-gray-400 hover:text-red-500" onClick={() => remove(idx)}>
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="flex justify-end p-4 border-t border-gray-200">
-                <div className="w-72 space-y-2 text-sm">
-                  <div className="flex justify-between text-gray-600">
-                    <span>Subtotal</span><span className="font-mono">{currency} {fmt(subtotal)}</span>
-                  </div>
-                  {docDiscount > 0 && (
-                    <div className="flex justify-between text-gray-600">
-                      <span>Discount</span><span className="font-mono text-red-600">- {currency} {fmt(docDiscount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-gray-600">
-                    <span>GST ({fmt(Number(watchTax))}%)</span><span className="font-mono">{currency} {fmt(tax)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-base border-t pt-2 text-gray-900">
-                    <span>Debit Total</span><span className="font-mono">{currency} {fmt(total)}</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          <VendorInvoiceLineItems
+            items={lineItems}
+            onChange={setLineItems}
+            currency={currency}
+            gstTreatment={gstTreatment}
+            gstRate={taxRateNum}
+            isOverseas={isOverseas}
+            onOverseasChange={(on) => {
+              applyGstTreatment(on ? "zero_rated" : "standard_rated");
+            }}
+            discountAmount={docDiscount}
+            onDiscountAmountChange={(v) => {
+              setDocDiscount(v);
+              form.setValue("discountAmount", v);
+            }}
+            totals={{
+              subtotal,
+              discountAmount: docDiscount,
+              taxableAmount,
+              netAmount: taxableAmount,
+              gstAmount: tax,
+              totalAmount: total,
+            }}
+          />
 
-          <Card>
-            <CardHeader className="pb-4"><CardTitle className="text-lg">Additional Information</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              <FormField control={form.control} name="notes" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Internal Notes</FormLabel>
-                  <FormControl><RichTextEditor value={field.value ?? ""} onChange={field.onChange} className="min-h-[96px]" /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )} />
-            </CardContent>
-          </Card>
-
-          {attachment.node}
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
+            <Card className="min-w-0 flex-1">
+              <CardHeader className="pb-4"><CardTitle className="text-lg">Additional Information</CardTitle></CardHeader>
+              <CardContent>
+                <FormField control={form.control} name="notes" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Internal Notes</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        value={field.value ?? ""}
+                        onChange={field.onChange}
+                        placeholder=""
+                        className="min-h-[140px] resize-y bg-white"
+                        rows={5}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+              </CardContent>
+            </Card>
+            <div className="w-full max-w-xl shrink-0 lg:self-stretch [&>div]:h-full [&>div]:max-w-none">
+              {attachment.node}
+            </div>
+          </div>
 
           <FormStickyActions className="justify-between">
             <div>
@@ -700,29 +614,6 @@ export default function DebitNoteEdit() {
         </form>
       </Form>
 
-      <ImportItemsDialog
-        open={importExcelOpen}
-        onClose={() => setImportExcelOpen(false)}
-        onImport={(imported, replaceItems) => {
-          const newItems = imported.map(it => ({ type: "item" as const, sectionLabel: "", partNumber: it.partNumber, description: it.description, qty: it.qty, unitPrice: it.unitPrice, discount: 0, amount: calcAmount(it.qty, it.unitPrice, 0) }));
-          if (replaceItems) { replace(newItems); } else { for (const item of newItems) append(item); }
-        }}
-      />
-
-      <StockItemPickerDialog
-        open={stockPickerIndex !== null}
-        onOpenChange={(open) => { if (!open) setStockPickerIndex(null); }}
-        mode="receive"
-        onSelect={({ item, qty }: StockItemSelection) => {
-          if (stockPickerIndex === null) return;
-          form.setValue(`items.${stockPickerIndex}.partNumber`, item.code);
-          form.setValue(`items.${stockPickerIndex}.description`, item.name);
-          form.setValue(`items.${stockPickerIndex}.unitPrice`, Number(item.unitPrice) || 0);
-          if (qty && qty > 0) form.setValue(`items.${stockPickerIndex}.qty`, qty);
-          updateItemAmount(stockPickerIndex);
-          setStockPickerIndex(null);
-        }}
-      />
       {showPreview && (savedDoc || doc) && (
         <PdfPreviewModal
           open={showPreview}

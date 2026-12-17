@@ -465,7 +465,7 @@ export default function PurchaseOrderView() {
               <div className="flex items-center gap-3">
                 <Tag className="h-4 w-4 text-muted-foreground shrink-0" />
                 <div>
-                  <span className="text-sm font-medium">Purchase Quotation: </span>
+                  <span className="text-sm font-medium">{isManpower ? "Vendor Quotation Ref No: " : "Purchase Quotation: "}</span>
                   <span className="text-sm text-muted-foreground">{(po as any).quoteRefNo}</span>
                 </div>
               </div>

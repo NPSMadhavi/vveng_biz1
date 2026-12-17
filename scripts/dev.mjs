@@ -10,7 +10,7 @@ const webDir = path.join(root, "artifacts", "po-app");
 const nodeBin = process.execPath;
 
 const API_PORT = process.env.API_PORT || "8080";
-const WEB_PORT = process.env.WEB_PORT || "5001";
+const WEB_PORT = process.env.WEB_PORT || "3000";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return {};

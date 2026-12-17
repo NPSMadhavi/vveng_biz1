@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { recordVisibleInWorkingYear } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -19,7 +20,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { mapEmployeeResidency } from "@/operations-8june/types/singapore-payroll";
 import {
   buildIr8aLine,
@@ -43,6 +51,12 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
 import { downloadIr8aForm, Ir8aFormView, type Ir8aOfficialFormData } from "@/operations-8june/pages/ir8a-form-view";
 import { Ir8aGenerateDialog } from "@/operations-8june/pages/ir8a-generate-dialog";
+import {
+  ManagementEmptyState,
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
 
 function attentionIssue(line: Ir8aLine) {
   const employee = line.employee;
@@ -125,9 +139,9 @@ export default function Ir8aPage() {
   const { selectedCompany } = useAuth();
   const [, setLocation] = useLocation();
   const workingYear = useWorkingYearBounds();
+  // Year of Assessment = Financial / income year + 1 (e.g. FY 2026 → YA 2027)
   const [year, setYear] = useState(String(new Date().getFullYear() + 1));
   useEffect(() => {
-    // FY / payroll calendar year N → IRAS Year of Assessment N+1
     if (workingYear.active) setYear(String(workingYear.year + 1));
   }, [workingYear.active, workingYear.year]);
   const [search, setSearch] = useState("");
@@ -164,9 +178,11 @@ export default function Ir8aPage() {
   });
 
   const assessmentYear = Number(year);
-  // IRAS: Year of Assessment N covers employment income for calendar year N-1.
   const incomeYear = assessmentYear > 0 ? assessmentYear - 1 : 0;
-  const visibleEmployees = employees;
+  const visibleEmployees = useMemo(
+    () => employees.filter((employee) => recordVisibleInWorkingYear(employee.joinDate || employee.createdAt, workingYear)),
+    [employees, workingYear],
+  );
   const lines = useMemo(
     () => visibleEmployees.map((employee) => {
       const config = payrollConfigs.find(
@@ -218,9 +234,6 @@ export default function Ir8aPage() {
   const activeCount = employees.filter((employee) => String(employee.status || "active") === "active").length;
   const totalGross = lines.reduce((sum, line) => sum + line.gross, 0);
   const totalCpf = lines.reduce((sum, line) => sum + line.employeeCpf + line.employerCpf, 0);
-  const from = totalItems === 0 ? 0 : (page - 1) * 10 + 1;
-  const to = Math.min(page * 10, totalItems);
-
   const attention = lines.flatMap((line) => {
     const issue = attentionIssue(line);
     if (!issue) return [];
@@ -253,47 +266,105 @@ export default function Ir8aPage() {
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">IR8A – Employment Income Declaration</h1>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi icon={Users} iconClass="bg-blue-50 text-[#2563EB]" label="Total Employees" value={String(employees.length)} hint={`${activeCount} Active employees`} />
-        <Kpi icon={DollarSign} iconClass="bg-emerald-50 text-emerald-600" label="Total Gross Employment Income" value={`SGD ${money(totalGross)}`} hint="(Annual)" />
-        <Kpi icon={Shield} iconClass="bg-sky-50 text-sky-600" label="Total CPF Contribution" value={`SGD ${money(totalCpf)}`} hint="(Annual)" />
-        <Kpi icon={FileText} iconClass="bg-orange-50 text-orange-600" label="IR8A Status" value={`${readyCount} Ready / ${pendingCount} Pending`} hint="" bar />
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-[#E5E7EB] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative w-full sm:w-80 md:w-96">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
-              <Input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by name, NRIC or employee code"
-                className="h-10 pl-9"
-              />
+    <>
+      <ManagementPageHeader
+        title="IR8A – Employment Income Declaration"
+        titleClassName="!text-[32px] leading-tight !text-[#1E3A8A]"
+        action={
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex flex-col items-end gap-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-[#64748B]">Year of Assessment</span>
+                <Select value={year} onValueChange={setYear}>
+                  <SelectTrigger className="h-10 w-[120px] rounded-xl border-2 border-[#93C5FD] bg-[#EFF6FF] px-3 text-sm font-semibold text-[#1D4ED8] shadow-[0_2px_8px_rgba(43,123,232,0.18)] hover:bg-[#DBEAFE]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[2024, 2025, 2026, 2027, 2028, 2029].map((value) => (
+                      <SelectItem key={value} value={String(value)}>
+                        {value}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <span className="text-[12px] font-medium text-[#94A3B8]">Income year (FY) {incomeYear || "—"}</span>
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-xl border-2 border-[#2563EB] bg-[#EFF6FF] px-3 py-1.5 shadow-sm">
-              <span className="text-sm font-semibold text-[#1D4ED8]">Year of Assessment</span>
-              <Select value={year} onValueChange={setYear}>
-                <SelectTrigger className="h-9 w-[108px] border-[#93C5FD] bg-white font-bold text-[#1D4ED8] shadow-none focus:ring-[#2563EB]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {[2024, 2025, 2026, 2027, 2028].map((value) => (
-                    <SelectItem key={value} value={String(value)}>{value}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+        }
+      />
+
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          {
+            key: "employees",
+            label: "Total Employees",
+            value: employeesLoading ? "—" : String(lines.length || employees.length),
+            hint: `${activeCount} Active employees`,
+            icon: Users,
+            iconWrap: "bg-[#E8F1FF]",
+            iconColor: "text-[#2563EB]",
+          },
+          {
+            key: "gross",
+            label: "Total Gross Employment Income",
+            value: recordsLoading ? "—" : `SGD ${money(totalGross)}`,
+            hint: "Annual",
+            icon: DollarSign,
+            iconWrap: "bg-[#E7F8EF]",
+            iconColor: "text-[#16A34A]",
+          },
+          {
+            key: "cpf",
+            label: "Total CPF Contribution",
+            value: recordsLoading ? "—" : `SGD ${money(totalCpf)}`,
+            hint: "Annual",
+            icon: Shield,
+            iconWrap: "bg-[#E8F1FF]",
+            iconColor: "text-[#2563EB]",
+          },
+          {
+            key: "status",
+            label: "IR8A Status",
+            value: `${readyCount} Ready / ${pendingCount} Pending`,
+            hint: lines.length > 0 ? `${Math.round((readyCount / lines.length) * 100)}% ready` : "No records yet",
+            icon: FileText,
+            iconWrap: "bg-[#FFF4E5]",
+            iconColor: "text-[#EA580C]",
+          },
+        ].map((stat) => (
+          <div
+            key={stat.key}
+            className="rounded-2xl border border-[#E8EEF5] bg-white px-5 py-4 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)]"
+          >
+            <div className="flex items-start gap-3.5">
+              <span className={cn("mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full", stat.iconWrap)}>
+                <stat.icon className={cn("h-5 w-5", stat.iconColor)} strokeWidth={2} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-[#64748B]">{stat.label}</p>
+                <p className="mt-1 text-[18px] font-bold leading-snug tracking-tight text-[#0F172A]">{stat.value}</p>
+                <p className="mt-1.5 text-xs text-[#94A3B8]">{stat.hint}</p>
+              </div>
             </div>
+          </div>
+        ))}
+      </div>
+
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        <div className="flex flex-col gap-3 border-b border-[#E8EDF5] px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full min-w-[240px] max-w-md">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <Input
+              placeholder="Search by name, NRIC or employee code..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-white pl-10 pr-3 text-sm text-gray-700 shadow-none outline-none transition-all duration-200 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-10 w-[150px] shrink-0">
+              <SelectTrigger className="h-10 w-[160px] rounded-xl border-[#E5E7EB] bg-white px-3 text-sm font-semibold text-[#374151] hover:bg-[#F9FAFB]">
                 <SelectValue placeholder="All Status" />
               </SelectTrigger>
               <SelectContent>
@@ -307,68 +378,96 @@ export default function Ir8aPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-[#F9FAFB] text-left text-xs text-[#6B7280]">
-                <th className="w-12 px-4 py-3" />
-                <th className="px-3 py-3 font-medium">Employee</th>
-                <th className="px-3 py-3 font-medium">NRIC / FIN</th>
-                <th className="px-3 py-3 text-right font-medium">Gross Income (SGD)</th>
-                <th className="px-3 py-3 text-right font-medium">CPF (SGD)</th>
-                <th className="px-4 py-3 text-right font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {employeesLoading || recordsLoading ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-[#6B7280]">Loading employees...</td>
-                </tr>
-              ) : paginatedItems.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-[#6B7280]">No employees found.</td>
-                </tr>
-              ) : (
-                paginatedItems.map((line) => {
+        {employeesLoading || recordsLoading ? (
+          <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+        ) : filtered.length === 0 ? (
+          <ManagementEmptyState
+            title="No employees found"
+            description="Try adjusting your search or status filter."
+          />
+        ) : (
+          <ManagementTableContainer>
+            <Table className="w-full border-collapse">
+              <TableHeader>
+                <TableRow className="border-0 hover:bg-transparent">
+                  <TableHead className="h-12 w-10 border-0 bg-[#E8F0FE] px-4 text-left text-sm font-semibold text-[#1E3A8A] rounded-l-xl" />
+                  {[
+                    { label: "Employee", align: "text-left" },
+                    { label: "NRIC / FIN", align: "text-left" },
+                    { label: "Gross Income (SGD)", align: "text-right" },
+                    { label: "CPF (SGD)", align: "text-right" },
+                    { label: "Status", align: "text-right" },
+                  ].map((col, index, arr) => (
+                    <TableHead
+                      key={col.label}
+                      className={cn(
+                        "h-12 border-0 bg-[#E8F0FE] px-4 text-sm font-semibold text-[#1E3A8A]",
+                        col.align,
+                        index === arr.length - 1 && "rounded-r-xl",
+                      )}
+                    >
+                      {col.label}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedItems.map((line) => {
                   const employee = line.employee;
                   const selectedRow = selectedId === employee.id;
                   return (
-                    <tr
+                    <TableRow
                       key={employee.id}
-                      className={cn("cursor-pointer border-b border-[#F3F4F6] hover:bg-[#F8FAFC]", selectedRow && "bg-[#EFF6FF]")}
+                      className={cn(
+                        "cursor-pointer border-b border-[#E8EDF5] bg-white transition-colors hover:bg-[#F8FAFC]",
+                        selectedRow && "bg-[#EFF6FF]",
+                      )}
                       onClick={() => openEmployee(employee.id)}
                     >
-                      <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                      <TableCell className="px-4 py-3.5" onClick={(event) => event.stopPropagation()}>
                         <Checkbox
                           checked={selectedRow}
                           onCheckedChange={() => openEmployee(employee.id)}
                           aria-label={`Open IR8A for ${employee.name || "employee"}`}
                         />
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="font-medium text-[#111827]">{employee.name || "—"}</div>
-                        <div className="text-xs text-[#6B7280]">{employee.employeeId || "—"}</div>
-                      </td>
-                      <td className="px-3 py-3 text-[#374151]">{employee.nricNumber || "—"}</td>
-                      <td className="px-3 py-3 text-right">{money(line.gross)}</td>
-                      <td className="px-3 py-3 text-right">{money(line.employeeCpf + line.employerCpf)}</td>
-                      <td className="px-4 py-3 text-right">
-                        <span className={cn("inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium", ir8aStatusClass(line.status))}>
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-[#0F172A]">
+                            {employee.name || "—"}
+                          </div>
+                          <div className="truncate text-xs text-[#94A3B8]">
+                            ID: {employee.employeeId || "—"}
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-sm text-[#475569]">
+                        {employee.nricNumber || "—"}
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-right text-sm font-semibold tabular-nums text-[#0F172A]">
+                        {money(line.gross)}
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-right text-sm font-semibold tabular-nums text-[#0F172A]">
+                        {money(line.employeeCpf + line.employerCpf)}
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-right">
+                        <span
+                          className={cn(
+                            "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-semibold",
+                            ir8aStatusClass(line.status),
+                          )}
+                        >
                           {line.status}
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-[#6B7280]">Showing {from} – {to} of {totalItems} employees</p>
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-        </div>
-      </div>
+                })}
+              </TableBody>
+            </Table>
+          </ManagementTableContainer>
+        )}
+      </ManagementTableCard>
 
       <Dialog open={selected != null && !generateOpen && !formOpen} onOpenChange={(open) => !open && setSelectedId(null)}>
         <DialogContent className="max-h-[92vh] w-[min(1080px,calc(100vw-2rem))] max-w-none overflow-y-auto">
@@ -434,25 +533,10 @@ export default function Ir8aPage() {
                       rows={[
                         { label: "Name", value: selected.employee.name || "—" },
                         { label: "NRIC / FIN", value: selected.employee.nricNumber || "—" },
-                        { label: "Employee ID", value: String(selected.employee.employeeId || "—") },
+                        { label: "Employee ID", value: selected.employee.employeeId || "—" },
                         { label: "Designation", value: selected.employee.designation || "—" },
                       ]}
                     />
-                    <div className="rounded-xl border border-[#DBEAFE] bg-[#F8FBFF] p-4">
-                      <h3 className="text-sm font-semibold text-[#111827]">IR8A Preview</h3>
-                      <p className="mt-2 text-sm text-[#6B7280]">
-                        All fields are auto-populated from payroll and CPF calculations. You can review, edit (if required) and generate the IR8A form.
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="mt-4 w-full gap-2"
-                        onClick={() => openForm(false)}
-                      >
-                        <Download className="h-4 w-4" />
-                        View IR8A
-                      </Button>
-                    </div>
                     <div className="flex flex-col gap-2">
                       <Button
                         type="button"
@@ -511,39 +595,7 @@ export default function Ir8aPage() {
         onOpenChange={setFormOpen}
         data={formData}
       />
-    </div>
-  );
-}
-
-function Kpi({
-  icon: Icon,
-  iconClass,
-  label,
-  value,
-  hint,
-  bar,
-}: {
-  icon: typeof Users;
-  iconClass: string;
-  label: string;
-  value: string;
-  hint: string;
-  bar?: boolean;
-}) {
-  return (
-    <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-sm">
-      <div className="flex items-start gap-3">
-        <div className={cn("flex h-10 w-10 items-center justify-center rounded-full", iconClass)}>
-          <Icon className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <p className="text-xs text-[#6B7280]">{label}</p>
-          <p className="mt-1 text-lg font-semibold text-[#111827]">{value}</p>
-          {hint ? <p className="text-xs text-[#9CA3AF]">{hint}</p> : null}
-          {bar ? <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-orange-100"><div className="h-full w-4/5 bg-emerald-500" /></div> : null}
-        </div>
-      </div>
-    </div>
+    </>
   );
 }
 

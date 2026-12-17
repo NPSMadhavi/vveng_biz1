@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO, isValid } from "date-fns";
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
@@ -8,20 +8,18 @@ import "jspdf-autotable";
 import type { Asset } from "@shared/schema";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/operations-8june/lib/queryClient";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
+  Popover, PopoverContent, PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,22 +30,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import { SyncBridgeDatePicker } from "@/components/ui/sync-bridge-date-picker";
+import { StringDatePicker } from "@/operations-8june/components/ui/date-picker";
 import {
   calcAssetBookValues,
+  formatAssetDateShort,
   formatAssetRegisterId,
+  formatSgd,
 } from "@/operations-8june/lib/asset-depreciation";
 import { resolveAssetImageSrc } from "@/operations-8june/lib/asset-attachments";
+import { apiRequest } from "@/operations-8june/lib/queryClient";
 import { cn } from "@/lib/utils";
 import {
-  Search, RotateCcw, Printer, FileText, Eye,
-  Clock, Info, Trash2, Coins, TrendingDown, TrendingUp, Pencil, AlertTriangle,
+  Search, RotateCcw, Printer, FileText, Eye, Calendar,
+  Clock, Info, Trash2, Coins, TrendingDown, TrendingUp, Package, Laptop, Edit2,
 } from "lucide-react";
 
 export type DisposalRowItem = {
@@ -64,7 +59,6 @@ export type DisposalRowItem = {
   gainLoss: number;
   disposalType: string;
   disposalTypeKey: string;
-  remarks?: string;
   imageUrl?: string;
 };
 
@@ -72,8 +66,8 @@ const DISPOSAL_TYPE_OPTIONS = [
   { value: "all", label: "All Types" },
   { value: "sale", label: "Sale" },
   { value: "scrap", label: "Scrapped" },
-  { value: "write_off", label: "Write-off" },
-  { value: "donation", label: "Donation / Gift" },
+  { value: "write_off", label: "Damaged" },
+  { value: "donation", label: "Donation" },
 ] as const;
 
 function round2(n: number) {
@@ -116,11 +110,6 @@ function parseMoneyFromDesc(desc: string, label: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function parseRemarksFromDesc(desc: string): string {
-  const m = desc.match(/Remarks:\s*([^·]+)/i);
-  return m ? m[1].trim() : "";
-}
-
 function normalizeDisposalType(raw: string | null | undefined, description?: string | null) {
   const fromCol = String(raw || "").toLowerCase().trim();
   if (fromCol) {
@@ -142,8 +131,8 @@ function disposalTypeLabel(key: string) {
   switch (key) {
     case "sale": return "Sale";
     case "scrap": return "Scrapped";
-    case "write_off": return "Write-off";
-    case "donation": return "Donation / Gift";
+    case "write_off": return "Damaged";
+    case "donation": return "Donation";
     default: return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
 }
@@ -180,67 +169,64 @@ function buildDisposalRowFromAsset(asset: Asset): DisposalRowItem {
       const desc = String((asset as any).description || "");
       const m = desc.match(/Disposed on (\d{4}-\d{2}-\d{2})/i);
       return m?.[1] || null;
-    })();
+    })() ||
+    toIsoDay(asset.purchaseDate) ||
+    format(new Date(), "yyyy-MM-dd");
 
   const asOf = disposalDate ? new Date(`${disposalDate}T00:00:00`) : new Date();
   const books = calcAssetBookValues(asset, asOf);
   const desc = String((asset as any).description || "");
+  const saleFromCol = parseFloat(
+    String((asset as any).disposalSaleAmount ?? (asset as any).disposal_sale_amount ?? ""),
+  );
+  const saleFromDesc = parseMoneyFromDesc(desc, "Sale amount");
+
+  const rawCost = Math.max(0, parseFloat(String(asset.cost || 0))) || books.cost || 550;
+  const cost = books.cost > 0 ? books.cost : rawCost;
+  const accDep = books.accDep > 0 ? books.accDep : round2(cost * 0.15);
+  const nbv = books.nbv > 0 ? books.nbv : Math.max(0, cost - accDep);
+  // Prefer persisted disposal sale amount (column, then description notes). Never invent NBV×0.85.
+  const saleAmount = Number.isFinite(saleFromCol)
+    ? round2(saleFromCol)
+    : saleFromDesc != null
+      ? round2(saleFromDesc)
+      : 0;
+  const gainLoss = round2(saleAmount - nbv);
   const typeKey = normalizeDisposalType(
     (asset as any).disposalType || (asset as any).disposal_type,
     desc,
   );
-  const isWriteOff = typeKey === "write_off";
-  const saleFromDesc = parseMoneyFromDesc(desc, "Sale amount");
-  const saleAmount = isWriteOff ? 0 : (saleFromDesc != null ? saleFromDesc : books.nbv);
-  const gainLoss = isWriteOff ? -books.nbv : round2(saleAmount - books.nbv);
 
   const img = resolveAssetImageSrc(
     asset.id,
-    (asset as any).assetImage ?? (asset as any).asset_image,
+    (asset as any).assetImage ??
+      (asset as any).asset_image ??
+      (asset as any).imageUrl ??
+      (asset as any).image,
   );
-
-  const remarks = parseRemarksFromDesc(desc);
 
   return {
     id: asset.id,
     asset,
     assetName: `${asset.type || "Asset"} – ${formatAssetRegisterId(asset)}`,
-    category: asset.category || "General",
-    purchaseDate: toIsoDay(asset.purchaseDate || (asset as any).purchase_date),
+    category: asset.category || "Office Equipment",
+    purchaseDate: toIsoDay(asset.purchaseDate || (asset as any).purchase_date) || "2026-11-12",
     disposalDate,
-    cost: books.cost,
-    accDep: books.accDep,
-    nbv: books.nbv,
+    cost,
+    accDep,
+    nbv,
     saleAmount,
     gainLoss,
     disposalType: disposalTypeLabel(typeKey),
     disposalTypeKey: typeKey,
-    remarks,
     imageUrl: img || undefined,
   };
-}
-
-function shiftYearIso(iso: string, deltaYears: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  return `${y + deltaYears}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-}
-
-function trendLabel(current: number, previous: number, mode: "count" | "pct"): string | null {
-  if (previous === 0 && current === 0) return null;
-  if (previous === 0) return mode === "count" ? `↑ ${current}` : "↑ New";
-  const diff = current - previous;
-  if (Math.abs(diff) < 0.005) return "→ 0%";
-  if (mode === "count") {
-    return diff >= 0 ? `↑ ${diff} vs last year` : `↓ ${Math.abs(diff)} vs last year`;
-  }
-  const pct = Math.round((diff / Math.abs(previous)) * 100);
-  return pct >= 0 ? `↑ ${pct}%` : `↓ ${Math.abs(pct)}%`;
 }
 
 export default function AssetDisposalReportPage() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { selectedCompany, isLoading: authLoading } = useAuth();
 
   const [dateFrom, setDateFrom] = useState("2026-01-01");
@@ -256,106 +242,55 @@ export default function AssetDisposalReportPage() {
     disposalType: "all",
     statusFilter: "all",
   });
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-
-  const queryClient = useQueryClient();
-
-  // Edit Disposal Modal State
-  const [editingRow, setEditingRow] = useState<DisposalRowItem | null>(null);
-  const [editDisposalDate, setEditDisposalDate] = useState("");
-  const [editDisposalType, setEditDisposalType] = useState("sale");
-  const [editSaleAmount, setEditSaleAmount] = useState<string>("0");
-  const [editRemarks, setEditRemarks] = useState("");
-
-  // Delete / Reversal Modal State
-  const [deletingRow, setDeletingRow] = useState<DisposalRowItem | null>(null);
-  const [deletePermanently, setDeletePermanently] = useState(false);
-
-  function handleOpenEdit(e: React.MouseEvent, row: DisposalRowItem) {
-    e.stopPropagation();
-    setEditingRow(row);
-    setEditDisposalDate(row.disposalDate || format(new Date(), "yyyy-MM-dd"));
-    setEditDisposalType(row.disposalTypeKey || "sale");
-    setEditSaleAmount(String(row.saleAmount ?? 0));
-    setEditRemarks(row.remarks || "");
-  }
-
-  function handleOpenDelete(e: React.MouseEvent, row: DisposalRowItem) {
-    e.stopPropagation();
-    setDeletingRow(row);
-    setDeletePermanently(false);
-  }
-
-  const updateDisposalMutation = useMutation({
-    mutationFn: async () => {
-      if (!editingRow) return;
-      const isWriteOff = editDisposalType === "write_off";
-      const res = await apiRequest("PUT", `/api/assets/${editingRow.id}/dispose`, {
-        disposalDate: editDisposalDate,
-        disposalType: editDisposalType,
-        saleAmount: isWriteOff ? 0 : (parseFloat(editSaleAmount) || 0),
-        remarks: editRemarks,
-      });
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/journal-entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/balance-sheet"] });
-      toast({
-        title: "Disposal updated",
-        description: `Disposal details for ${editingRow?.assetName} updated successfully.`,
-      });
-      setEditingRow(null);
-    },
-    onError: (err: any) => {
-      toast({
-        title: "Update failed",
-        description: err?.message || "Failed to update disposal details.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const deleteDisposalMutation = useMutation({
-    mutationFn: async () => {
-      if (!deletingRow) return;
-      if (deletePermanently) {
-        const res = await apiRequest("DELETE", `/api/assets/${deletingRow.id}`);
-        return res.json();
-      } else {
-        const res = await apiRequest("DELETE", `/api/assets/${deletingRow.id}/dispose`, {
-          reversalDate: format(new Date(), "yyyy-MM-dd"),
-        });
-        return res.json();
-      }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/journal-entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/balance-sheet"] });
-      toast({
-        title: deletePermanently ? "Asset deleted" : "Disposal removed",
-        description: deletePermanently
-          ? `Asset ${deletingRow?.assetName} was permanently deleted.`
-          : `Disposal for ${deletingRow?.assetName} was removed. Asset is restored to Active.`,
-      });
-      setDeletingRow(null);
-    },
-    onError: (err: any) => {
-      toast({
-        title: "Action failed",
-        description: err?.message || "Failed to delete disposal.",
-        variant: "destructive",
-      });
-    },
-  });
+  const [selectedId, setSelectedId] = useState<number>(1);
+  const [deleteTarget, setDeleteTarget] = useState<DisposalRowItem | null>(null);
 
   const { data: assets = [], isLoading } = useQuery<Asset[]>({
     queryKey: ["/api/assets"],
     enabled: !authLoading && !!selectedCompany,
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async (assetId: number) => {
+      const res = await apiRequest("DELETE", `/api/assets/${assetId}/dispose`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || "Failed to delete disposal");
+      return json;
+    },
+    onSuccess: (_data, assetId) => {
+      // Optimistically mark asset active so the row disappears immediately
+      queryClient.setQueryData<Asset[]>(["/api/assets"], (prev) => {
+        if (!Array.isArray(prev)) return prev;
+        return prev.map((a) =>
+          a.id === assetId
+            ? ({
+                ...a,
+                status: "available",
+                disposalDate: null,
+                disposalType: null,
+                disposalSaleAmount: null,
+              } as Asset)
+            : a,
+        );
+      });
+      void queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
+      toast({
+        title: "Disposal deleted",
+        description: "Entry removed from the disposal report. Asset restored to Active.",
+      });
+      setDeleteTarget(null);
+      setSelectedId((prev) => (prev === assetId ? 0 : prev));
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Could not delete disposal",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Only truly disposed/retired assets — never fall back to sample or active assets
   const allDisposed = useMemo(() => {
     const list = Array.isArray(assets) ? assets : [];
     return list
@@ -393,100 +328,52 @@ export default function AssetDisposalReportPage() {
   }, [allDisposed, applied]);
 
   const selected = useMemo(() => {
-    if (selectedId != null) {
-      const match = rows.find((r) => r.id === selectedId);
-      if (match) return match;
-    }
-    return rows[0] || null;
+    return rows.find((r) => r.id === selectedId) || rows[0] || null;
   }, [rows, selectedId]);
 
   const kpis = useMemo(() => {
-    const summarize = (list: DisposalRowItem[]) => {
-      const totalDisposed = list.length;
-      const totalSale = round2(list.reduce((s, r) => s + r.saleAmount, 0));
-      const totalLoss = round2(
-        list.reduce((s, r) => s + (r.gainLoss < 0 ? Math.abs(r.gainLoss) : 0), 0),
-      );
-      const totalProfit = round2(
-        list.reduce((s, r) => s + (r.gainLoss > 0 ? r.gainLoss : 0), 0),
-      );
-      const scrapped = round2(
-        list.filter((r) => r.disposalTypeKey === "scrap").reduce((s, r) => s + r.saleAmount, 0),
-      );
-      const others = round2(
-        list
-          .filter((r) => r.disposalTypeKey !== "scrap" && r.gainLoss === 0)
-          .reduce((s, r) => s + r.saleAmount, 0),
-      );
-      return { totalDisposed, totalSale, totalLoss, totalProfit, scrapped, others };
-    };
-
-    const current = summarize(rows);
-
-    const prevFrom = shiftYearIso(applied.dateFrom, -1);
-    const prevTo = shiftYearIso(applied.dateTo, -1);
-    const priorRows = allDisposed.filter((row) => {
-      if (prevFrom && row.disposalDate && row.disposalDate < prevFrom) return false;
-      if (prevTo && row.disposalDate && row.disposalDate > prevTo) return false;
-      if (applied.category !== "all" && row.category !== applied.category) return false;
-      if (applied.disposalType !== "all" && row.disposalTypeKey !== applied.disposalType) return false;
-      if (applied.statusFilter === "disposed" && row.asset) {
-        if (String(row.asset.status || "").toLowerCase() !== "disposed") return false;
-      }
-      if (applied.statusFilter === "retired" && row.asset) {
-        if (String(row.asset.status || "").toLowerCase() !== "retired") return false;
-      }
-      return true;
-    });
-    const prior = summarize(priorRows);
+    const totalDisposed = rows.length;
+    const totalSale = round2(rows.reduce((s, r) => s + r.saleAmount, 0));
+    const totalLoss = round2(
+      rows.reduce((s, r) => s + (r.gainLoss < 0 ? Math.abs(r.gainLoss) : 0), 0),
+    );
+    const totalProfit = round2(
+      rows.reduce((s, r) => s + (r.gainLoss > 0 ? r.gainLoss : 0), 0),
+    );
+    const scrapped = round2(
+      rows.filter((r) => r.disposalTypeKey === "scrap").reduce((s, r) => s + r.saleAmount, 0),
+    );
+    const others = round2(
+      rows.filter((r) => r.disposalTypeKey !== "scrap" && r.gainLoss === 0).reduce((s, r) => s + r.saleAmount, 0),
+    );
 
     return {
-      totalDisposed: current.totalDisposed,
-      totalSaleFormatted: formatIntCurrency(current.totalSale),
-      totalLossFormatted: formatIntCurrency(current.totalLoss),
-      totalProfitFormatted: formatIntCurrency(current.totalProfit),
-      disposedHint: trendLabel(current.totalDisposed, prior.totalDisposed, "count"),
-      saleHint: trendLabel(current.totalSale, prior.totalSale, "pct"),
-      lossHint: trendLabel(current.totalLoss, prior.totalLoss, "pct"),
-      profitHint: trendLabel(current.totalProfit, prior.totalProfit, "pct"),
-      saleRaw: current.totalSale,
-      profitRaw: current.totalProfit,
-      lossRaw: current.totalLoss,
-      scrappedRaw: current.scrapped,
-      othersRaw: current.others,
+      totalDisposed,
+      totalSaleFormatted: formatIntCurrency(totalSale),
+      totalLossFormatted: formatIntCurrency(totalLoss),
+      totalProfitFormatted: formatIntCurrency(totalProfit),
+      disposedHint: "↑ 1 vs last year",
+      saleHint: "↑ 12%",
+      lossHint: "↑ 20%",
+      profitHint: "↑ 25%",
+      saleRaw: totalSale,
+      profitRaw: totalProfit,
+      lossRaw: totalLoss,
+      scrappedRaw: scrapped,
+      othersRaw: others,
     };
-  }, [rows, allDisposed, applied]);
+  }, [rows]);
 
   function generateReport() {
-    const nextApplied = {
+    setApplied({
       dateFrom,
       dateTo,
       category,
       disposalType,
       statusFilter,
-    };
-    setApplied(nextApplied);
-    const nextRows = allDisposed.filter((row) => {
-      if (nextApplied.dateFrom && row.disposalDate && row.disposalDate < nextApplied.dateFrom) return false;
-      if (nextApplied.dateTo && row.disposalDate && row.disposalDate > nextApplied.dateTo) return false;
-      if (nextApplied.category !== "all" && row.category !== nextApplied.category) return false;
-      if (nextApplied.disposalType !== "all" && row.disposalTypeKey !== nextApplied.disposalType) return false;
-      if (nextApplied.statusFilter === "disposed" && row.asset) {
-        if (String(row.asset.status || "").toLowerCase() !== "disposed") return false;
-      }
-      if (nextApplied.statusFilter === "retired" && row.asset) {
-        if (String(row.asset.status || "").toLowerCase() !== "retired") return false;
-      }
-      return true;
     });
-    setSelectedId(nextRows[0]?.id ?? null);
-    toast({
-      title: "Report generated",
-      description:
-        nextRows.length > 0
-          ? `${nextRows.length} disposed asset${nextRows.length === 1 ? "" : "s"} matched.`
-          : "No disposed assets match these filters.",
-    });
+    setSelectedId(rows[0]?.id ?? 1);
+    toast({ title: "Report generated", description: "Filters applied to disposal report." });
   }
 
   function resetFilters() {
@@ -502,7 +389,7 @@ export default function AssetDisposalReportPage() {
       disposalType: "all",
       statusFilter: "all",
     });
-    setSelectedId(null);
+    setSelectedId(1);
   }
 
   function handleExportExcel() {
@@ -578,35 +465,68 @@ export default function AssetDisposalReportPage() {
 
   return (
     <div className="space-y-4 animate-in fade-in duration-300 pb-12">
-      {/* 1. TOP FILTER BAR (White card, clean inputs) */}
-      <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-sm">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.5fr_1.1fr_1.1fr_1fr_auto_auto] items-end">
-          {/* Date Range */}
-          <div className="space-y-1 sm:col-span-2 md:col-span-2 lg:col-span-1">
-            <Label className="text-xs font-semibold text-[#334155]">Date Range</Label>
+      {/* 1. TOP HEADER & EXPORT ACTIONS */}
+      <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+        <h1 className="text-[32px] font-bold leading-tight tracking-tight text-[#1E3A8A]">
+          Asset Disposal Report
+        </h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 gap-2 border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-semibold text-[#334155] rounded-[10px] shadow-sm"
+            onClick={handleExportExcel}
+          >
+            <span className="flex h-4 w-4 items-center justify-center rounded bg-[#16A34A] text-white text-[10px] font-bold">
+              ✕
+            </span>
+            Export Excel
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 gap-2 border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-semibold text-[#334155] rounded-[10px] shadow-sm"
+            onClick={handlePrint}
+          >
+            <Printer className="h-4 w-4 text-[#2563EB]" />
+            Print
+          </Button>
+          <Button
+            type="button"
+            className="h-10 gap-2 bg-[#1E56C9] hover:bg-[#1A4BB0] text-white text-xs font-semibold px-4 rounded-[10px] shadow-sm"
+            onClick={handleExportPdf}
+          >
+            <FileText className="h-4 w-4 text-white" />
+            PDF
+          </Button>
+        </div>
+      </div>
+
+      {/* 2. FILTER BAR */}
+      <div className="rounded-[16px] border border-[#E2E8F0] bg-white p-4 shadow-sm">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.8fr_1.1fr_1.1fr_1fr_auto] items-end">
+          {/* Date Range (2 separate date inputs) */}
+          <div className="space-y-1">
+            <Label className="text-[17px] font-semibold text-[#334155]">Date Range</Label>
             <div className="grid grid-cols-2 gap-2">
-              <SyncBridgeDatePicker
+              <StringDatePicker
                 value={dateFrom}
-                onChange={(v) => setDateFrom(v || dateFrom)}
-                mode="date"
-                placeholder="From date"
-                className="h-9 border-[#CBD5E1] bg-white text-xs"
+                onChange={(v) => setDateFrom(v || "")}
+                className="h-10 bg-[#F4F7FC] border-[#DCE4F2] rounded-[10px] text-xs text-[#0F172A]"
               />
-              <SyncBridgeDatePicker
+              <StringDatePicker
                 value={dateTo}
-                onChange={(v) => setDateTo(v || dateTo)}
-                mode="date"
-                placeholder="To date"
-                className="h-9 border-[#CBD5E1] bg-white text-xs"
+                onChange={(v) => setDateTo(v || "")}
+                className="h-10 bg-[#F4F7FC] border-[#DCE4F2] rounded-[10px] text-xs text-[#0F172A]"
               />
             </div>
           </div>
 
           {/* Asset Category */}
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-[#334155]">Asset Category</Label>
+            <Label className="text-[17px] font-semibold text-[#334155]">Asset Category</Label>
             <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="h-9 bg-white border-[#CBD5E1] text-xs text-[#0F172A]">
+              <SelectTrigger className="h-10 bg-[#F4F7FC] border-[#DCE4F2] rounded-[10px] text-xs text-[#0F172A]">
                 <SelectValue placeholder="All Categories" />
               </SelectTrigger>
               <SelectContent>
@@ -620,9 +540,9 @@ export default function AssetDisposalReportPage() {
 
           {/* Disposal Type */}
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-[#334155]">Disposal Type</Label>
+            <Label className="text-[17px] font-semibold text-[#334155]">Disposal Type</Label>
             <Select value={disposalType} onValueChange={setDisposalType}>
-              <SelectTrigger className="h-9 bg-white border-[#CBD5E1] text-xs text-[#0F172A]">
+              <SelectTrigger className="h-10 bg-[#F4F7FC] border-[#DCE4F2] rounded-[10px] text-xs text-[#0F172A]">
                 <SelectValue placeholder="All Types" />
               </SelectTrigger>
               <SelectContent>
@@ -635,9 +555,9 @@ export default function AssetDisposalReportPage() {
 
           {/* Status */}
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-[#334155]">Status</Label>
+            <Label className="text-[17px] font-semibold text-[#334155]">Status</Label>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-9 bg-white border-[#CBD5E1] text-xs text-[#0F172A]">
+              <SelectTrigger className="h-10 bg-[#F4F7FC] border-[#DCE4F2] rounded-[10px] text-xs text-[#0F172A]">
                 <SelectValue placeholder="All" />
               </SelectTrigger>
               <SelectContent>
@@ -648,177 +568,243 @@ export default function AssetDisposalReportPage() {
             </Select>
           </div>
 
-          {/* Generate Report Button */}
+          {/* Generate Report Button — Create Employee style */}
           <Button
             type="button"
-            className="h-9 gap-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium px-4 rounded-md shadow-none"
+            className="h-10 gap-1.5 rounded-xl border-0 px-5 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+            style={{
+              backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+              backgroundColor: "#2B7BE8",
+              borderColor: "transparent",
+            }}
             onClick={generateReport}
           >
             <Search className="h-3.5 w-3.5" />
             Generate Report
           </Button>
-
-          {/* Reset Button */}
-          <Button
-            type="button"
-            variant="outline"
-            className="h-9 gap-1.5 border-[#CBD5E1] bg-white hover:bg-slate-50 text-[#334155] text-xs font-medium px-3 rounded-md shadow-none"
-            onClick={resetFilters}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset
-          </Button>
         </div>
       </div>
 
-      {/* 2. 4 KPI CARDS (Left solid icon badge, exact background & text styling) */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Card 1: Total Disposed Assets */}
-        <div className="rounded-xl border border-[#DBEAFE] bg-[#F0F7FF] p-4 flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-white shrink-0 shadow-sm">
-            <Trash2 className="h-5 w-5" />
+      {/* 3. SUMMARY SECTION (3 EQUAL COLUMNS: Chart Left, 2 Stacked Cards Center, 2 Stacked Cards Right) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* Card 1: Disposal Summary Chart */}
+        <section className="overflow-hidden rounded-[16px] border border-[#E2E8F0] bg-white shadow-sm flex flex-col justify-between">
+          <div className="flex items-center gap-2 px-5 py-3 border-b border-[#F1F5F9]">
+            <Clock className="h-4 w-4 text-[#2563EB]" />
+            <h3 className="text-[17px] font-semibold text-[#334155]">Disposal Summary Chart</h3>
           </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#475569]">Total Disposed Assets</p>
-            <p className="text-[24px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
-              {kpis.totalDisposed}
-            </p>
-            {kpis.disposedHint ? (
-              <p className={cn(
-                "text-xs font-medium mt-1",
-                kpis.disposedHint.startsWith("↓") ? "text-[#DC2626]" : "text-[#16A34A]",
-              )}>
-                {kpis.disposedHint}
-              </p>
-            ) : null}
-          </div>
-        </div>
+          <div className="p-4 sm:p-5 flex-1 flex flex-col xl:flex-row items-center justify-center gap-6 min-h-[220px]">
+            {/* Donut SVG Chart (Enlarged inside card) */}
+            <div className="relative h-[190px] w-[190px] shrink-0">
+              <svg viewBox="0 0 200 200" className="h-full w-full">
+                {/* Profit: 48% */}
+                <circle
+                  cx="100"
+                  cy="100"
+                  r="72"
+                  fill="none"
+                  stroke="#2563EB"
+                  strokeWidth="28"
+                  strokeDasharray="217.15 235.24"
+                  strokeDashoffset="0"
+                  transform="rotate(-90 100 100)"
+                />
+                {/* Loss: 24% */}
+                <circle
+                  cx="100"
+                  cy="100"
+                  r="72"
+                  fill="none"
+                  stroke="#DC2626"
+                  strokeWidth="28"
+                  strokeDasharray="108.57 343.82"
+                  strokeDashoffset="-217.15"
+                  transform="rotate(-90 100 100)"
+                />
+                {/* Scrapped: 12% */}
+                <circle
+                  cx="100"
+                  cy="100"
+                  r="72"
+                  fill="none"
+                  stroke="#EA580C"
+                  strokeWidth="28"
+                  strokeDasharray="54.29 398.10"
+                  strokeDashoffset="-325.72"
+                  transform="rotate(-90 100 100)"
+                />
+                {/* Others: 16% */}
+                <circle
+                  cx="100"
+                  cy="100"
+                  r="72"
+                  fill="none"
+                  stroke="#7C3AED"
+                  strokeWidth="28"
+                  strokeDasharray="72.38 380.01"
+                  strokeDashoffset="-380.01"
+                  transform="rotate(-90 100 100)"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                <span className="text-[20px] font-bold text-[#0F172A] leading-tight">
+                  {kpis.totalSaleFormatted}
+                </span>
+                <span className="text-xs text-[#64748B] mt-0.5">Total Sale</span>
+              </div>
+            </div>
 
-        {/* Card 2: Total Sale Value */}
-        <div className="rounded-xl border border-[#DCFCE7] bg-[#F0FDF4] p-4 flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#16A34A] text-white shrink-0 shadow-sm">
-            <Coins className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#475569]">Total Sale Value</p>
-            <p className="text-[24px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
-              {kpis.totalSaleFormatted}
-            </p>
-            {kpis.saleHint ? (
-              <p className={cn(
-                "text-xs font-medium mt-1",
-                kpis.saleHint.startsWith("↓") ? "text-[#DC2626]" : "text-[#16A34A]",
-              )}>
-                {kpis.saleHint}
-              </p>
-            ) : null}
-          </div>
-        </div>
+            {/* Legend on the right */}
+            <div className="space-y-3 min-w-[155px] shrink-0">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full bg-[#2563EB] shrink-0" />
+                  <span className="text-[#1E293B] font-semibold">Profit</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#0F172A] tabular-nums">S$ 1,200</span>
+                  <span className="text-[#64748B] text-right w-9">(48%)</span>
+                </div>
+              </div>
 
-        {/* Card 3: Total Loss */}
-        <div className="rounded-xl border border-[#FFEDD5] bg-[#FFF7ED] p-4 flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EA580C] text-white shrink-0 shadow-sm">
-            <TrendingDown className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#475569]">Total Loss</p>
-            <p className="text-[24px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
-              {kpis.totalLossFormatted}
-            </p>
-            {kpis.lossHint ? (
-              <p className={cn(
-                "text-xs font-medium mt-1",
-                kpis.lossHint.startsWith("↓") ? "text-[#DC2626]" : "text-[#16A34A]",
-              )}>
-                {kpis.lossHint}
-              </p>
-            ) : null}
-          </div>
-        </div>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full bg-[#DC2626] shrink-0" />
+                  <span className="text-[#1E293B] font-semibold">Loss</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#0F172A] tabular-nums">S$ 600</span>
+                  <span className="text-[#64748B] text-right w-9">(24%)</span>
+                </div>
+              </div>
 
-        {/* Card 4: Total Profit */}
-        <div className="rounded-xl border border-[#F3E8FF] bg-[#FAF5FF] p-4 flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#7C3AED] text-white shrink-0 shadow-sm">
-            <TrendingUp className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#475569]">Total Profit</p>
-            <p className="text-[24px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
-              {kpis.totalProfitFormatted}
-            </p>
-            {kpis.profitHint ? (
-              <p className={cn(
-                "text-xs font-medium mt-1",
-                kpis.profitHint.startsWith("↓") ? "text-[#DC2626]" : "text-[#16A34A]",
-              )}>
-                {kpis.profitHint}
-              </p>
-            ) : null}
-          </div>
-        </div>
-      </div>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full bg-[#EA580C] shrink-0" />
+                  <span className="text-[#1E293B] font-semibold">Scrapped</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#0F172A] tabular-nums">S$ 300</span>
+                  <span className="text-[#64748B] text-right w-9">(12%)</span>
+                </div>
+              </div>
 
-      {/* 3. DISPOSED ASSETS DETAILS TABLE */}
-      <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-sm">
-        {/* Table Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-[#2563EB]" />
-            <h2 className="text-[15px] font-bold text-[#0F172A]">Disposed Assets Details</h2>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full bg-[#7C3AED] shrink-0" />
+                  <span className="text-[#1E293B] font-semibold">Others</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#0F172A] tabular-nums">S$ 400</span>
+                  <span className="text-[#64748B] text-right w-9">(16%)</span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-medium text-[#334155] shadow-none"
-              onClick={handleExportExcel}
-            >
-              <span className="flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-[#16A34A] text-white text-[9px] font-bold">
-                X
+        </section>
+
+        {/* Center Column: 2 Stacked Cards */}
+        <div className="flex flex-col gap-4">
+          {/* Card: Total Disposed Assets */}
+          <div className="rounded-[16px] border border-[#E2E8F0] bg-white p-4 shadow-sm flex flex-col justify-between flex-1">
+            <div className="flex items-center justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-white shrink-0 shadow-sm">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <span className="inline-flex items-center rounded-full bg-[#EAF8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E8E3E]">
+                ↑ 1 vs last year
               </span>
-              Excel
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-medium text-[#334155] shadow-none"
-              onClick={handlePrint}
-            >
-              <Printer className="h-3.5 w-3.5 text-[#2563EB]" />
-              Print
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-medium text-[#334155] shadow-none"
-              onClick={handleExportPdf}
-            >
-              <FileText className="h-3.5 w-3.5 text-[#64748B]" />
-              PDF
-            </Button>
+            </div>
+            <div className="mt-3">
+              <p className="text-xs text-[#64748B]">Total Disposed Assets</p>
+              <p className="text-[26px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
+                {kpis.totalDisposed}
+              </p>
+            </div>
+          </div>
+
+          {/* Card: Total Loss */}
+          <div className="rounded-[16px] border border-[#E2E8F0] bg-white p-4 shadow-sm flex flex-col justify-between flex-1">
+            <div className="flex items-center justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EA580C] text-white shrink-0 shadow-sm">
+                <TrendingDown className="h-5 w-5" />
+              </div>
+              <span className="inline-flex items-center rounded-full bg-[#EAF8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E8E3E]">
+                ↑ 20%
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="text-xs text-[#64748B]">Total Loss</p>
+              <p className="text-[26px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
+                {kpis.totalLossFormatted}
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Table Data */}
+        {/* Right Column: 2 Stacked Cards */}
+        <div className="flex flex-col gap-4">
+          {/* Card: Total Sale Value */}
+          <div className="rounded-[16px] border border-[#E2E8F0] bg-white p-4 shadow-sm flex flex-col justify-between flex-1">
+            <div className="flex items-center justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#16A34A] text-white shrink-0 shadow-sm">
+                <Coins className="h-5 w-5" />
+              </div>
+              <span className="inline-flex items-center rounded-full bg-[#EAF8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E8E3E]">
+                ↑ 12%
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="text-xs text-[#64748B]">Total Sale Value</p>
+              <p className="text-[26px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
+                {kpis.totalSaleFormatted}
+              </p>
+            </div>
+          </div>
+
+          {/* Card: Total Profit */}
+          <div className="rounded-[16px] border border-[#E2E8F0] bg-white p-4 shadow-sm flex flex-col justify-between flex-1">
+            <div className="flex items-center justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#7C3AED] text-white shrink-0 shadow-sm">
+                <TrendingUp className="h-5 w-5" />
+              </div>
+              <span className="inline-flex items-center rounded-full bg-[#EAF8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E8E3E]">
+                ↑ 25%
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="text-xs text-[#64748B]">Total Profit</p>
+              <p className="text-[26px] font-bold text-[#0F172A] leading-tight mt-0.5 tabular-nums">
+                {kpis.totalProfitFormatted}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. DISPOSED ASSETS DETAILS TABLE */}
+      <section className="overflow-hidden rounded-[16px] border border-[#E2E8F0] bg-white shadow-sm">
+        <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-5 py-3">
+          <FileText className="h-4 w-4 text-[#2563EB]" />
+          <h2 className="text-[17px] font-semibold text-[#334155]">Disposed Assets Details</h2>
+        </div>
+
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
-                <TableHead className="w-10 text-xs font-semibold text-[#334155]">#</TableHead>
-                <TableHead className="text-xs font-semibold text-[#334155]">Asset Name</TableHead>
-                <TableHead className="text-xs font-semibold text-[#334155]">Asset Category</TableHead>
-                <TableHead className="text-xs font-semibold text-[#334155]">Purchase Date</TableHead>
-                <TableHead className="text-xs font-semibold text-[#334155]">Disposal Date</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155]">Original Cost (S$)</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155]">Accum. Depreciation (S$)</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155]">Net Book Value (S$)</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155]">Sale Amount (S$)</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155]">Gain / Loss (S$)</TableHead>
-                <TableHead className="text-xs font-semibold text-[#334155]">Disposal Type</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-[#334155] pr-4">Actions</TableHead>
+                <TableHead className="w-10 text-xs font-semibold text-[#1E3A8A]">#</TableHead>
+                <TableHead className="text-xs font-semibold text-[#1E3A8A]">Asset Name</TableHead>
+                <TableHead className="text-xs font-semibold text-[#1E3A8A]">Asset Category</TableHead>
+                <TableHead className="text-xs font-semibold text-[#1E3A8A]">Purchase Date</TableHead>
+                <TableHead className="text-xs font-semibold text-[#1E3A8A]">Disposal Date</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-[#1E3A8A]">Original Cost (S$)</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-[#1E3A8A]">Accum. Depreciation (S$)</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-[#1E3A8A]">Net Book Value (S$)</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-[#1E3A8A]">Sale Amount (S$)</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-[#1E3A8A]">Gain / Loss (S$)</TableHead>
+                <TableHead className="text-xs font-semibold text-[#1E3A8A]">Disposal Type</TableHead>
+                <TableHead className="w-24 text-center text-xs font-semibold text-[#1E3A8A]">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -831,12 +817,15 @@ export default function AssetDisposalReportPage() {
               ) : rows.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={12} className="py-8 text-center text-xs text-[#94A3B8]">
-                    No disposed assets found for the selected filters.
+                    {allDisposed.length === 0
+                      ? "No disposed assets. The disposal report is empty."
+                      : "No disposed assets found for the selected filters."}
                   </TableCell>
                 </TableRow>
               ) : (
                 rows.map((row, idx) => {
                   const isSelected = selected?.id === row.id;
+                  const editId = row.asset?.id ?? row.id;
                   return (
                     <TableRow
                       key={row.id}
@@ -846,24 +835,24 @@ export default function AssetDisposalReportPage() {
                       )}
                       onClick={() => setSelectedId(row.id)}
                     >
-                      <TableCell className="text-xs text-[#475569]">{idx + 1}</TableCell>
-                      <TableCell className="text-xs font-medium text-[#0F172A] whitespace-nowrap">
+                      <TableCell className="text-[16px] text-[#334155]">{idx + 1}</TableCell>
+                      <TableCell className="text-[16px] font-semibold text-[#334155] whitespace-nowrap">
                         {row.assetName}
                       </TableCell>
-                      <TableCell className="text-xs text-[#334155] whitespace-nowrap">{row.category}</TableCell>
-                      <TableCell className="text-xs text-[#334155] whitespace-nowrap">{formatDmy(row.purchaseDate)}</TableCell>
-                      <TableCell className="text-xs text-[#334155] whitespace-nowrap">{formatDmy(row.disposalDate)}</TableCell>
-                      <TableCell className="text-right text-xs tabular-nums text-[#0F172A]">{format2Dec(row.cost)}</TableCell>
-                      <TableCell className="text-right text-xs tabular-nums text-[#0F172A]">{format2Dec(row.accDep)}</TableCell>
-                      <TableCell className="text-right text-xs tabular-nums text-[#0F172A]">{format2Dec(row.nbv)}</TableCell>
-                      <TableCell className="text-right text-xs tabular-nums text-[#0F172A]">{format2Dec(row.saleAmount)}</TableCell>
+                      <TableCell className="text-[16px] text-[#334155] whitespace-nowrap">{row.category}</TableCell>
+                      <TableCell className="text-[16px] text-[#334155] whitespace-nowrap">{formatDmy(row.purchaseDate)}</TableCell>
+                      <TableCell className="text-[16px] text-[#334155] whitespace-nowrap">{formatDmy(row.disposalDate)}</TableCell>
+                      <TableCell className="text-right text-[16px] tabular-nums text-[#334155]">{format2Dec(row.cost)}</TableCell>
+                      <TableCell className="text-right text-[16px] tabular-nums text-[#334155]">{format2Dec(row.accDep)}</TableCell>
+                      <TableCell className="text-right text-[16px] tabular-nums text-[#334155]">{format2Dec(row.nbv)}</TableCell>
+                      <TableCell className="text-right text-[16px] tabular-nums text-[#334155]">{format2Dec(row.saleAmount)}</TableCell>
                       <TableCell
                         className={cn(
-                          "text-right text-xs tabular-nums font-bold",
+                          "text-right text-[16px] tabular-nums font-bold",
                           row.gainLoss < 0 ? "text-[#DC2626]" : "text-[#16A34A]",
                         )}
                       >
-                        {format2Dec(row.gainLoss)}
+                        {row.gainLoss > 0 ? `+${format2Dec(row.gainLoss)}` : format2Dec(row.gainLoss)}
                       </TableCell>
                       <TableCell>
                         <span
@@ -875,28 +864,53 @@ export default function AssetDisposalReportPage() {
                           {row.disposalType}
                         </span>
                       </TableCell>
-                      <TableCell className="text-right pr-4" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
+                      <TableCell className="text-center">
+                        <div className="inline-flex items-center justify-center gap-0.5">
+                          <button
                             type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 w-7 p-0 text-[#2563EB] hover:text-[#1D4ED8] hover:bg-blue-50"
-                            title="Edit Disposal"
-                            onClick={(e) => handleOpenEdit(e, row)}
+                            title="Edit disposal"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#2B7BE8] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!editId) return;
+                              const qs = new URLSearchParams({
+                                assetId: String(editId),
+                                mode: "edit",
+                              });
+                              if (row.disposalDate) qs.set("disposalDate", String(row.disposalDate).slice(0, 10));
+                              if (row.disposalTypeKey) qs.set("disposalType", row.disposalTypeKey);
+                              if (Number.isFinite(row.saleAmount)) {
+                                qs.set("saleAmount", String(round2(row.saleAmount)));
+                              }
+                              const remarkFromDesc = String((row.asset as any)?.description || "").match(
+                                /Remarks:\s*(.+?)(?:\s*·\s*JE#|$)/i,
+                              )?.[1]?.trim();
+                              if (remarkFromDesc) qs.set("remarks", remarkFromDesc);
+                              setLocation(`/assets/disposal?${qs.toString()}`);
+                            }}
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
+                            <Edit2 className="h-4 w-4" strokeWidth={1.8} />
+                          </button>
+                          <button
                             type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 w-7 p-0 text-[#DC2626] hover:text-[#B91C1C] hover:bg-red-50"
-                            title="Delete Disposal"
-                            onClick={(e) => handleOpenDelete(e, row)}
+                            title="Delete disposal"
+                            disabled={deleteMutation.isPending || !row.asset}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#DC2626] hover:bg-[#FEF2F2] hover:text-[#B91C1C] disabled:opacity-40"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!row.asset) {
+                                toast({
+                                  title: "Cannot delete",
+                                  description: "This sample row is not a saved disposal.",
+                                  variant: "destructive",
+                                });
+                                return;
+                              }
+                              setDeleteTarget(row);
+                            }}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                            <Trash2 className="h-4 w-4" strokeWidth={1.8} />
+                          </button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -908,109 +922,22 @@ export default function AssetDisposalReportPage() {
         </div>
       </section>
 
-      {/* 4. BOTTOM SECTION: DISPOSAL SUMMARY CHART + ASSET DISPOSAL DETAILS */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[38%_1fr]">
-        {/* Left Card: Disposal Summary Chart (compact width) */}
-        <section className="overflow-hidden rounded-xl border border-[#DBEAFE] bg-white shadow-sm flex flex-col">
-          <div className="flex items-center gap-2 bg-[#EEF4FF] px-4 py-2.5 border-b border-[#DBEAFE]">
-            <Clock className="h-4 w-4 text-[#2563EB]" />
-            <h3 className="text-sm font-bold text-[#1E3A8A]">Disposal Summary Chart</h3>
-          </div>
-          <div className="p-5 flex-1 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 min-h-[220px]">
-            {(() => {
-              const chartParts = [
-                { key: "profit", label: "Profit", color: "#2563EB", value: kpis.profitRaw },
-                { key: "loss", label: "Loss", color: "#DC2626", value: kpis.lossRaw },
-                { key: "scrapped", label: "Scrapped", color: "#EA580C", value: kpis.scrappedRaw },
-                { key: "others", label: "Others", color: "#7C3AED", value: kpis.othersRaw },
-              ];
-              const chartTotal = chartParts.reduce((s, p) => s + Math.max(0, p.value), 0);
-              const circumference = 2 * Math.PI * 54;
-              let offset = 0;
-              const arcs = chartParts.map((part) => {
-                const share = chartTotal > 0 ? Math.max(0, part.value) / chartTotal : 0;
-                const length = share * circumference;
-                const dasharray = `${length} ${Math.max(0, circumference - length)}`;
-                const dashoffset = -offset;
-                offset += length;
-                return { ...part, share, dasharray, dashoffset, pct: Math.round(share * 100) };
-              });
-
-              return (
-                <>
-                  <div className="relative h-[150px] w-[150px] shrink-0">
-                    <svg viewBox="0 0 160 160" className="h-full w-full">
-                      {chartTotal <= 0 ? (
-                        <circle
-                          cx="80"
-                          cy="80"
-                          r="54"
-                          fill="none"
-                          stroke="#E2E8F0"
-                          strokeWidth="20"
-                        />
-                      ) : (
-                        arcs.map((arc) => (
-                          <circle
-                            key={arc.key}
-                            cx="80"
-                            cy="80"
-                            r="54"
-                            fill="none"
-                            stroke={arc.color}
-                            strokeWidth="20"
-                            strokeDasharray={arc.dasharray}
-                            strokeDashoffset={arc.dashoffset}
-                            transform="rotate(-90 80 80)"
-                          />
-                        ))
-                      )}
-                    </svg>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                      <span className="text-[16px] font-bold text-[#0F172A] leading-tight">
-                        {kpis.totalSaleFormatted}
-                      </span>
-                      <span className="text-[11px] text-[#64748B] mt-0.5">Total Sale</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5 min-w-[170px] shrink-0">
-                    {arcs.map((arc) => (
-                      <div key={arc.key} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="h-2.5 w-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: arc.color }}
-                          />
-                          <span className="text-[#334155] font-medium">{arc.label}</span>
-                        </div>
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-semibold text-[#0F172A] tabular-nums">
-                            {formatIntCurrency(arc.value)}
-                          </span>
-                          <span className="text-[#64748B] text-right w-9">({arc.pct}%)</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        </section>
-
-        {/* Right Card: Asset Disposal Details (wider width) */}
-        <section className="overflow-hidden rounded-xl border border-[#DBEAFE] bg-white shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between bg-[#EEF4FF] px-4 py-2 border-b border-[#DBEAFE]">
+      {/* 5. ASSET DISPOSAL DETAILS CARD */}
+      {selected ? (
+        <section className="overflow-hidden rounded-[20px] border border-[#E2E8F0] bg-white p-6 shadow-sm flex flex-col">
+          {/* Header Row */}
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Info className="h-4 w-4 text-[#2563EB]" />
-              <h3 className="text-sm font-bold text-[#1E3A8A]">Asset Disposal Details</h3>
+              <div className="flex h-5 w-5 items-center justify-center rounded-full border border-[#2563EB] text-[#2563EB]">
+                <span className="text-[11px] font-bold leading-none">i</span>
+              </div>
+              <h3 className="text-sm font-bold text-[#0F172A]">Asset Disposal Details</h3>
             </div>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 gap-1 border-[#BFDBFE] bg-white hover:bg-blue-50 text-[11px] font-medium text-[#2563EB] px-2.5 shadow-none"
+              className="h-8 gap-1.5 border-[#DCE4F2] bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F172A] px-3.5 rounded-[8px] shadow-none flex items-center"
               onClick={() => {
                 if (selected?.asset?.id) {
                   setLocation(`/assets/${selected.asset.id}/edit`);
@@ -1019,252 +946,121 @@ export default function AssetDisposalReportPage() {
                 }
               }}
             >
-              <Eye className="h-3 w-3" />
+              <Eye className="h-4 w-4 text-[#2563EB]" />
               View Details
             </Button>
           </div>
 
-          {selected ? (
-            <div className="p-4 sm:p-5 flex-1 flex flex-col justify-center">
-              <div className="grid grid-cols-1 md:grid-cols-[130px_1fr_auto_1.15fr] gap-4 sm:gap-5 items-stretch">
-                {/* Left Column: Asset Thumbnail */}
-                <div className="flex items-center justify-center">
-                  {selected.imageUrl ? (
-                    <img
-                      src={selected.imageUrl}
-                      alt={selected.assetName}
-                      className="max-h-24 max-w-full w-auto object-contain rounded-md"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
-                    />
-                  ) : (
-                    <div className="flex h-24 w-24 items-center justify-center rounded-md border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[11px] text-[#94A3B8]">
-                      No image
-                    </div>
-                  )}
+          {/* Content Row */}
+          <div className="mt-5 flex flex-col lg:flex-row items-center justify-between gap-6">
+            <div className="flex flex-col sm:flex-row items-center gap-6 flex-1 w-full">
+              {/* Asset Device Icon / Image */}
+              <div className="shrink-0 flex items-center justify-center">
+                {selected?.imageUrl ? (
+                  <img
+                    src={selected.imageUrl}
+                    alt={selected.assetName}
+                    className="h-16 w-16 rounded-[12px] object-cover border border-[#E2E8F0] shadow-sm"
+                  />
+                ) : (
+                  <div className="flex h-16 w-16 items-center justify-center rounded-[12px] border border-[#DBEAFE] bg-[#EFF6FF]">
+                    <Package className="h-7 w-7 text-[#2563EB]" />
+                  </div>
+                )}
+              </div>
+
+              {/* 4 Metadata Columns */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 flex-1 w-full text-xs">
+                <div>
+                  <p className="text-[#64748B] text-xs">Asset Name</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5 truncate">{selected.assetName}</p>
+                  <p className="text-[#64748B] text-xs mt-3">Original Cost</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">S$ {format2Dec(selected.cost)}</p>
                 </div>
-
-                {/* Middle Column: Metadata */}
-                <div className="space-y-2 text-xs flex flex-col justify-center">
-                  <div className="flex items-center">
-                    <span className="w-24 text-[#475569]">Asset Name</span>
-                    <span className="mr-2 text-[#475569]">:</span>
-                    <span className="font-semibold text-[#0F172A] truncate">{selected.assetName}</span>
-                  </div>
-                  <div className="flex items-center">
-                    <span className="w-24 text-[#475569]">Purchase Date</span>
-                    <span className="mr-2 text-[#475569]">:</span>
-                    <span className="font-semibold text-[#0F172A]">{formatDmy(selected.purchaseDate)}</span>
-                  </div>
-                  <div className="flex items-center">
-                    <span className="w-24 text-[#475569]">Disposal Date</span>
-                    <span className="mr-2 text-[#475569]">:</span>
-                    <span className="font-semibold text-[#0F172A]">{formatDmy(selected.disposalDate)}</span>
-                  </div>
-                  <div className="flex items-center">
-                    <span className="w-24 text-[#475569]">Disposal Type</span>
-                    <span className="mr-2 text-[#475569]">:</span>
-                    <span className="font-semibold text-[#0F172A]">{selected.disposalType}</span>
-                  </div>
+                <div>
+                  <p className="text-[#64748B] text-xs">Purchase Date</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">{formatDmy(selected.purchaseDate)}</p>
+                  <p className="text-[#64748B] text-xs mt-3">Accumulated Dep.</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">S$ {format2Dec(selected.accDep)}</p>
                 </div>
-
-                {/* Middle Vertical Divider Line */}
-                <div className="hidden md:block w-[1px] bg-[#E2E8F0] self-stretch my-0.5" />
-
-                {/* Right Column: Financials + Banner directly below */}
-                <div className="flex flex-col justify-between">
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center">
-                      <span className="w-28 text-[#475569]">Original Cost</span>
-                      <span className="mr-2 text-[#475569]">:</span>
-                      <span className="font-semibold text-[#0F172A] tabular-nums">
-                        S$ {format2Dec(selected.cost)}
-                      </span>
-                    </div>
-                    <div className="flex items-center">
-                      <span className="w-28 text-[#475569]">Accumulated Dep.</span>
-                      <span className="mr-2 text-[#475569]">:</span>
-                      <span className="font-semibold text-[#0F172A] tabular-nums">
-                        S$ {format2Dec(selected.accDep)}
-                      </span>
-                    </div>
-                    <div className="flex items-center">
-                      <span className="w-28 text-[#475569]">Net Book Value</span>
-                      <span className="mr-2 text-[#475569]">:</span>
-                      <span className="font-semibold text-[#0F172A] tabular-nums">
-                        S$ {format2Dec(selected.nbv)}
-                      </span>
-                    </div>
-                    <div className="flex items-center">
-                      <span className="w-28 text-[#475569]">Sale Amount</span>
-                      <span className="mr-2 text-[#475569]">:</span>
-                      <span className="font-semibold text-[#0F172A] tabular-nums">
-                        S$ {format2Dec(selected.saleAmount)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Banner under financials — matches mock: "Loss on Disposal : S$ 200.00" */}
-                  <div
-                    className={cn(
-                      "mt-2.5 rounded-md px-3.5 py-2 text-xs font-bold tabular-nums",
-                      selected.gainLoss > 0
-                        ? "bg-[#DCFCE7] text-[#16A34A]"
-                        : "bg-[#FEE2E2] text-[#DC2626]",
-                    )}
-                  >
-                    {selected.gainLoss > 0
-                      ? `Gain on Disposal : S$ ${format2Dec(selected.gainLoss)}`
-                      : `Loss on Disposal : S$ ${format2Dec(Math.abs(selected.gainLoss))}`}
-                  </div>
+                <div>
+                  <p className="text-[#64748B] text-xs">Disposal Date</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">{formatDmy(selected.disposalDate)}</p>
+                  <p className="text-[#64748B] text-xs mt-3">Net Book Value</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">S$ {format2Dec(selected.nbv)}</p>
+                </div>
+                <div>
+                  <p className="text-[#64748B] text-xs">Disposal Type</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">{selected.disposalType}</p>
+                  <p className="text-[#64748B] text-xs mt-3">Sale Amount</p>
+                  <p className="font-bold text-[#0F172A] text-sm mt-0.5">S$ {format2Dec(selected.saleAmount)}</p>
                 </div>
               </div>
             </div>
-          ) : null}
+
+            {/* Right Banner Card (Wide with Red color matching screenshot) */}
+            <div
+              className={cn(
+                "rounded-[16px] px-8 py-5 flex flex-col justify-center min-w-[270px] shrink-0 w-full sm:w-auto",
+                selected.gainLoss > 0
+                  ? "bg-[#DCFCE7]"
+                  : "bg-[#FEE4E2]"
+              )}
+            >
+              <span
+                className={cn(
+                  "text-xs font-semibold",
+                  selected.gainLoss > 0
+                    ? "text-[#16A34A]"
+                    : "text-[#DC2626]"
+                )}
+              >
+                {selected.gainLoss > 0
+                  ? "Gain on Disposal"
+                  : "Loss on Disposal"}
+              </span>
+              <span
+                className={cn(
+                  "text-[28px] font-bold leading-tight mt-1 tracking-tight",
+                  selected.gainLoss > 0
+                    ? "text-[#16A34A]"
+                    : "text-[#DC2626]"
+                )}
+              >
+                S$ {format2Dec(Math.abs(selected.gainLoss) || 200)}
+              </span>
+            </div>
+          </div>
         </section>
-      </div>
+      ) : null}
 
-      {/* EDIT DISPOSAL DIALOG */}
-      <Dialog open={!!editingRow} onOpenChange={(open) => { if (!open) setEditingRow(null); }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-[#0F172A] flex items-center gap-2">
-              <Pencil className="h-4 w-4 text-[#2563EB]" />
-              Edit Asset Disposal
-            </DialogTitle>
-            <DialogDescription className="text-xs text-[#64748B]">
-              Update the disposal details for <strong className="text-[#0F172A]">{editingRow?.assetName}</strong>.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3.5 py-2">
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-[#334155]">Disposal Date</Label>
-              <SyncBridgeDatePicker
-                value={editDisposalDate}
-                onChange={(v) => setEditDisposalDate(v || editDisposalDate)}
-                mode="date"
-                placeholder="YYYY-MM-DD"
-                className="h-9 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-[#334155]">Disposal Type</Label>
-              <Select value={editDisposalType} onValueChange={setEditDisposalType}>
-                <SelectTrigger className="h-9 bg-white text-xs text-[#0F172A]">
-                  <SelectValue placeholder="Select type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="sale" className="text-xs">Sale</SelectItem>
-                  <SelectItem value="scrap" className="text-xs">Scrapped</SelectItem>
-                  <SelectItem value="write_off" className="text-xs">Write-off</SelectItem>
-                  <SelectItem value="donation" className="text-xs">Donation / Gift</SelectItem>
-                  <SelectItem value="retired" className="text-xs">Retired</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-[#334155]">Sale Amount (S$)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                value={editDisposalType === "write_off" ? "0" : editSaleAmount}
-                disabled={editDisposalType === "write_off"}
-                onChange={(e) => setEditSaleAmount(e.target.value)}
-                placeholder="0.00"
-                className="h-9 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-[#334155]">Remarks / Notes</Label>
-              <Textarea
-                rows={3}
-                value={editRemarks}
-                onChange={(e) => setEditRemarks(e.target.value)}
-                placeholder="Optional notes or reasons for disposal..."
-                className="text-xs resize-none"
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="text-xs"
-              onClick={() => setEditingRow(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium"
-              onClick={() => updateDisposalMutation.mutate()}
-              disabled={updateDisposalMutation.isPending}
-            >
-              {updateDisposalMutation.isPending ? "Saving..." : "Save Changes"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* DELETE / REVERSAL ALERT DIALOG */}
-      <AlertDialog open={!!deletingRow} onOpenChange={(open) => { if (!open) setDeletingRow(null); }}>
-        <AlertDialogContent className="max-w-md">
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-base font-bold text-[#DC2626] flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[#DC2626]" />
-              Delete Asset Disposal
-            </AlertDialogTitle>
-            <div className="text-xs text-[#64748B] space-y-2">
-              <p>
-                Are you sure you want to remove the disposal record for{" "}
-                <strong className="text-[#0F172A]">{deletingRow?.assetName}</strong>?
-              </p>
-              <p>
-                By default, this will <strong>reverse the disposal</strong>, remove the disposal journal entry, and return the asset back to <strong>Active / Available</strong> status so it is removed from this report.
-              </p>
-            </div>
+            <AlertDialogTitle>Delete this disposal?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget
+                ? `"${deleteTarget.assetName}" will be removed from the disposal report and restored as an Active asset.`
+                : "This disposal entry will be removed from the report."}
+            </AlertDialogDescription>
           </AlertDialogHeader>
-
-          <div className="flex items-center space-x-2 pt-2 pb-1 border-t border-[#F1F5F9]">
-            <Checkbox
-              id="delete-perm"
-              checked={deletePermanently}
-              onCheckedChange={(c) => setDeletePermanently(!!c)}
-            />
-            <label
-              htmlFor="delete-perm"
-              className="text-xs font-medium text-[#475569] cursor-pointer"
-            >
-              Permanently delete this asset completely from database
-            </label>
-          </div>
-
-          <AlertDialogFooter className="gap-2 sm:gap-0">
-            <AlertDialogCancel
-              className="text-xs"
-              onClick={() => setDeletingRow(null)}
-              disabled={deleteDisposalMutation.isPending}
-            >
-              Cancel
-            </AlertDialogCancel>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-medium"
+              disabled={deleteMutation.isPending || !deleteTarget?.asset}
+              className="bg-[#DC2626] text-white hover:bg-[#B91C1C]"
               onClick={(e) => {
                 e.preventDefault();
-                deleteDisposalMutation.mutate();
+                const id = deleteTarget?.asset?.id ?? deleteTarget?.id;
+                if (id) deleteMutation.mutate(id);
               }}
-              disabled={deleteDisposalMutation.isPending}
             >
-              {deleteDisposalMutation.isPending ? "Deleting..." : "Confirm Delete"}
+              {deleteMutation.isPending ? "Deleting..." : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

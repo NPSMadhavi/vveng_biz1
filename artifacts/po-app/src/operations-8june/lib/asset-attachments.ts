@@ -57,7 +57,12 @@ export function resolveAssetImageSrc(
   ) {
     return fromApi;
   }
-  return loadAssetPrimaryImage(assetId);
+  const primary = loadAssetPrimaryImage(assetId);
+  if (primary) return primary;
+  const imgAtt = loadAssetAttachments(assetId).find(
+    (a) => a.type?.startsWith("image/") || a.dataUrl?.startsWith("data:image"),
+  );
+  return imgAtt?.dataUrl || "";
 }
 
 export function loadAssetAttachments(assetId?: number | string | null): AssetAttachment[] {

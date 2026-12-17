@@ -8,7 +8,7 @@ export default function PayrollConfigNewPage() {
 
   return (
     <FormPageShell
-      title="Add Payroll"
+      title="Create Payroll"
       backHref="/payroll"
     >
       <PayrollConfigForm onSuccess={goBack} onCancel={goBack} />

@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DatePicker } from "@/operations-8june/components/ui/date-picker";
 import { Textarea } from "@/components/ui/textarea";
-import { Upload, FileText } from "lucide-react";
+import { CloudUpload, FileText, Upload } from "lucide-react";
 import { ModalSectionHeader } from "@/operations-8june/components/forms/FormModalShell";
 
 const formSchema = insertEmployeeDocumentSchema
@@ -66,7 +66,7 @@ export default function DocumentForm({
   const isEditMode = !!documentId;
   const [file, setFile] = useState<File | null>(null);
 
-  const formLabelClass = "text-sm font-medium text-[#111827]";
+  const formLabelClass = "text-[17px] font-semibold text-[#334155]";
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
@@ -313,33 +313,43 @@ export default function DocumentForm({
 
         <section className="space-y-4">
           <ModalSectionHeader icon={Upload} title="Document Upload" />
-          <div>
+          <div className="rounded-xl border border-[#E8EEF5] bg-white p-4">
             <Label className={formLabelClass}>Document File</Label>
-            <div className="mt-2 flex justify-center rounded-md border-2 border-dashed border-[#E5E7EB] bg-[#F9FAFB] px-6 pb-6 pt-5">
-              <div className="space-y-1 text-center">
-                <Upload className="mx-auto h-12 w-12 text-[#9CA3AF]" />
-                <div className="flex text-sm text-[#6B7280]">
-                  <label
-                    htmlFor="file-upload"
-                    className="relative cursor-pointer rounded-md bg-white font-medium text-[#2563EB] hover:text-[#1D4ED8] focus-within:outline-none focus-within:ring-2 focus-within:ring-[#2563EB] focus-within:ring-offset-2"
-                  >
-                    <span>Upload a file</span>
-                    <Input
-                      id="file-upload"
-                      name="file-upload"
-                      type="file"
-                      className="sr-only"
-                      onChange={handleFileChange}
-                      accept=".pdf,.jpg,.jpeg,.png"
-                    />
-                  </label>
-                  <p className="pl-1">or drag and drop</p>
+            <div className="mt-2">
+              <label
+                htmlFor="file-upload"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (!dropped) return;
+                  handleFileChange({
+                    target: { files: e.dataTransfer.files },
+                  } as React.ChangeEvent<HTMLInputElement>);
+                }}
+                className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFC] px-4 py-8 text-center transition-colors hover:border-[#93C5FD] hover:bg-[#F8FBFF]"
+              >
+                <CloudUpload className="h-8 w-8 text-[#2563EB]" strokeWidth={1.6} />
+                <div className="text-sm text-[#475569]">
+                  Drag &amp; drop or <span className="font-semibold text-[#2563EB]">click to upload</span>
                 </div>
-                <p className="text-xs text-[#9CA3AF]">PDF, JPG, JPEG, PNG up to 10MB</p>
-              </div>
+                <div className="text-xs text-[#94A3B8]">PDF, JPG, PNG (max 10 MB)</div>
+                <Input
+                  id="file-upload"
+                  name="file-upload"
+                  type="file"
+                  className="sr-only"
+                  onChange={handleFileChange}
+                  accept=".pdf,.jpg,.jpeg,.png"
+                />
+              </label>
             </div>
             {file ? (
-              <p className="mt-2 text-sm text-green-600">File selected: {file.name}</p>
+              <p className="mt-2 text-sm font-medium text-emerald-600">File selected: {file.name}</p>
             ) : null}
           </div>
         </section>

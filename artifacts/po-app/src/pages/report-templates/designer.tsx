@@ -32,6 +32,26 @@ import {
   type ReportTemplateJson,
 } from "@/lib/report-designer/types";
 import { ArrowLeft, Eye, FileDown, Printer, RotateCcw, Save } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryFieldClass,
+  inventoryOutlineButtonClass,
+} from "@/pages/inventory/inventory-page-ui";
+
+const designerModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
+const designerCancelBtnClass =
+  "h-10 rounded-xl border-[#E2E8F0] bg-white px-5 text-[17px] font-semibold text-[#334155] hover:bg-[#F8FAFC]";
+const designerFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
 
 function cloneTemplate(json: ReportTemplateJson): ReportTemplateJson {
   return JSON.parse(JSON.stringify(json));
@@ -279,7 +299,11 @@ export default function ReportDesignerPage() {
   };
 
   const handleSaveAs = async () => {
-    if (!template || !saveAsName.trim()) return;
+    if (!template) return;
+    if (!saveAsName.trim()) {
+      toast({ title: "Name required", description: "Enter a name for the new template.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const created = await createReportTemplate({
@@ -388,25 +412,34 @@ export default function ReportDesignerPage() {
           {saving ? <span className="text-xs text-muted-foreground">Saving…</span> : dirty ? <span className="text-xs text-amber-600">Unsaved</span> : <span className="text-xs text-emerald-600">Saved</span>}
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" className="gap-1" onClick={() => setResetOpen(true)} disabled={readOnly}>
+          <Button variant="outline" className={cn("gap-1", inventoryOutlineButtonClass)} onClick={() => setResetOpen(true)} disabled={readOnly}>
             <RotateCcw className="h-4 w-4" />Reset to Default
           </Button>
-          <Button variant="outline" className="gap-1" onClick={handlePreview}>
+          <Button variant="outline" className={cn("gap-1", inventoryOutlineButtonClass)} onClick={handlePreview}>
             <Eye className="h-4 w-4" />Preview
           </Button>
-          <Button variant="outline" className="gap-1" onClick={handlePdf}>
+          <Button variant="outline" className={cn("gap-1", inventoryOutlineButtonClass)} onClick={handlePdf}>
             <FileDown className="h-4 w-4" />PDF
           </Button>
-          <Button variant="outline" className="gap-1" onClick={handlePrint}>
+          <Button variant="outline" className={cn("gap-1", inventoryOutlineButtonClass)} onClick={handlePrint}>
             <Printer className="h-4 w-4" />Print
           </Button>
           {canEdit && (
-            <Button className="gap-1" onClick={persist} disabled={saving || readOnly}>
+            <Button
+              className={cn("gap-1", inventoryCreateButtonClass)}
+              style={inventoryCreateButtonStyle}
+              onClick={persist}
+              disabled={saving || readOnly}
+            >
               <Save className="h-4 w-4" />{saving ? "Saving…" : "Save"}
             </Button>
           )}
           {canEdit && (
-            <Button variant="outline" onClick={() => { setSaveAsName(`${name} Copy`); setSaveAsOpen(true); }}>
+            <Button
+              variant="outline"
+              className={inventoryOutlineButtonClass}
+              onClick={() => { setSaveAsName(`${name} Copy`); setSaveAsOpen(true); }}
+            >
               Save As
             </Button>
           )}
@@ -488,13 +521,34 @@ export default function ReportDesignerPage() {
       </div>
 
       <Dialog open={saveAsOpen} onOpenChange={setSaveAsOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Save As</DialogTitle></DialogHeader>
-          <Label>New template name</Label>
-          <Input value={saveAsName} onChange={(e) => setSaveAsName(e.target.value)} />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSaveAsOpen(false)}>Cancel</Button>
-            <Button disabled={!saveAsName.trim() || saving} onClick={handleSaveAs}>Save As</Button>
+        <DialogContent className={cn(designerModalShellClass, "sm:max-w-md")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Save className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">Save As</DialogTitle>
+                  <p className="mt-1 text-[13px] text-[#64748B]">Create a copy of this template under a new name.</p>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+          <div className="space-y-1.5 px-6 py-5">
+            <Label className={designerFieldLabelClass}>New template name</Label>
+            <Input value={saveAsName} onChange={(e) => setSaveAsName(e.target.value)} className={inventoryFieldClass} />
+          </div>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <Button variant="outline" onClick={() => setSaveAsOpen(false)} className={designerCancelBtnClass}>Cancel</Button>
+            <Button
+              disabled={saving}
+              onClick={handleSaveAs}
+              className={cn(inventoryCreateButtonClass, "px-5")}
+              style={inventoryCreateButtonStyle}
+            >
+              Save As
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

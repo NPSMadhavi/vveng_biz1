@@ -105,7 +105,7 @@ export function ModalCancelButton({ onClick, label = "Cancel" }: { onClick: () =
     <button
       type="button"
       onClick={onClick}
-      className="rounded-md border border-[#E5E7EB] bg-white px-5 py-2 text-sm font-medium text-[#111827] transition-colors hover:bg-[#F9FAFB]"
+      className="h-10 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[14px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
     >
       {label}
     </button>
@@ -135,7 +135,12 @@ export function ModalSaveButton({
       form={form}
       onClick={onClick}
       disabled={disabled || loading}
-      className="rounded-md bg-[#2563EB] px-5 py-2 text-sm font-medium text-white transition-opacity hover:opacity-95 disabled:opacity-50"
+      className="h-10 rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95 disabled:opacity-50"
+      style={{
+        backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+        backgroundColor: "#2B7BE8",
+        borderColor: "transparent",
+      }}
     >
       {loading ? loadingLabel ?? label : label}
     </button>

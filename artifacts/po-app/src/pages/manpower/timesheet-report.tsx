@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode  } from "react";
-import { Link } from "wouter";
+import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bar,
@@ -15,7 +15,6 @@ import {
   YAxis,
 } from "recharts";
 import {
-  ArrowLeft,
   BarChart3,
   CalendarDays,
   ChevronLeft,
@@ -38,6 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { ManagementPageHeader } from "@/operations-8june/components/layout/ManagementPageUI";
 import { SimpleDatePicker } from "@/components/ui/simple-date-picker";
 import { useAuth } from "@/contexts/auth-context";
 import { loadDeployments, type DeploymentSide } from "./deployment-store";
@@ -233,6 +233,7 @@ export function SupplierTimesheetReport() {
 }
 
 export default function TimesheetReport({ side }: { side: DeploymentSide }) {
+  const [, setLocation] = useLocation();
   const { selectedCompany } = useAuth();
   const companyId = selectedCompany?.id ?? null;
   const partyLabel = side === "customer" ? "Customer" : "Vendor";
@@ -314,17 +315,11 @@ export default function TimesheetReport({ side }: { side: DeploymentSide }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <Link
-          href={base}
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[#2563EB] transition-opacity hover:opacity-75"
-          aria-label="Back"
-        >
-          <ArrowLeft className="h-6 w-6" />
-        </Link>
-        <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Timesheet Report</h1>
-      </div>
-      <div className="rounded-xl border bg-white p-4 shadow-sm">
+      <ManagementPageHeader
+        title="Timesheet Report"
+        onBack={() => setLocation(base)}
+      />
+      <div className="rounded-xl border border-[#E8EDF5] bg-white p-4 shadow-sm">
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(7.5rem,9rem)] xl:items-end">
           <FilterField label="Report Type" icon={<Clock className="h-4 w-4" />}>
             <Select value="summary">

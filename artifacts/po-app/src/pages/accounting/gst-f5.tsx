@@ -1,8 +1,8 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+﻿import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,17 @@ import {
   shouldShowVendorInvoiceInGstF5,
   isPayrollOrEmployeeExpense,
 } from "@workspace/gst-sg";
+import { ManagementTableCard } from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+} from "@/pages/accounting/accounting-ui";
+
+const highlightBtnClass =
+  "h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -459,87 +470,74 @@ export default function GstF5Page() {
   const box8Highlight = boxes.box8 > 0.005 ? "payable" : boxes.box8 < -0.005 ? "refund" : undefined;
 
   return (
-    <div className="space-y-6 pb-12">
-
-        {/* Header */}
-        <div className="flex items-end justify-between flex-wrap gap-4 pb-4 border-b border-gray-200">
-          <div>
-            <h1 className="text-2xl font-bold text-[#2563EB]">GST F5 Return</h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleBackfill} disabled={backfilling} title="Auto-fill exchange rates for non-SGD records" className="border-amber-200 text-amber-700 hover:text-amber-900 hover:bg-amber-50">
-              <RefreshCw className={`h-4 w-4 mr-2 ${backfilling ? "animate-spin" : ""}`} />
-              Backfill FX Rates
-            </Button>
-            {data && (
-              <Button variant="outline" size="sm" onClick={handleDownloadPDF} disabled={pdfLoading} className="border-gray-200 text-gray-600 hover:text-gray-900">
-                {pdfLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-                Download PDF
-              </Button>
-            )}
-          </div>
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <h1 className={acctPageTitleClass}>GST F5 Return</h1>
         </div>
 
-        {/* Period selector */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Select GST Accounting Period</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
+        <ManagementTableCard>
+          <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+            <div className="space-y-1">
+              <Label className={acctFilterLabelClass}>Year</Label>
               <select
-                className="border rounded-md px-3 py-1.5 text-sm bg-background"
+                className={cn(acctInputClass, "w-28 px-3")}
                 value={selYear}
                 onChange={e => { setSelYear(Number(e.target.value)); setUseCustom(false); }}
               >
                 {yearChoices.map(y => <option key={y} value={y}>{y}</option>)}
               </select>
-              <div className="flex gap-2">
-                {QUARTERS.map((q, i) => (
-                  <button
-                    key={i}
-                    onClick={() => { setSelQuarter(i); setUseCustom(false); }}
-                    className={cn(
-                      "flex flex-col items-center px-4 py-2 rounded-lg border text-xs font-medium transition-colors",
-                      !useCustom && selQuarter === i
-                        ? "bg-primary text-primary-foreground border-primary"
-                        : "hover:bg-muted border-border",
-                    )}
-                  >
-                    <span className="text-sm font-bold">{q.label}</span>
-                    <span className="text-[10px] opacity-70">{q.sublabel}</span>
-                  </button>
-                ))}
-              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pb-0.5">
+              {QUARTERS.map((q, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => { setSelQuarter(i); setUseCustom(false); }}
+                  className={!useCustom && selQuarter === i ? acctPillActiveClass : acctPillIdleClass}
+                >
+                  {q.label}
+                  <span className="font-normal opacity-70">{q.sublabel}</span>
+                </button>
+              ))}
               <button
+                type="button"
                 onClick={() => setUseCustom(true)}
-                className={cn(
-                  "px-4 py-2 rounded-lg border text-xs font-medium transition-colors",
-                  useCustom ? "bg-primary text-primary-foreground border-primary" : "hover:bg-muted border-border",
-                )}
+                className={useCustom ? acctPillActiveClass : acctPillIdleClass}
               >
                 Custom
               </button>
             </div>
             {useCustom && (
-              <div className="flex items-center gap-3">
+              <>
                 <div className="space-y-1">
-                  <Label className="text-xs">From</Label>
-                  <Input type="date" className="w-40 text-sm" value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
+                  <Label className={acctFilterLabelClass}>From</Label>
+                  <Input type="date" className={cn(acctInputClass, "w-40")} value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">To</Label>
-                  <Input type="date" className="w-40 text-sm" value={customTo} onChange={e => setCustomTo(e.target.value)} />
+                  <Label className={acctFilterLabelClass}>To</Label>
+                  <Input type="date" className={cn(acctInputClass, "w-40")} value={customTo} onChange={e => setCustomTo(e.target.value)} />
                 </div>
-              </div>
+              </>
             )}
-            {enabled && !useCustom && (
-              <p className="text-xs text-muted-foreground">
-                Period: <span className="font-medium text-foreground">{fmtDateLong(from)} – {fmtDateLong(to)}</span>
-              </p>
-            )}
-          </CardContent>
-        </Card>
+            <div className="ml-auto flex flex-wrap items-end gap-2.5 pb-0.5">
+              <Button variant="outline" onClick={handleBackfill} disabled={backfilling} title="Auto-fill exchange rates for non-SGD records" className="h-10 gap-2 rounded-xl border border-amber-200 bg-white px-3.5 text-[15px] font-semibold text-amber-700 hover:bg-amber-50">
+                <RefreshCw className={`h-4 w-4 ${backfilling ? "animate-spin" : ""}`} />
+                Backfill FX Rates
+              </Button>
+              {data && (
+                <Button variant="outline" className={highlightBtnClass} onClick={handleDownloadPDF} disabled={pdfLoading}>
+                  {pdfLoading ? <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" /> : <Download className="h-4 w-4 text-[#2563EB]" />}
+                  Download PDF
+                </Button>
+              )}
+            </div>
+          </div>
+          {enabled && !useCustom && (
+            <p className="border-t border-[#E8EDF5] px-4 py-2 text-sm text-[#64748B]">
+              Period: <span className="font-semibold text-[#111827]">{fmtDateLong(from)} – {fmtDateLong(to)}</span>
+            </p>
+          )}
+        </ManagementTableCard>
 
         {/* States */}
         {isLoading && <div className="text-center py-12 text-muted-foreground text-sm">Loading GST F5 data…</div>}
@@ -551,7 +549,7 @@ export default function GstF5Page() {
           <div className="space-y-6">
             {/* Company + Period header */}
             <div className="border rounded-lg overflow-hidden">
-              <div className="bg-[#1a365d] text-white px-5 py-3">
+              <div className="bg-[#1E3A8A] text-white px-5 py-3">
                 <p className="text-[10px] tracking-widest uppercase opacity-70 mb-0.5">Inland Revenue Authority of Singapore</p>
                 <p className="text-base font-bold tracking-wide">GST RETURN (FORM F5) — Working Paper</p>
               </div>
@@ -573,7 +571,7 @@ export default function GstF5Page() {
 
             {/* Part I */}
             <Card>
-              <div className="bg-[#1a365d] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
+              <div className="bg-[#1E3A8A] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
                 Part I — Declaration of Total Value of Supplies
               </div>
               <CardContent className="p-0">
@@ -583,7 +581,7 @@ export default function GstF5Page() {
                   const isTotal = n === 4;
                   return (
                     <div key={n} className={cn("grid grid-cols-[2.5rem_1fr_auto] gap-3 items-start px-4 py-3 border-b last:border-b-0", isTotal ? "bg-muted/40 font-semibold" : "even:bg-muted/20")}>
-                      <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1a365d]/10 text-[#1a365d] text-xs font-bold shrink-0">{n}</div>
+                      <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1E3A8A]/10 text-[#1E3A8A] text-xs font-bold shrink-0">{n}</div>
                       <div>
                         <p className={cn("text-sm", isTotal ? "font-bold" : "font-semibold")}>{box.label}</p>
                         <p className="text-xs text-muted-foreground mt-0.5">{box.desc}</p>
@@ -607,12 +605,12 @@ export default function GstF5Page() {
 
             {/* Part II */}
             <Card>
-              <div className="bg-[#1a365d] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
+              <div className="bg-[#1E3A8A] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
                 Part II — Declaration of Total Value of Purchases and Imports
               </div>
               <CardContent className="p-0">
                 <div className="grid grid-cols-[2.5rem_1fr_auto] gap-3 items-start px-4 py-3">
-                  <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1a365d]/10 text-[#1a365d] text-xs font-bold shrink-0">5</div>
+                  <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1E3A8A]/10 text-[#1E3A8A] text-xs font-bold shrink-0">5</div>
                   <div>
                     <p className="text-sm font-semibold">{IRAS_BOXES[4].label}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">{IRAS_BOXES[4].desc}</p>
@@ -643,7 +641,7 @@ export default function GstF5Page() {
 
             {/* Part III */}
             <Card>
-              <div className="bg-[#1a365d] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
+              <div className="bg-[#1E3A8A] text-white px-4 py-2 rounded-t-lg text-xs font-bold uppercase tracking-wider">
                 Part III — GST Computation
               </div>
               <CardContent className="p-0">
@@ -652,7 +650,7 @@ export default function GstF5Page() {
                   const val = n === 6 ? boxes.box6 : boxes.box7;
                   return (
                     <div key={n} className="grid grid-cols-[2.5rem_1fr_auto] gap-3 items-start px-4 py-3 border-b even:bg-muted/20">
-                      <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1a365d]/10 text-[#1a365d] text-xs font-bold shrink-0">{n}</div>
+                      <div className="flex items-center justify-center w-8 h-8 rounded bg-[#1E3A8A]/10 text-[#1E3A8A] text-xs font-bold shrink-0">{n}</div>
                       <div>
                         <p className="text-sm font-semibold">{box.label}</p>
                         <p className="text-xs text-muted-foreground mt-0.5">{box.desc}</p>

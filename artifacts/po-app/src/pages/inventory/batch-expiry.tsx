@@ -22,7 +22,6 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { useSalesPersons } from "@/hooks/use-sales-persons";
 import {
   Package,
@@ -44,6 +43,18 @@ import {
   Trash2,
   UserCheck,
 } from "lucide-react";
+import {
+  InventoryPageHeader,
+  InventoryKpiCard,
+  ManagementTableCard,
+  inventoryCreateButtonClass,
+  inventoryCreateButtonStyle,
+  inventoryOutlineButtonClass,
+  inventoryFieldClass,
+  inventorySelectTriggerClass,
+  inventoryThClass,
+  inventoryTrClass,
+} from "./inventory-page-ui";
 
 type BatchStatus = "fresh" | "expiring_30" | "expiring_7" | "expired";
 
@@ -139,35 +150,6 @@ function saveBatches(rows: BatchRow[]) {
   } catch {
     // ignore
   }
-}
-
-function Kpi({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  iconClass,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  icon: ComponentType<{ className?: string }>;
-  iconClass: string;
-}) {
-  return (
-    <div className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-[#6B7280]">{label}</p>
-          <p className="mt-2 text-2xl font-bold text-[#111827]">{value}</p>
-          {hint ? <p className="mt-1 text-xs text-[#9CA3AF]">{hint}</p> : null}
-        </div>
-        <div className={cn("rounded-lg p-2.5", iconClass)}>
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-    </div>
-  );
 }
 
 const EMPTY_FORM = {
@@ -417,63 +399,68 @@ export default function BatchExpiryPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Batch & Expiry</h1>
-        </div>
-        <Button type="button" className="gap-2 bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={openAdd}>
-          <Plus className="h-4 w-4" /> Create Batch
-        </Button>
-      </div>
+      <InventoryPageHeader
+        title="Batch & Expiry"
+        action={
+          <Button
+            type="button"
+            className={cn("gap-2", inventoryCreateButtonClass)}
+            style={inventoryCreateButtonStyle}
+            onClick={openAdd}
+          >
+            <Plus className="h-4 w-4" /> Create Batch
+          </Button>
+        }
+      />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <InventoryKpiCard
           label="Total Stock Value"
           value={money(totals.stockValue)}
           icon={Package}
-          iconClass="bg-[#DBEAFE] text-[#2563EB]"
+          tone="blue"
         />
-        <Kpi
+        <InventoryKpiCard
           label="Active Batches"
           value={String(totals.active)}
           icon={Layers}
-          iconClass="bg-[#DBEAFE] text-[#2563EB]"
+          tone="blue"
         />
-        <Kpi
+        <InventoryKpiCard
           label="Expiring Soon"
           value={String(totals.expiringSoon)}
           hint="Within next 30 days"
           icon={Hourglass}
-          iconClass="bg-[#FFEDD5] text-[#EA580C]"
+          tone="orange"
         />
-        <Kpi
+        <InventoryKpiCard
           label="Expired Stock"
           value={String(totals.expired)}
           hint="Immediate action required"
           icon={AlertTriangle}
-          iconClass="bg-[#FEE2E2] text-[#DC2626]"
+          tone="red"
         />
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-sm lg:flex-row lg:items-center">
+      <div className="flex flex-col gap-3 rounded-xl border border-[#E8EDF5] bg-white p-4 shadow-sm lg:flex-row lg:items-center">
         <div className="relative min-w-0 flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
           <Input
-            className="pl-9"
+            className={cn("pl-10", inventoryFieldClass)}
             placeholder="Search by product or batch no..."
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />
         </div>
         <Select value={category} onValueChange={(v) => { setCategory(v); setPage(1); }}>
-          <SelectTrigger className="w-full lg:w-40"><SelectValue placeholder="All Categories" /></SelectTrigger>
+          <SelectTrigger className={cn("w-full lg:w-40", inventorySelectTriggerClass)}><SelectValue placeholder="All Categories" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Categories</SelectItem>
             <SelectItem value="General">General</SelectItem>
           </SelectContent>
         </Select>
         <Select value={warehouse} onValueChange={(v) => { setWarehouse(v); setPage(1); }}>
-          <SelectTrigger className="w-full lg:w-44"><SelectValue placeholder="All Warehouses" /></SelectTrigger>
+          <SelectTrigger className={cn("w-full lg:w-44", inventorySelectTriggerClass)}><SelectValue placeholder="All Warehouses" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Warehouses</SelectItem>
             {warehouseOptions.map((w) => (
@@ -482,7 +469,7 @@ export default function BatchExpiryPage() {
           </SelectContent>
         </Select>
         <Select value={salesPersonFilter} onValueChange={(v) => { setSalesPersonFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-full lg:w-44"><SelectValue placeholder="All Sales Persons" /></SelectTrigger>
+          <SelectTrigger className={cn("w-full lg:w-44", inventorySelectTriggerClass)}><SelectValue placeholder="All Sales Persons" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Sales Persons</SelectItem>
             {salesPersons.map((sp) => (
@@ -491,7 +478,7 @@ export default function BatchExpiryPage() {
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-full lg:w-40"><SelectValue placeholder="All Status" /></SelectTrigger>
+          <SelectTrigger className={cn("w-full lg:w-40", inventorySelectTriggerClass)}><SelectValue placeholder="All Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
             <SelectItem value="fresh">Fresh</SelectItem>
@@ -500,30 +487,30 @@ export default function BatchExpiryPage() {
             <SelectItem value="expired">Expired</SelectItem>
           </SelectContent>
         </Select>
-        <Button type="button" variant="outline" className="gap-2">
-          <Calendar className="h-4 w-4" /> Select Date Range
+        <Button type="button" variant="outline" className={inventoryOutlineButtonClass}>
+          <Calendar className="h-4 w-4 text-[#2563EB]" /> Select Date Range
         </Button>
-        <Button type="button" variant="outline" className="gap-2">
-          <Filter className="h-4 w-4" /> Filters
+        <Button type="button" variant="outline" className={inventoryOutlineButtonClass}>
+          <Filter className="h-4 w-4 text-[#2563EB]" /> Filters
         </Button>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] text-sm">
+            <table className="w-full min-w-[1100px] border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB] text-left text-xs uppercase tracking-wide text-[#6B7280]">
-                  <th className="px-4 py-3 font-semibold">Product</th>
-                  <th className="px-4 py-3 font-semibold">Batch No.</th>
-                  <th className="px-4 py-3 font-semibold">Warehouse</th>
-                  <th className="px-4 py-3 font-semibold">Vendor / Supplier</th>
-                  <th className="px-4 py-3 font-semibold">Customer</th>
-                  <th className="px-4 py-3 font-semibold">Sales Person</th>
-                  <th className="px-4 py-3 font-semibold">Mfg. Date</th>
-                  <th className="px-4 py-3 font-semibold">Expiry Date</th>
-                  <th className="px-4 py-3 font-semibold text-right">Available Qty</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                <tr className="border-0">
+                  <th className={cn(inventoryThClass, "rounded-l-xl")}>Product</th>
+                  <th className={inventoryThClass}>Batch No.</th>
+                  <th className={inventoryThClass}>Warehouse</th>
+                  <th className={inventoryThClass}>Vendor / Supplier</th>
+                  <th className={inventoryThClass}>Customer</th>
+                  <th className={inventoryThClass}>Sales Person</th>
+                  <th className={inventoryThClass}>Mfg. Date</th>
+                  <th className={inventoryThClass}>Expiry Date</th>
+                  <th className={cn(inventoryThClass, "text-right")}>Available Qty</th>
+                  <th className={inventoryThClass}>Status</th>
+                  <th className={cn(inventoryThClass, "rounded-r-xl text-right")}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -545,7 +532,7 @@ export default function BatchExpiryPage() {
                     return (
                       <tr
                         key={row.id}
-                        className="border-b border-[#F3F4F6] hover:bg-[#F8FAFC]"
+                        className={inventoryTrClass}
                       >
                         <td className="px-4 py-3">
                           <div className="min-w-0">
@@ -593,9 +580,7 @@ export default function BatchExpiryPage() {
               </tbody>
             </table>
           </div>
-
-          <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </div>
+      </ManagementTableCard>
 
       <Dialog
         open={dialogOpen}
@@ -703,8 +688,17 @@ export default function BatchExpiryPage() {
             )}
             <div className="flex gap-2">
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-              <Button type="button" className="bg-[#2563EB] hover:bg-[#1D4ED8]" onClick={handleSaveBatch}>
-                {editingId ? "Save Changes" : "Save Batch"}
+              <Button
+                type="button"
+                className="h-10 rounded-xl border-0 px-5 text-[14px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+                style={{
+                  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                  backgroundColor: "#2B7BE8",
+                  borderColor: "transparent",
+                }}
+                onClick={handleSaveBatch}
+              >
+                {editingId ? "Save" : "Save"}
               </Button>
             </div>
           </DialogFooter>

@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -203,7 +204,7 @@ function AccountCreateDialog({ open, onOpenChange, onCreated, defaultType = "exp
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Description <span className="text-muted-foreground font-normal text-xs">(optional)</span></Label>
+              <Label>Description <OptionalMark className="text-xs" /></Label>
               <Textarea
                 rows={2}
                 placeholder=""

@@ -5,6 +5,11 @@ export function defaultIsSendable(doc: { status?: string }) {
   return status !== "cancelled" && status !== "void";
 }
 
+export interface BulkPartyGroup<T> {
+  partyName: string;
+  docs: T[];
+}
+
 export function useBulkPartyEmail<T extends { id: number }>(opts: {
   allDocs: T[];
   dateFiltered: T[];
@@ -41,6 +46,17 @@ export function useBulkPartyEmail<T extends { id: number }>(opts: {
     [allDocs, selectedIds, isSendable],
   );
 
+  const partyGroups = useMemo<BulkPartyGroup<T>[]>(() => {
+    const map = new Map<string, T[]>();
+    for (const doc of selectedDocs) {
+      const name = (getPartyName(doc) || "").trim() || "Other";
+      const list = map.get(name);
+      if (list) list.push(doc);
+      else map.set(name, [doc]);
+    }
+    return Array.from(map.entries()).map(([partyName, docs]) => ({ partyName, docs }));
+  }, [selectedDocs, getPartyName]);
+
   const toggleSelectAll = (rows: T[], checked: boolean | "indeterminate") => {
     if (checked) setSelectedIds(new Set(rows.filter(isSendable).map(d => d.id)));
     else setSelectedIds(new Set());
@@ -69,6 +85,7 @@ export function useBulkPartyEmail<T extends { id: number }>(opts: {
     matchesParty,
     selectedIds,
     selectedDocs,
+    partyGroups,
     setSelectedIds,
     emailOpen,
     setEmailOpen,

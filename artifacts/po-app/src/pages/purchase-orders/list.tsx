@@ -13,13 +13,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link, useSearch, useLocation } from "wouter";
 import { filterDocsByManpowerScope, isManpowerPath } from "@/lib/doc-manpower";
 import { Search, Plus, ArrowRight, MailCheck, Calendar, ChevronLeft, ChevronRight, Mail } from "lucide-react";
-import { fmtDate } from "@/lib/utils";
+import { cn, fmtDate } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/auth-context";
 import { usePagination } from "@/hooks/use-pagination";
-import { ListPagination } from "@/components/list-pagination";
 import { EmailSendDialog } from "@/components/email-send-dialog";
 import { generatePO_PDF } from "@/lib/pdf";
+import {
+  ManagementPageHeader,
+  ManagementTableCard,
+  ManagementTableContainer,
+  ManagementEmptyState,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+
+const createButtonStyle = {
+  backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+  backgroundColor: "#2B7BE8",
+  borderColor: "transparent",
+} as const;
 
 const QUARTERS = [
   { label: "Q1", months: [0,1,2] }, { label: "Q2", months: [3,4,5] },
@@ -221,130 +232,154 @@ export default function PurchaseOrderList() {
     }
   };
 
+  const filterPill = (active: boolean) =>
+    cn(
+      "inline-flex items-center gap-1 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors",
+      active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]"
+        : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]",
+    );
+
+  const thClass = (isFirst = false, isLast = false) =>
+    cn(
+      "h-12 border-0 bg-[#E8F0FE] px-4 text-left text-base font-semibold text-[#1E3A8A]",
+      isFirst && "rounded-l-xl",
+      isLast && "rounded-r-xl",
+    );
+
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Purchase Orders</h1>
-        </div>
-        <Link href={href("/purchase-orders/new")}>
-          <Button className="gap-2"><Plus className="h-4 w-4" />Create Purchase Order</Button>
-        </Link>
-      </div>
+    <div className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <ManagementPageHeader
+        title="Purchase Orders"
+        action={
+          <Link href={href("/purchase-orders/new")}>
+            <Button
+              className="h-10 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={createButtonStyle}
+            >
+              <Plus className="mr-2 h-4 w-4" /> Create Purchase Order
+            </Button>
+          </Link>
+        }
+      />
 
       {/* Quarter filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
-          {(["all","q1","q2","q3","q4"] as FilterMode[]).map(m => (
-            <button key={m} onClick={() => setFilterMode(m)}
-              className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${filterMode===m?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-            >{m==="all"?(workingYear.active ? workingYear.label : "All Time"):m.toUpperCase()}</button>
-          ))}
-          <button onClick={() => setFilterMode("custom")}
-            className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors flex items-center gap-1 ${filterMode==="custom"?"bg-background shadow text-foreground":"text-muted-foreground hover:text-foreground"}`}
-          ><Calendar className="h-3.5 w-3.5"/>Custom</button>
-        </div>
-        {filterMode!=="all"&&filterMode!=="custom"&&(
-          <div className="flex items-center gap-1 border rounded-lg px-2 py-1.5 bg-background text-sm">
-            <button onClick={()=>setFilterYear(y=>y-1)} className="text-muted-foreground hover:text-foreground p-0.5"><ChevronLeft className="h-4 w-4"/></button>
-            <span className="font-medium w-12 text-center">{filterYear}</span>
-            <button onClick={()=>setFilterYear(y=>y+1)} disabled={filterYear>=currentYear} className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-30"><ChevronRight className="h-4 w-4"/></button>
+      <div className="flex flex-wrap items-center gap-2">
+        {(["all", "q1", "q2", "q3", "q4"] as FilterMode[]).map((m) => (
+          <button key={m} type="button" onClick={() => setFilterMode(m)} className={filterPill(filterMode === m)}>
+            {m === "all" ? (workingYear.active ? workingYear.label : "All Time") : m.toUpperCase()}
+          </button>
+        ))}
+        <button type="button" onClick={() => setFilterMode("custom")} className={filterPill(filterMode === "custom")}>
+          <Calendar className="h-3.5 w-3.5" /> Custom
+        </button>
+        {filterMode !== "all" && filterMode !== "custom" && (
+          <div className="flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-sm">
+            <button type="button" onClick={() => setFilterYear((y) => y - 1)} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A]"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="w-12 text-center font-semibold text-[#1E3A8A]">{filterYear}</span>
+            <button type="button" onClick={() => setFilterYear((y) => y + 1)} disabled={filterYear >= currentYear} className="p-0.5 text-[#64748B] hover:text-[#1E3A8A] disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
           </div>
         )}
-        {filterMode==="custom"&&(
+        {filterMode === "custom" && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={customFrom} onChange={e=>setCustomFrom(e.target.value)} className="h-9 w-36 text-sm"/>
-            <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={customTo} onChange={e=>setCustomTo(e.target.value)} className="h-9 w-36 text-sm"/>
+            <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
+            <span className="text-sm text-[#64748B]">to</span>
+            <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-10 w-36 rounded-xl text-sm" />
           </div>
         )}
-        {filterMode!=="all"&&(
-          <span className="text-xs text-muted-foreground ml-1">
-            {filteredByDate.length} order{filteredByDate.length!==1?"s":""}
-            {filterMode!=="custom"?` in ${filterMode.toUpperCase()} ${filterYear}`:""}
+        {filterMode !== "all" && (
+          <span className="ml-1 text-xs text-[#64748B]">
+            {filteredByDate.length} order{filteredByDate.length !== 1 ? "s" : ""}
+            {filterMode !== "custom" ? ` in ${filterMode.toUpperCase()} ${filterYear}` : ""}
           </span>
         )}
       </div>
 
-      <Card className="p-4 flex flex-col sm:flex-row gap-3 sm:items-center flex-wrap">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input placeholder="Search by PO Number or Vendor..." className="pl-9" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+      <Card className="flex flex-col flex-wrap gap-3 rounded-xl border border-[#E8EDF5] p-4 shadow-sm sm:flex-row sm:items-center">
+        <div className="relative max-w-md flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Search by PO Number or Vendor..."
+            className="h-10 rounded-xl pl-9"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
         </div>
         <Select value={vendorFilter} onValueChange={onVendorChange}>
-          <SelectTrigger className="w-full sm:w-[220px]">
+          <SelectTrigger className="h-10 w-full rounded-xl sm:w-[220px]">
             <SelectValue placeholder="Vendor filter" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All vendors</SelectItem>
-            {vendorNames.map(name => (
+            {vendorNames.map((name) => (
               <SelectItem key={name} value={name}>{name}</SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Button
-          className="gap-2"
+          className="h-10 gap-2 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95 disabled:opacity-50"
+          style={createButtonStyle}
           disabled={selectedPOs.length === 0}
           onClick={() => setEmailOpen(true)}
         >
           <Mail className="h-4 w-4" />
-          {selectedPOs.length > 0
-            ? `Send Email (${selectedPOs.length})`
-            : "Send Email"}
+          {selectedPOs.length > 0 ? `Send Email (${selectedPOs.length})` : "Send Email"}
         </Button>
       </Card>
 
-      <Card>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-muted-foreground uppercase bg-muted/50 border-b">
-              <tr>
-                <th className="px-4 py-4 w-10">
-                  <Checkbox
-                    checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
-                    onCheckedChange={toggleSelectAll}
-                    aria-label="Select all purchase orders"
-                    disabled={sendableFiltered.length === 0}
-                  />
-                </th>
-                <th className="px-6 py-4 font-medium">PO Number</th>
-                <th className="px-6 py-4 font-medium">Date</th>
-                <th className="px-6 py-4 font-medium">Vendor</th>
-                <th className="px-6 py-4 font-medium">Customer</th>
-                <th className="px-6 py-4 font-medium">Amount</th>
-                <th className="px-6 py-4 font-medium">Status</th>
-                <th className="px-6 py-4 font-medium">Sent To</th>
-                <th className="px-6 py-4 font-medium">Vendor PI</th>
-                <th className="px-6 py-4 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {isLoading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>{[...Array(10)].map((_, j) => <td key={j} className="px-6 py-4"><Skeleton className="h-4 w-full"/></td>)}</tr>
-                ))
-              ) : filteredPOs.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="px-6 py-12 text-center text-muted-foreground">
-                    <div className="flex flex-col items-center justify-center space-y-3">
-                      <Search className="h-8 w-8 text-muted-foreground/50"/>
-                      <p>No purchase orders found{statusFilter ? ` with status "${statusFilter}"` : ""}.</p>
-                      {(searchTerm || vendorFilter !== "all" || statusFilter) && (
-                        <Button variant="link" onClick={clearListFilters}>Clear filters</Button>
-                      )}
-                    </div>
-                  </td>
+      <ManagementTableCard pagination={{ page, totalPages, onPageChange: setPage }}>
+        {isLoading ? (
+          <div className="space-y-3 p-6">
+            {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+          </div>
+        ) : filteredPOs.length === 0 ? (
+          <ManagementEmptyState
+            title={`No purchase orders found${statusFilter ? ` with status "${statusFilter}"` : ""}.`}
+            description={(searchTerm || vendorFilter !== "all" || statusFilter) ? "Try adjusting your filters." : "Create your first purchase order to get started."}
+            action={
+              (searchTerm || vendorFilter !== "all" || statusFilter)
+                ? <Button variant="link" onClick={clearListFilters}>Clear filters</Button>
+                : undefined
+            }
+          />
+        ) : (
+          <ManagementTableContainer>
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-0 hover:bg-transparent">
+                  <th className={thClass(true, false) + " w-10"}>
+                    <Checkbox
+                      checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+                      onCheckedChange={toggleSelectAll}
+                      aria-label="Select all purchase orders"
+                      disabled={sendableFiltered.length === 0}
+                    />
+                  </th>
+                  <th className={thClass()}>PO Number</th>
+                  <th className={thClass()}>Date</th>
+                  <th className={thClass()}>Vendor</th>
+                  <th className={thClass()}>Customer</th>
+                  <th className={thClass()}>Amount</th>
+                  <th className={thClass()}>Status</th>
+                  <th className={thClass()}>Sent To</th>
+                  <th className={thClass()}>Vendor PI</th>
+                  <th className={thClass(false, true)}>Actions</th>
                 </tr>
-              ) : (
-                paginatedItems.map((po) => {
+              </thead>
+              <tbody>
+                {paginatedItems.map((po) => {
                   const pis: any[] = pisByPoId[po.id] || [];
                   const overallStatus = pis.length === 0 ? null
-                    : pis.every(p => p.status === "paid") ? "paid"
-                    : pis.some(p => p.status === "paid" || p.status === "partial") ? "partial"
+                    : pis.every((p) => p.status === "paid") ? "paid"
+                    : pis.some((p) => p.status === "paid" || p.status === "partial") ? "partial"
                     : "pending";
                   return (
-                    <tr key={po.id} className="hover:bg-muted/50 transition-colors group cursor-pointer" onClick={() => setLocation(`/purchase-orders/${po.id}`)}>
-                      <td className="px-4 py-4" onClick={e => e.stopPropagation()}>
+                    <tr
+                      key={po.id}
+                      className="group cursor-pointer border-b border-[#E8EDF5] hover:bg-[#F8FAFC]"
+                      onClick={() => setLocation(`/purchase-orders/${po.id}`)}
+                    >
+                      <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                         <Checkbox
                           checked={selectedIds.has(po.id)}
                           disabled={!isSendable(po)}
@@ -352,91 +387,90 @@ export default function PurchaseOrderList() {
                           aria-label={`Select ${po.poNumber}`}
                         />
                       </td>
-                      <td className="px-6 py-4 font-medium">{po.poNumber}</td>
-                      <td className="px-6 py-4 font-medium">{fmtDate(po.createdAt)}</td>
-                      <td className="px-6 py-4 font-medium">{po.vendorName}</td>
-                      <td className="px-6 py-4 text-muted-foreground">
-                        {(po as any).customerName ? <span className="text-foreground font-medium">{(po as any).customerName}</span> : <span>—</span>}
+                      <td className="px-4 py-3.5 font-medium">{po.poNumber}</td>
+                      <td className="px-4 py-3.5 font-medium">{fmtDate(po.createdAt)}</td>
+                      <td className="px-4 py-3.5 font-medium">{po.vendorName}</td>
+                      <td className="px-4 py-3.5 text-muted-foreground">
+                        {(po as any).customerName ? <span className="font-medium text-foreground">{(po as any).customerName}</span> : <span>—</span>}
                       </td>
-                      <td className="px-6 py-4 font-medium">{new Intl.NumberFormat("en-SG",{style:"currency",currency:(po as any).currency||"SGD"}).format(po.totalAmount)}</td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                      <td className="px-4 py-3.5 font-medium">{new Intl.NumberFormat("en-SG", { style: "currency", currency: (po as any).currency || "SGD" }).format(po.totalAmount)}</td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {getStatusBadge(po.status)}
                           {pis.length > 0 && (
                             <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700">Converted VI</Badge>
                           )}
                         </div>
                       </td>
-                      <td className="px-6 py-4"><SentToCell emailSentTo={(po as any).emailSentTo}/></td>
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-3.5"><SentToCell emailSentTo={(po as any).emailSentTo} /></td>
+                      <td className="px-4 py-3.5">
                         {pis.length === 0 ? <span className="text-muted-foreground">—</span>
                           : pis.length === 1 ? (
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-medium cursor-pointer" onClick={e=>{e.stopPropagation();setLocation(`/vendor-invoices/${pis[0].id}`)}}>{pis[0].piNumber}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="cursor-pointer font-medium" onClick={(e) => { e.stopPropagation(); setLocation(`/vendor-invoices/${pis[0].id}`); }}>{pis[0].piNumber}</span>
                               {piStatusBadge(pis[0].status)}
                             </div>
                           ) : (
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-medium cursor-pointer" onClick={e=>{e.stopPropagation();setLocation(`/vendor-invoices`)}}>{pis.length} PIs</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="cursor-pointer font-medium" onClick={(e) => { e.stopPropagation(); setLocation(`/vendor-invoices`); }}>{pis.length} PIs</span>
                               {overallStatus && piStatusBadge(overallStatus)}
                             </div>
                           )}
                       </td>
-                      <td className="px-6 py-4">
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground"><ArrowRight className="h-4 w-4"/></Button>
+                      <td className="px-4 py-3.5">
+                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground"><ArrowRight className="h-4 w-4" /></Button>
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-      </Card>
+                })}
+              </tbody>
+            </table>
+          </ManagementTableContainer>
+        )}
+      </ManagementTableCard>
 
       {emailOpen && (
-      <EmailSendDialog
-        hideTrigger
-        open={emailOpen}
-        onOpenChange={setEmailOpen}
-        defaultTo={vendorEmail}
-        defaultSubject={emailSubject}
-        defaultBody={emailBody}
-        pdfFilenames={poNumbers.map(n => `${n}.pdf`)}
-        docInfo={{
-          docType: "Purchase Order",
-          docNumber: poNumbers.join(", "),
-          customerName: vendorLabel,
-          companyName,
-          items: poNumbers.map(n => ({ description: n })),
-          currency: (selectedPOs[0] as any)?.currency || "SGD",
-          totalAmount: selectedPOs.reduce((s, p) => s + Number(p.totalAmount || 0), 0),
-        }}
-        generateAttachments={async () => {
-          const attachments: { filename: string; content: string }[] = [];
-          for (const po of selectedPOs) {
-            const content = await generatePO_PDF(po, selectedCompany, { returnBase64: true });
-            if (typeof content !== "string" || !content) {
-              throw new Error(`Could not generate PDF for ${po.poNumber}.`);
+        <EmailSendDialog
+          hideTrigger
+          open={emailOpen}
+          onOpenChange={setEmailOpen}
+          defaultTo={vendorEmail}
+          defaultSubject={emailSubject}
+          defaultBody={emailBody}
+          pdfFilenames={poNumbers.map((n) => `${n}.pdf`)}
+          docInfo={{
+            docType: "Purchase Order",
+            docNumber: poNumbers.join(", "),
+            customerName: vendorLabel,
+            companyName,
+            items: poNumbers.map((n) => ({ description: n })),
+            currency: (selectedPOs[0] as any)?.currency || "SGD",
+            totalAmount: selectedPOs.reduce((s, p) => s + Number(p.totalAmount || 0), 0),
+          }}
+          generateAttachments={async () => {
+            const attachments: { filename: string; content: string }[] = [];
+            for (const po of selectedPOs) {
+              const content = await generatePO_PDF(po, selectedCompany, { returnBase64: true });
+              if (typeof content !== "string" || !content) {
+                throw new Error(`Could not generate PDF for ${po.poNumber}.`);
+              }
+              attachments.push({ filename: `${po.poNumber}.pdf`, content });
             }
-            attachments.push({ filename: `${po.poNumber}.pdf`, content });
-          }
-          return attachments;
-        }}
-        onSuccess={async (recipients) => {
-          await Promise.all(selectedPOs.map(po =>
-            fetch(`/api/purchase-orders/${po.id}/mark-sent`, {
-              method: "POST",
-              credentials: "include",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sentTo: recipients }),
-            })
-          ));
-          await queryClient.invalidateQueries({ queryKey: getListPurchaseOrdersQueryKey() });
-          setSelectedIds(new Set());
-        }}
-      />
+            return attachments;
+          }}
+          onSuccess={async (recipients) => {
+            await Promise.all(selectedPOs.map((po) =>
+              fetch(`/api/purchase-orders/${po.id}/mark-sent`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sentTo: recipients }),
+              })
+            ));
+            await queryClient.invalidateQueries({ queryKey: getListPurchaseOrdersQueryKey() });
+            setSelectedIds(new Set());
+          }}
+        />
       )}
     </div>
   );

@@ -41,11 +41,16 @@ import {
 } from "@/operations-8june/lib/ir8a-data";
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
+  FileText,
   Send,
 } from "lucide-react";
 
@@ -70,7 +75,7 @@ export default function AisSubmissionPage() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const search = useSearch();
-  const [year, setYear] = useState(parseYearFromSearch(search));
+  const [year, setYear] = useState(() => parseYearFromSearch(search) || String(new Date().getFullYear() + 1));
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [submittedIds, setSubmittedIds] = useState<number[]>([]);
@@ -90,10 +95,11 @@ export default function AisSubmissionPage() {
   });
 
   const assessmentYear = year ? Number(year) : null;
-  const hasYear = assessmentYear != null && Number.isFinite(assessmentYear);
+  const incomeYear = assessmentYear != null && Number.isFinite(assessmentYear) ? assessmentYear - 1 : null;
+  const hasYear = incomeYear != null && Number.isFinite(incomeYear);
 
   const lines = useMemo(() => {
-    if (!hasYear || assessmentYear == null) return [];
+    if (!hasYear || incomeYear == null) return [];
     return employees.map((employee) => {
       const config =
         payrollConfigs.find(
@@ -103,11 +109,11 @@ export default function AisSubmissionPage() {
         employee,
         payrollRecords,
         config,
-        assessmentYear,
+        incomeYear,
         submittedIds.includes(employee.id),
       );
     });
-  }, [employees, payrollRecords, payrollConfigs, assessmentYear, hasYear, submittedIds]);
+  }, [employees, payrollRecords, payrollConfigs, incomeYear, hasYear, submittedIds]);
 
   const departments = useMemo(() => {
     const values = new Set<string>();
@@ -332,13 +338,12 @@ export default function AisSubmissionPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      {/* Top Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Button
+        <div className="flex items-center gap-2">
+          <button
             type="button"
-            variant="ghost"
-            size="icon"
             onClick={() => {
               if (window.history.length > 1) {
                 window.history.back();
@@ -347,18 +352,18 @@ export default function AisSubmissionPage() {
               }
             }}
             aria-label="Back to IR8A"
-            className="h-9 w-9 text-[#2563EB] hover:bg-[#EFF6FF] border border-[#E5E7EB] rounded-lg shadow-sm"
+            className="flex items-center justify-center p-0.5 text-[#1D4ED8] transition-colors hover:text-[#1E40AF]"
           >
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">AIS Submission</h1>
+            <ArrowLeft className="h-6 w-6 stroke-[2.5]" />
+          </button>
+          <h1 className="text-2xl font-bold tracking-tight text-[#1D4ED8]">AIS Submission</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-4">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                className="h-9 gap-2 border-[#E5E7EB] bg-white px-3 text-sm text-[#374151] hover:bg-[#F9FAFB] shadow-sm"
+                className="h-10 gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
                 disabled={filtered.length === 0}
               >
                 <Download className="h-4 w-4" />
@@ -366,17 +371,13 @@ export default function AisSubmissionPage() {
                 <ChevronDown className="h-4 w-4 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[var(--radix-dropdown-menu-trigger-width)] !min-w-[var(--radix-dropdown-menu-trigger-width)] p-0.5">
-              <DropdownMenuItem
-                onClick={() => handleExport("excel")}
-                className="cursor-pointer px-2.5 py-1 text-sm"
-              >
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => handleExport("excel")} className="gap-2 cursor-pointer">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
                 Excel
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => handleExport("pdf")}
-                className="cursor-pointer px-2.5 py-1 text-sm"
-              >
+              <DropdownMenuItem onClick={() => handleExport("pdf")} className="gap-2 cursor-pointer">
+                <FileText className="h-4 w-4 text-red-600" />
                 PDF
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -388,188 +389,257 @@ export default function AisSubmissionPage() {
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#2563EB] hover:underline"
           >
             Learn more about AIS (IRAS)
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink className="h-4 w-4" />
           </a>
         </div>
       </div>
 
-      <div className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-4 shadow-sm sm:px-6">
-        <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <StepItem index={1} label="Select Year" active={step === 1} done={step > 1} />
-          <div className="hidden h-px flex-1 bg-[#E5E7EB] sm:block" />
-          <StepItem index={2} label="Review Data" active={step === 2} done={step > 2} />
-          <div className="hidden h-px flex-1 bg-[#E5E7EB] sm:block" />
-          <StepItem index={3} label="Submit to IRAS" active={step === 3} done={false} />
+      {/* Stepper Card */}
+      <div className="rounded-2xl border border-slate-100 bg-white px-8 py-5 shadow-sm">
+        <div className="flex items-center justify-between">
+          {/* Step 1 */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-white">
+              <Check className="h-4 w-4 stroke-[3]" />
+            </div>
+            <span className="text-sm font-bold text-[#0F172A]">Select Year</span>
+          </div>
+          <div className="mx-6 h-[1.5px] flex-1 bg-slate-200" />
+          {/* Step 2 */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
+              2
+            </div>
+            <span className="text-sm font-bold text-[#0F172A]">Review Data</span>
+          </div>
+          <div className="mx-6 h-[1.5px] flex-1 bg-slate-200" />
+          {/* Step 3 */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-bold text-slate-500">
+              3
+            </div>
+            <span className="text-sm font-medium text-slate-500">Submit to IRAS</span>
+          </div>
         </div>
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.9fr)]">
-        <div className="space-y-4 rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      {/* Two-Column Layout */}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)] items-start">
+        {/* Left Column */}
+        <div className="space-y-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+          {/* Top row */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-[#374151]">Assessment Year</label>
-              <div className="w-[160px]">
-                <SyncBridgeDatePicker
-                  mode="year"
-                  value={year || null}
-                  onChange={handleYearChange}
-                  placeholder="Select year"
-                />
-              </div>
+              <label className="text-xs font-semibold text-slate-700">Assessment Year</label>
+              <Select value={year} onValueChange={handleYearChange}>
+                <SelectTrigger className="h-11 w-44 rounded-xl border border-slate-200 bg-white text-sm font-medium text-[#0F172A] shadow-sm">
+                  <SelectValue placeholder="Select year" />
+                </SelectTrigger>
+                <SelectContent>
+                  {[2024, 2025, 2026, 2027, 2028, 2029].map((y) => (
+                    <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <div className="flex min-w-[220px] items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <div className="flex items-center gap-3 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-2.5">
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#10B981] text-white">
+                <Check className="h-3.5 w-3.5 stroke-[3]" />
+              </div>
               <div>
-                <p className="text-xs font-medium text-emerald-700">Last Submission Status</p>
-                <p className="font-medium">
+                <p className="text-xs font-semibold text-[#059669]">Last Submission Status</p>
+                <p className="text-sm font-bold text-[#065F46]">
                   {lastSubmittedAt
-                    ? `Submitted ${new Date(lastSubmittedAt).toLocaleString("en-SG")}`
+                    ? `Submitted ${new Date(lastSubmittedAt).toLocaleDateString()}`
                     : "Not submitted yet"}
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-[#E5E7EB]">
-            <div className="flex flex-col gap-3 border-b border-[#E5E7EB] bg-[#F8FAFC] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm font-semibold text-[#111827]">
-                Total Employees: <span className="text-[#2563EB]">{hasYear ? filtered.length : 0}</span>
-              </p>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-[#6B7280]">Department</span>
-                <Select
-                  value={departmentFilter}
-                  onValueChange={(value) => {
-                    setDepartmentFilter(value);
-                    setPage(1);
-                  }}
-                  disabled={!hasYear}
-                >
-                  <SelectTrigger className="h-9 w-[180px] bg-white">
-                    <SelectValue placeholder="All Departments" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Departments</SelectItem>
-                    {departments.map((dept) => (
-                      <SelectItem key={dept} value={dept}>
-                        {dept}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+          {/* Subheader Filter Row */}
+          <div className="flex items-center justify-between pt-1">
+            <p className="text-sm font-bold text-[#0F172A]">
+              Total Employees: <span className="ml-1.5 font-bold text-[#2563EB]">{hasYear ? lines.length : 0}</span>
+            </p>
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-medium text-slate-500">Department</span>
+              <Select
+                value={departmentFilter}
+                onValueChange={(value) => {
+                  setDepartmentFilter(value);
+                  setPage(1);
+                }}
+                disabled={!hasYear}
+              >
+                <SelectTrigger className="h-10 w-48 rounded-xl border border-slate-200 bg-white text-sm font-medium text-[#0F172A] shadow-sm">
+                  <SelectValue placeholder="All Departments" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Departments</SelectItem>
+                  {departments.map((dept) => (
+                    <SelectItem key={dept} value={dept}>
+                      {dept}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-white text-left text-xs text-[#6B7280]">
-                    <th className="w-12 px-4 py-3">
-                      <Checkbox
-                        checked={allPageSelected}
-                        onCheckedChange={(checked) => toggleAllPage(checked === true)}
-                        aria-label="Select all employees on this page"
-                        disabled={!hasYear}
-                      />
-                    </th>
-                    <th className="px-3 py-3 font-medium">Employee ID</th>
-                    <th className="px-3 py-3 font-medium">Names</th>
-                    <th className="px-3 py-3 font-medium">Department</th>
-                    <th className="px-3 py-3 text-right font-medium">Employment Income (SGD)</th>
-                    <th className="px-4 py-3 text-right font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!hasYear ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-[#6B7280]">
-                        Select an assessment year to load employee AIS records.
-                      </td>
-                    </tr>
-                  ) : employeesLoading || recordsLoading ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-[#6B7280]">
-                        Loading employees...
-                      </td>
-                    </tr>
-                  ) : paginatedItems.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-[#6B7280]">
-                        No employees found for this filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    paginatedItems.map((line) => {
-                      const employee = line.employee;
-                      const checked = selectedIds.includes(employee.id);
-                      return (
-                        <tr key={employee.id} className="border-b border-[#F3F4F6] hover:bg-[#F8FAFC]">
-                          <td className="px-4 py-3">
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(value) => toggleOne(employee.id, value === true)}
-                              aria-label={`Select ${employee.name || "employee"}`}
-                            />
-                          </td>
-                          <td className="px-3 py-3 font-medium text-[#111827]">{employee.employeeId || "—"}</td>
-                          <td className="px-3 py-3 text-[#111827]">{employee.name || "—"}</td>
-                          <td className="px-3 py-3 text-[#374151]">{employee.department || "—"}</td>
-                          <td className="px-3 py-3 text-right tabular-nums">{money(line.gross)}</td>
-                          <td className="px-4 py-3 text-right">
-                            <span className={cn("inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium", ir8aStatusClass(line.status))}>
-                              {line.status}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {hasYear ? (
-              <ListPagination
-                page={page}
-                totalPages={totalPages}
-                onPageChange={setPage}
-                className="justify-end"
-              />
-            ) : null}
           </div>
+
+          {/* Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs font-semibold text-slate-600">
+                  <th className="w-10 pb-3 pr-2">
+                    <Checkbox
+                      checked={allPageSelected}
+                      onCheckedChange={(checked) => toggleAllPage(checked === true)}
+                      aria-label="Select all employees on this page"
+                      disabled={!hasYear}
+                      className="rounded-md border-slate-300 data-[state=checked]:bg-[#2563EB] data-[state=checked]:border-[#2563EB]"
+                    />
+                  </th>
+                  <th className="pb-3 px-3 font-semibold text-slate-600">Employee ID</th>
+                  <th className="pb-3 px-3 font-semibold text-slate-600">Names</th>
+                  <th className="pb-3 px-3 font-semibold text-slate-600">Department</th>
+                  <th className="pb-3 px-3 text-right font-semibold text-slate-600">Employment Income (SGD)</th>
+                  <th className="pb-3 pl-3 pr-1 text-right font-semibold text-slate-600">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {!hasYear ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                      Select an assessment year to load employee AIS records.
+                    </td>
+                  </tr>
+                ) : employeesLoading || recordsLoading ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                      Loading employees...
+                    </td>
+                  </tr>
+                ) : paginatedItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                      No employees found for this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedItems.map((line) => {
+                    const employee = line.employee;
+                    const checked = selectedIds.includes(employee.id);
+                    return (
+                      <tr key={employee.id} className="border-b border-slate-50/80 transition-colors hover:bg-slate-50/60">
+                        <td className="py-3.5 pr-2">
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(value) => toggleOne(employee.id, value === true)}
+                            aria-label={`Select ${employee.name || "employee"}`}
+                            className="rounded-md border-slate-300 data-[state=checked]:bg-[#2563EB] data-[state=checked]:border-[#2563EB]"
+                          />
+                        </td>
+                        <td className="py-3.5 px-3 font-bold text-[#0F172A] text-sm">{employee.employeeId || "—"}</td>
+                        <td className="py-3.5 px-3 font-bold text-[#0F172A] text-sm">{employee.name || "—"}</td>
+                        <td className="py-3.5 px-3 text-slate-600 text-sm">{employee.department || "—"}</td>
+                        <td className="py-3.5 px-3 text-right font-bold text-[#0F172A] text-sm tabular-nums">{money(line.gross)}</td>
+                        <td className="py-3.5 pl-3 pr-1 text-right">
+                          <span className={cn("inline-flex items-center justify-center rounded-full px-4 py-1 text-xs font-semibold", ir8aStatusClass(line.status))}>
+                            {line.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination */}
+          {hasYear && totalPages > 1 && (
+            <div className="flex items-center justify-end gap-1.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                aria-label="Previous page"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F1F5F9] text-slate-500 transition-colors hover:bg-slate-200 disabled:opacity-40 disabled:hover:bg-[#F1F5F9]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPage(p)}
+                  className={cn(
+                    "flex h-8 w-8 items-center justify-center rounded-lg text-xs font-semibold transition-colors",
+                    p === page
+                      ? "bg-[#2563EB] text-white shadow-sm"
+                      : "bg-[#F8FAFC] text-slate-600 hover:bg-slate-100"
+                  )}
+                >
+                  {p}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages}
+                aria-label="Next page"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F1F5F9] text-slate-500 transition-colors hover:bg-slate-200 disabled:opacity-40 disabled:hover:bg-[#F1F5F9]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
 
+        {/* Right Column */}
         <div className="space-y-4">
-          <div className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
-            <h2 className="text-base font-semibold text-[#111827]">AIS Submission Details</h2>
-            <dl className="mt-4 space-y-3 text-sm">
-              <DetailRow label="Assessment Year" value={year || "—"} />
-              <DetailRow label="No. of Employees" value={hasYear ? String(lines.length) : "0"} />
-              <DetailRow label="Total Employment Income" value={`SGD ${money(hasYear ? totalIncome : 0)}`} emphasize />
-              <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
-                <dt className="text-[#6B7280]">Submission Status</dt>
-                <dd>
-                  <span
-                    className={cn(
-                      "inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold",
-                      allSubmitted
-                        ? "bg-emerald-50 text-emerald-700"
-                        : anySubmitted
-                          ? "bg-amber-50 text-amber-700"
-                          : "bg-red-50 text-red-600",
-                    )}
-                  >
-                    {allSubmitted ? "Submitted" : anySubmitted ? "Partially Submitted" : "Not Submitted"}
-                  </span>
-                </dd>
+          <div className="space-y-5 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-[#2563EB]" />
+              <h2 className="text-base font-bold text-[#0F172A]">AIS Submission Details</h2>
+            </div>
+            <div className="space-y-4 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-normal text-slate-500">Assessment Year</span>
+                <span className="text-sm font-bold text-[#0F172A]">{year || "—"}</span>
               </div>
-            </dl>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-normal text-slate-500">No. of Employees</span>
+                <span className="text-sm font-bold text-[#0F172A]">{hasYear ? String(lines.length) : "0"}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-normal text-slate-500">Total Employment Income</span>
+                <span className="text-sm font-bold text-[#0F172A]">SGD {money(hasYear ? totalIncome : 0)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-normal text-slate-500">Submission Status</span>
+                <span
+                  className={cn(
+                    "inline-flex rounded-full px-3.5 py-1 text-xs font-semibold",
+                    allSubmitted
+                      ? "bg-emerald-50 text-emerald-700"
+                      : anySubmitted
+                        ? "bg-amber-50 text-amber-700"
+                        : "bg-[#FEF2F2] text-[#EF4444]",
+                  )}
+                >
+                  {allSubmitted ? "Submitted" : anySubmitted ? "Partially Submitted" : "Not Submitted"}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-3">
             <Button
               type="button"
-              className="h-11 w-full gap-2 bg-[#2563EB] text-base hover:bg-[#1D4ED8]"
+              className="h-12 w-full gap-2 rounded-xl bg-[#2563EB] text-sm font-semibold text-white shadow-md hover:bg-[#1D4ED8]"
               onClick={handleSubmit}
               disabled={!hasYear || lines.length === 0}
             >
@@ -579,7 +649,7 @@ export default function AisSubmissionPage() {
             <Button
               type="button"
               variant="outline"
-              className="h-11 w-full gap-2 border-[#2563EB] text-[#2563EB] hover:bg-[#EFF6FF]"
+              className="h-12 w-full gap-2 rounded-xl border-2 border-[#2563EB] bg-white text-sm font-semibold text-[#2563EB] hover:bg-blue-50"
               onClick={() => setHistoryOpen(true)}
             >
               <Eye className="h-4 w-4" />
@@ -624,51 +694,6 @@ export default function AisSubmissionPage() {
           )}
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function StepItem({
-  index,
-  label,
-  active,
-  done,
-}: {
-  index: number;
-  label: string;
-  active: boolean;
-  done: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={cn(
-          "flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold",
-          active || done ? "bg-[#2563EB] text-white" : "bg-[#E5E7EB] text-[#6B7280]",
-        )}
-      >
-        {done ? <CheckCircle2 className="h-4 w-4" /> : index}
-      </div>
-      <span className={cn("text-sm font-medium", active || done ? "text-[#111827]" : "text-[#9CA3AF]")}>
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function DetailRow({
-  label,
-  value,
-  emphasize,
-}: {
-  label: string;
-  value: string;
-  emphasize?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-[#6B7280]">{label}</dt>
-      <dd className={cn("text-right text-[#111827]", emphasize && "font-semibold")}>{value}</dd>
     </div>
   );
 }

@@ -176,25 +176,34 @@ interface NavItemProps {
   inGroup?: boolean;
 }
 
-function scrollSidebarNavIntoView(el: HTMLElement) {
-  let scroller: HTMLElement | null = el.parentElement;
-  while (scroller) {
-    const style = window.getComputedStyle(scroller);
-    const canScrollY =
-      (style.overflowY === "auto" || style.overflowY === "scroll") &&
-      scroller.scrollHeight > scroller.clientHeight + 1;
-    if (canScrollY) break;
-    scroller = scroller.parentElement;
+/** Prefer the marked sidebar nav pane; fall back to nearest overflow-y scroller. */
+function getSidebarScroller(from: HTMLElement): HTMLElement | null {
+  const marked = from.closest("[data-veda-scroll='sidebar']") as HTMLElement | null;
+  if (marked) return marked;
+  let node: HTMLElement | null = from.parentElement;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    if (style.overflowY === "auto" || style.overflowY === "scroll") return node;
+    node = node.parentElement;
   }
+  return null;
+}
+
+function scrollSidebarNavIntoView(el: HTMLElement) {
+  const scroller = getSidebarScroller(el);
   if (!scroller) {
-    el.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
     return;
   }
   const elRect = el.getBoundingClientRect();
   const scRect = scroller.getBoundingClientRect();
+  const pad = 12;
+  // Keep active item in view without forcing a hard center jump when already visible.
+  if (elRect.top >= scRect.top + pad && elRect.bottom <= scRect.bottom - pad) return;
   const nextTop =
     scroller.scrollTop + (elRect.top - scRect.top) - scRect.height / 2 + elRect.height / 2;
-  scroller.scrollTo({ top: Math.max(0, nextTop), behavior: "smooth" });
+  const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  scroller.scrollTo({ top: Math.min(maxTop, Math.max(0, nextTop)), behavior: "smooth" });
 }
 
 function NavItem({ href, icon: Icon, children, active, inGroup = false }: NavItemProps) {
@@ -211,21 +220,44 @@ function NavItem({ href, icon: Icon, children, active, inGroup = false }: NavIte
   }, [active, href]);
 
   const activeCls =
-    "bg-[#1a73e8] text-white shadow-[0_4px_12px_rgba(26,115,232,0.35)]";
+    "bg-gradient-to-r from-[#1E3A8A] to-[#2B7BE8] text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)]";
   const idleCls =
-    "text-[#64748b] hover:bg-[#f0f4ff] hover:text-[#1a73e8]";
+    "text-[#4A5A78] hover:bg-[#EEF3FB] hover:text-[#1E3A8A]";
+
+  const iconChip = inGroup ? (
+    <Icon
+      className={cn("h-4 w-4 shrink-0", active ? "text-white" : "text-[#2B7BE8]")}
+      strokeWidth={2.15}
+    />
+  ) : (
+    <span
+      className={cn(
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+        active ? "bg-white/20 text-white" : "bg-[#F3F6FC] text-[#2B7BE8]",
+      )}
+    >
+      <Icon className="h-4 w-4" strokeWidth={2.15} />
+    </span>
+  );
 
   const expandedEl = (
     <Link href={href} className="block">
       <div
         ref={itemRef}
         data-nav-active={active ? "true" : undefined}
-        className={`flex items-center gap-3 rounded-xl text-sm font-medium transition-all ${
-          inGroup ? "px-2.5 py-1.5" : "px-3 py-2.5"
-        } ${active ? activeCls : idleCls}`}
+        className={cn(
+          "relative flex items-center rounded-xl font-semibold leading-snug tracking-tight transition-colors duration-150",
+          inGroup
+            ? "min-h-[42px] gap-3 px-3 py-2 text-[16px]"
+            : "min-h-[50px] gap-3.5 px-3.5 py-2.5 text-[17px]",
+          active ? activeCls : idleCls,
+        )}
       >
-        <Icon className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[#1a73e8]/80"}`} />
-        {children}
+        {active && !inGroup ? (
+          <span className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-white/90" />
+        ) : null}
+        {iconChip}
+        <span className="min-w-0 flex-1 text-left">{children}</span>
       </div>
     </Link>
   );
@@ -239,15 +271,16 @@ function NavItem({ href, icon: Icon, children, active, inGroup = false }: NavIte
           <div
             ref={itemRef}
             data-nav-active={active ? "true" : undefined}
-            className={`flex items-center justify-center rounded-xl h-9 w-9 mx-auto transition-all ${
-              active ? activeCls : idleCls
-            }`}
+            className={cn(
+              "mx-auto flex h-11 w-11 items-center justify-center rounded-xl transition-colors duration-150",
+              active ? activeCls : idleCls,
+            )}
           >
-            <Icon className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[#1a73e8]/80"}`} />
+            <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-white" : "text-[#2B7BE8]")} strokeWidth={2.15} />
           </div>
         </Link>
       </TooltipTrigger>
-      <TooltipContent side="right" className="font-medium">
+      <TooltipContent side="right" className="text-sm font-semibold">
         {children}
       </TooltipContent>
     </Tooltip>
@@ -267,8 +300,58 @@ interface NavGroupProps {
   hasActive?: boolean;
 }
 
+function scrollSidebarGroupIntoView(groupEl: HTMLElement) {
+  const scroller = getSidebarScroller(groupEl);
+  if (!scroller) {
+    groupEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    return;
+  }
+
+  // Layout after accordion CSS transition — measure on next frames.
+  const run = () => {
+    const gRect = groupEl.getBoundingClientRect();
+    const sRect = scroller.getBoundingClientRect();
+    const pad = 10;
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const header = groupEl.querySelector<HTMLElement>(":scope > button");
+    const hRect = header?.getBoundingClientRect() ?? gRect;
+
+    // Tall module (e.g. Core Accounting): pin the group header near the top
+    // so the scrollbar starts at a sensible place and children can be scrolled.
+    if (gRect.height > sRect.height - pad * 2) {
+      const delta = hRect.top - sRect.top - pad;
+      if (Math.abs(delta) > 2) {
+        scroller.scrollTo({
+          top: Math.min(maxTop, Math.max(0, scroller.scrollTop + delta)),
+          behavior: "smooth",
+        });
+      }
+      return;
+    }
+
+    if (gRect.bottom > sRect.bottom - pad) {
+      scroller.scrollBy({ top: gRect.bottom - sRect.bottom + pad, behavior: "smooth" });
+    } else if (gRect.top < sRect.top + pad) {
+      scroller.scrollBy({ top: gRect.top - sRect.top - pad, behavior: "smooth" });
+    }
+  };
+
+  requestAnimationFrame(() => requestAnimationFrame(run));
+}
+
 function NavGroup({ id, label, icon: Icon, children, isOpen, onToggle, visible = true, hasActive = false }: NavGroupProps) {
   const collapsed = React.useContext(SidebarCtx);
+  const groupRef = React.useRef<HTMLDivElement | null>(null);
+
+  // When a module accordion opens, wait for the expand animation then adjust
+  // the sidebar scrollbar so the group (or its header) stays in view.
+  React.useEffect(() => {
+    if (!isOpen || collapsed || !groupRef.current) return;
+    const el = groupRef.current;
+    const timer = window.setTimeout(() => scrollSidebarGroupIntoView(el), 260);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, collapsed]);
+
   if (!visible) return null;
 
   if (collapsed) {
@@ -279,20 +362,21 @@ function NavGroup({ id, label, icon: Icon, children, isOpen, onToggle, visible =
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className={`flex items-center justify-center rounded-xl h-9 w-9 mx-auto transition-all ${
+                className={cn(
+                  "mx-auto flex h-10 w-10 items-center justify-center rounded-xl transition-colors duration-150",
                   hasActive
-                    ? "bg-[#1a73e8] text-white shadow-[0_4px_12px_rgba(26,115,232,0.35)]"
-                    : "text-[#64748b] hover:bg-[#f0f4ff] hover:text-[#1a73e8]"
-                }`}
+                    ? "bg-gradient-to-br from-[#1E3A8A] to-[#2B7BE8] text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)]"
+                    : "text-[#5B6B86] hover:bg-[#EEF3FB] hover:text-[#1E3A8A]",
+                )}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${hasActive ? "text-white" : "text-[#1a73e8]/80"}`} />
+                <Icon className={cn("h-[18px] w-[18px] shrink-0", hasActive ? "text-white" : "text-[#2B7BE8]")} strokeWidth={2.1} />
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent side="right">{label}</TooltipContent>
+          <TooltipContent side="right" className="text-sm font-semibold">{label}</TooltipContent>
         </Tooltip>
-        <PopoverContent side="right" align="start" sideOffset={8} className="w-52 p-2">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1.5 px-2">
+        <PopoverContent side="right" align="start" sideOffset={8} className="w-60 rounded-2xl border-[#D8E3F4] p-2.5 shadow-[0_12px_32px_rgba(30,58,138,0.14)]">
+          <p className="mb-2 px-2 text-[12px] font-bold uppercase tracking-[0.12em] text-[#7B8BA5]">
             {label}
           </p>
           {/* Force expanded mode inside the popover */}
@@ -305,30 +389,51 @@ function NavGroup({ id, label, icon: Icon, children, isOpen, onToggle, visible =
   }
 
   return (
-    <div>
+    <div ref={groupRef} className="space-y-0.5">
       <button
         type="button"
         onClick={() => onToggle(id)}
-        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+        className={cn(
+          "relative flex min-h-[50px] w-full items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-[17px] font-semibold leading-snug tracking-tight transition-colors duration-150",
           isOpen || hasActive
-            ? "text-[#1a73e8] bg-[#f0f4ff]"
-            : "text-[#64748b] hover:bg-[#f0f4ff] hover:text-[#1a73e8]"
-        }`}
+            ? "text-[#1E3A8A] bg-[#EEF3FB] shadow-[inset_0_0_0_1px_rgba(43,123,232,0.14)]"
+            : "text-[#4A5A78] hover:bg-[#EEF3FB] hover:text-[#1E3A8A]",
+        )}
       >
-        <Icon className={`h-4 w-4 shrink-0 ${isOpen || hasActive ? "text-[#1a73e8]" : "text-[#1a73e8]/80"}`} />
-        <span className="flex-1 text-left">{label}</span>
+        {(isOpen || hasActive) && (
+          <span className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2B7BE8]" />
+        )}
+        <span
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+            isOpen || hasActive ? "bg-white text-[#2B7BE8] shadow-sm" : "bg-[#F3F6FC] text-[#2B7BE8]",
+          )}
+        >
+          <Icon className="h-4 w-4" strokeWidth={2.15} />
+        </span>
+        <span className="min-w-0 flex-1 text-left">{label}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
+          className={cn(
+            "h-4 w-4 shrink-0 transition-transform duration-200",
+            isOpen ? "rotate-180 text-[#2B7BE8]" : "text-[#94A3B8]",
+          )}
         />
       </button>
 
       <div
-        className={`grid transition-all duration-200 ${
-          isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-        }`}
+        className={cn(
+          "grid transition-[grid-template-rows] duration-200 ease-out",
+          isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+        onTransitionEnd={(event) => {
+          if (!isOpen || collapsed) return;
+          if (event.propertyName !== "grid-template-rows") return;
+          if (event.target !== event.currentTarget) return;
+          if (groupRef.current) scrollSidebarGroupIntoView(groupRef.current);
+        }}
       >
         <div className="overflow-hidden">
-          <div className="ml-4 pl-3 border-l border-border/40 space-y-0.5 py-1">
+          <div className="ml-5 space-y-1 border-l border-[#D7E3F5] py-1.5 pl-3.5">
             {children}
           </div>
         </div>
@@ -352,21 +457,27 @@ function TxnBranch({
     <div>
       <button
         type="button"
-        onClick={onToggle}
-        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-semibold transition-all ${
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          "flex min-h-[42px] w-full items-center gap-2 rounded-xl px-3 py-2 text-[16px] font-semibold leading-snug transition-colors duration-150",
           open
-            ? "bg-[#f0f4ff] text-[#1a73e8]"
-            : "text-[#64748b] hover:bg-[#f0f4ff] hover:text-[#1a73e8]"
-        }`}
+            ? "bg-[#EEF3FB] text-[#1E3A8A]"
+            : "text-[#4A5A78] hover:bg-[#EEF3FB] hover:text-[#1E3A8A]",
+        )}
       >
-        <span className="flex-1 text-left">{label}</span>
+        <span className="min-w-0 flex-1 text-left">{label}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 transition-transform duration-200 ${
-            open ? "rotate-180 text-[#1a73e8]" : "text-[#64748b]"
-          }`}
+          className={cn(
+            "h-4 w-4 shrink-0 transition-transform duration-200",
+            open ? "rotate-180 text-[#2B7BE8]" : "text-[#94A3B8]",
+          )}
         />
       </button>
-      {open && <div className="space-y-0.5 py-0.5">{children}</div>}
+      {open && <div className="space-y-1 py-1">{children}</div>}
     </div>
   );
 }
@@ -412,7 +523,7 @@ function UserMenu() {
   if (!user) return null;
 
   const avatarEl = (
-    <div className="h-7 w-7 rounded-full bg-primary/15 flex items-center justify-center text-primary font-semibold text-xs shrink-0">
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1E3A8A] to-[#2B7BE8] text-[13px] font-bold text-white shadow-[0_4px_10px_rgba(30,58,138,0.28)]">
       {user.username.charAt(0).toUpperCase()}
     </div>
   );
@@ -458,11 +569,13 @@ function UserMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-muted/50 transition-colors outline-none min-w-0">
+        <button className="mx-2 mb-2 flex w-[calc(100%-1rem)] min-w-0 items-center gap-3 rounded-xl border border-[#E2E9F5] bg-white px-3.5 py-2.5 text-left outline-none transition-colors hover:border-[#C9D7EF] hover:bg-[#F8FAFD]">
           {avatarEl}
-          <div className="text-left min-w-0 flex-1 overflow-hidden">
-            <div className="text-xs font-medium leading-snug break-all">{user.username}</div>
-            {isAdmin && <div className="text-[11px] text-muted-foreground leading-tight capitalize mt-0.5">{user.role}</div>}
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="truncate text-[15px] font-semibold leading-snug text-[#0F1C33]">{user.username}</div>
+            {isAdmin && (
+              <div className="mt-0.5 text-[13px] font-medium capitalize leading-tight text-[#7B8BA5]">{user.role}</div>
+            )}
           </div>
         </button>
       </DropdownMenuTrigger>
@@ -694,7 +807,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <NavItem
             href="/payroll/ir8a"
             icon={FileText}
-            active={location === "/payroll/ir8a" || location.startsWith("/payroll/ir8a/")}
+            active={
+              (location === "/payroll/ir8a" || location.startsWith("/payroll/ir8a/")) &&
+              !location.startsWith("/payroll/ir8a/employers")
+            }
             inGroup
           >
             IR8A
@@ -1092,7 +1208,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
         {hasModuleAccess("accounting_ar") && (
           <NavItem href="/accounting/ar" icon={Wallet} active={location === "/accounting/ar"} inGroup>
-            Accounts Receivable
+            AR
           </NavItem>
         )}
         {hasModuleAccess("accounting_ar_aging") && (
@@ -1107,7 +1223,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
         {hasModuleAccess("accounting_ap") && (
           <NavItem href="/accounting/ap" icon={HandCoins} active={location === "/accounting/ap"} inGroup>
-            Accounts Payable
+            AP
           </NavItem>
         )}
         {hasModuleAccess("accounting_ap_aging") && (
@@ -1268,15 +1384,37 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const sidebarContent = (
     <SidebarCtx.Provider value={collapsed}>
       <TooltipProvider delayDuration={0}>
-        {/* Header: logo + toggle */}
-        <div className={`border-b border-border/50 flex items-center shrink-0 ${collapsed ? "justify-center py-4 px-2" : "px-4 py-4 gap-2"}`}>
-          {!collapsed && (
-            <img src={activeLogo} alt="BizOne" className="h-14 w-auto object-contain object-left max-w-[200px] flex-1 min-w-0" />
+        {/* Header: logo left, collapse icon far right */}
+        <div
+          className={cn(
+            "relative shrink-0 border-b border-[#E2E9F5]",
+            collapsed ? "flex flex-col items-center gap-2 px-2 py-3" : "flex items-center justify-between gap-3 px-3 py-3",
+          )}
+        >
+          <div
+            className="pointer-events-none absolute inset-0 opacity-90"
+            style={{
+              background:
+                "radial-gradient(120% 90% at 0% 0%, rgba(43,123,232,0.12) 0%, transparent 55%), radial-gradient(90% 80% at 100% 0%, rgba(30,58,138,0.08) 0%, transparent 50%)",
+            }}
+          />
+          {!collapsed ? (
+            <img
+              src={activeLogo}
+              alt="BizOne"
+              className="relative h-16 w-auto max-w-[200px] min-w-0 object-contain object-left"
+            />
+          ) : (
+            <img
+              src={activeLogo}
+              alt="BizOne"
+              className="relative h-9 w-9 object-contain"
+            />
           )}
           <button
             type="button"
             onClick={toggleCollapsed}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0"
+            className="relative ml-auto shrink-0 rounded-xl border border-[#D7E3F5] bg-white/90 p-1.5 text-[#5B6B86] shadow-sm transition-colors hover:border-[#C5D4EE] hover:bg-white hover:text-[#1E3A8A]"
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -1284,27 +1422,35 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Nav */}
-        <div data-veda-scroll="sidebar" className={`flex-1 min-h-0 overflow-y-auto ${collapsed ? "p-1.5" : "p-3"}`}>
+        <div
+          data-veda-scroll="sidebar"
+          className={cn(
+            "sidebar-nav-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain",
+            "[scrollbar-gutter:stable]",
+            collapsed ? "space-y-1 p-1.5" : "space-y-1 py-2.5 pl-2.5 pr-1.5",
+          )}
+        >
           {navItems}
         </div>
 
         {/* Bottom: veda + company + user */}
-        <div className="border-t border-border/50 bg-muted/10 pt-2 shrink-0">
+        <div className="shrink-0 border-t border-[#E2E9F5] bg-gradient-to-b from-[#F7F9FD] to-white pt-2">
           <div className={collapsed ? "px-2 pb-1.5" : "px-3 pb-1.5"}>
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent("open-veda"))}
               className={cn(
-                "w-full flex items-center rounded-lg text-primary hover:bg-primary/10 transition-colors",
-                collapsed ? "justify-center p-2" : "gap-2.5 px-3 py-2 text-xs font-medium"
+                "flex w-full items-center rounded-xl border border-[#E2E9F5] bg-white text-[#1E3A8A] shadow-sm transition-colors hover:border-[#C9D7EF] hover:bg-[#F5F8FD]",
+                collapsed ? "justify-center p-2" : "min-h-[46px] gap-3 px-3.5 py-2.5 text-[16px] font-semibold",
               )}
               title={`Ask ${assistantName} (Alt+M)`}
             >
-              <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              {!collapsed && <span className="truncate">Ask {assistantName}</span>}
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-500 ring-1 ring-amber-100">
+                <Sparkles className="h-4 w-4" />
+              </span>
+              {!collapsed && <span className="truncate leading-snug">Ask {assistantName}</span>}
             </button>
           </div>
-          <CompanyBadge />
           <UserMenu />
         </div>
       </TooltipProvider>
@@ -1314,7 +1460,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div
       className="h-[100dvh] max-h-[100dvh] flex flex-col md:flex-row bg-[#EDF2FB] overflow-hidden"
-      style={{ ["--app-sidebar-width" as string]: sidebarHidden ? "0px" : collapsed ? "3.5rem" : "16rem" }}
+      style={{ ["--app-sidebar-width" as string]: sidebarHidden ? "0px" : collapsed ? "3.75rem" : "17.5rem" }}
     >
       {/* ── Mobile header ────────────────────────────────────── */}
       <header data-veda-ignore="true" className="md:hidden flex items-center justify-between px-4 h-14 border-b bg-card">
@@ -1341,7 +1487,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="p-4 border-b shrink-0">
               <img src={activeLogo} alt="BizOne" className="h-8" />
             </div>
-            <div data-veda-scroll="sidebar" className="flex-1 min-h-0 overflow-y-auto p-3">
+            <div
+              data-veda-scroll="sidebar"
+              className="sidebar-nav-scroll flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain p-3 [scrollbar-gutter:stable]"
+            >
               <SidebarCtx.Provider value={false}>
                 <TooltipProvider delayDuration={0}>
                   {navItems}
@@ -1351,7 +1500,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="shrink-0 border-t border-border/50 bg-muted/10 pt-2">
               <SidebarCtx.Provider value={false}>
                 <TooltipProvider delayDuration={0}>
-                  <CompanyBadge />
                   <UserMenu />
                 </TooltipProvider>
               </SidebarCtx.Provider>
@@ -1364,9 +1512,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {/* ── Desktop sidebar (fixed height; nav scrolls inside) ── */}
       <aside
         data-veda-ignore="true"
-        className={`${sidebarHidden ? "hidden" : "hidden md:flex"} flex-col border-r bg-card h-full min-h-0 max-h-full overflow-hidden shrink-0 transition-all duration-300 ${
-          collapsed ? "w-14" : "w-64"
-        }`}
+        className={cn(
+          sidebarHidden ? "hidden" : "hidden md:flex",
+          "relative h-full min-h-0 max-h-full shrink-0 flex-col overflow-hidden border-r border-[#D8E3F4] bg-[#FBFCFF] transition-all duration-300",
+          "shadow-[4px_0_24px_rgba(30,58,138,0.04)]",
+          collapsed ? "w-[3.75rem]" : "w-[17.5rem]",
+        )}
       >
         {sidebarContent}
       </aside>

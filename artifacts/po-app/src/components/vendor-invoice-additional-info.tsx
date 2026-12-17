@@ -1,4 +1,4 @@
-import { AdditionalInfoTextarea } from "@/components/document-additional-info-fields";
+import { Textarea } from "@/components/ui/textarea";
 
 interface Props {
   customerNote?: string;
@@ -11,16 +11,18 @@ interface Props {
   onAuthorisedSignatureChange?: (v: string) => void;
 }
 
+/** Sized to roughly match the Upload Documents card height beside it. */
 export function VendorInvoiceAdditionalInfo({
   termsAndConditions,
   onTermsAndConditionsChange,
 }: Props) {
   return (
-    <div className="grid grid-cols-1 gap-4 items-stretch">
-      <AdditionalInfoTextarea
-        value={termsAndConditions}
-        onChange={onTermsAndConditionsChange}
-      />
-    </div>
+    <Textarea
+      value={termsAndConditions ?? ""}
+      onChange={(e) => onTermsAndConditionsChange(e.target.value)}
+      placeholder=""
+      className="min-h-[140px] resize-y bg-white"
+      rows={5}
+    />
   );
 }

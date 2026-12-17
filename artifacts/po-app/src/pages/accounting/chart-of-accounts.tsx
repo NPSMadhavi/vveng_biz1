@@ -1,3 +1,4 @@
+import { OptionalMark } from "@/components/optional-mark";
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -6,12 +7,11 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -24,6 +24,22 @@ import { CashBankOpeningDialog } from "@/components/cash-bank-opening-dialog";
 import { cn } from "@/lib/utils";
 import { usePagination } from "@/hooks/use-pagination";
 import { ListPagination } from "@/components/list-pagination";
+import {
+  ManagementTableCard,
+  ManagementTableContainer,
+} from "@/operations-8june/components/layout/ManagementPageUI";
+import {
+  acctFilterLabelClass,
+  acctInputClass,
+  acctPageTitleClass,
+  acctPillActiveClass,
+  acctPillIdleClass,
+  acctTdClass,
+  acctTdStrongClass,
+  acctThClass,
+  acctToolbarClass,
+  acctTrClass,
+} from "@/pages/accounting/accounting-ui";
 import {
   STANDARD_ACCOUNT_TYPES,
   type CustomAccountType,
@@ -48,6 +64,18 @@ interface Account {
 
 const ACCOUNT_TYPES = STANDARD_ACCOUNT_TYPES;
 type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+const coaFieldLabelClass = "text-[13px] font-semibold text-[#334155]";
+const coaInputClass =
+  "h-11 rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25";
+const coaModalShellClass = cn(
+  "gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl",
+  "shadow-[0_24px_64px_rgba(15,23,42,0.22)]",
+  "[&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8",
+  "[&>button]:items-center [&>button]:justify-center [&>button]:rounded-full",
+  "[&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100",
+  "[&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC] [&>button]:focus:ring-[#3B82F6]/30",
+);
 
 const SUB_TYPES: Record<AccountType, { value: string; label: string }[]> = {
   asset:     [{ value: "current_asset", label: "Current Asset" }, { value: "fixed_asset", label: "Fixed Asset" }],
@@ -258,17 +286,27 @@ export default function ChartOfAccounts() {
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      <div className="flex items-start justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2563EB]">Chart of Accounts</h1>
-        </div>
+    <div className="space-y-5 animate-in fade-in duration-300 pb-20">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className={acctPageTitleClass}>Chart of Accounts</h1>
         {canManage && (
           <div className="flex items-center gap-2">
-            <Button variant="outline" className="gap-2 border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setObDialogOpen(true)}>
-              <Landmark className="h-4 w-4" /> Opening Balances
+            <Button
+              variant="outline"
+              className="h-10 gap-2 rounded-xl border border-[#BFDBFE] bg-white px-3.5 text-[15px] font-semibold text-[#2563EB] shadow-[0_2px_8px_rgba(43,123,232,0.12)] hover:bg-[#F8FBFF]"
+              onClick={() => setObDialogOpen(true)}
+            >
+              <Landmark className="h-4 w-4 text-[#2563EB]" /> Opening Balances
             </Button>
-            <Button className="gap-2" onClick={openAdd}>
+            <Button
+              className="h-10 gap-2 rounded-xl border-0 px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] hover:opacity-95"
+              style={{
+                backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                backgroundColor: "#2B7BE8",
+                borderColor: "transparent",
+              }}
+              onClick={openAdd}
+            >
               <Plus className="h-4 w-4" /> Add Account
             </Button>
           </div>
@@ -277,149 +315,144 @@ export default function ChartOfAccounts() {
 
       <CashBankOpeningDialog open={obDialogOpen} onOpenChange={setObDialogOpen} />
 
-      {/* Filters */}
-      <Card>
-        <CardContent className="pt-4 pb-4">
-          <div className="flex flex-wrap gap-3 items-center">
-            <div className="relative flex-1 min-w-48">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search code or name…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                className="pl-9"
-              />
+      <ManagementTableCard>
+        <div className={acctToolbarClass}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2.5">
+            <div className="relative min-w-[220px] flex-1 max-w-md space-y-1">
+              <label className={acctFilterLabelClass}>Search</label>
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <Input
+                  placeholder="Search code or name…"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  className={cn(acctInputClass, "pl-10")}
+                />
+              </div>
             </div>
-            <div className="flex gap-1.5 flex-wrap">
+            <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() => setFilterType("all")}
-                className={cn(
-                  "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                  filterType === "all"
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "border-border hover:bg-muted"
-                )}
+                className={filterType === "all" ? acctPillActiveClass : acctPillIdleClass}
               >
                 All
               </button>
               {availableTypes.map((t) => (
                 <button
                   key={t.value}
+                  type="button"
                   onClick={() => setFilterType(t.value)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                    filterType === t.value
-                      ? "bg-primary text-primary-foreground border-primary"
-                      : "border-border hover:bg-muted"
-                  )}
+                  className={filterType === t.value ? acctPillActiveClass : acctPillIdleClass}
                 >
                   {t.label}
                 </button>
               ))}
             </div>
             {canManage && (
-              <div className="flex items-center gap-2 ml-auto">
-                <span className="text-xs text-muted-foreground">Show inactive</span>
+              <div className="ml-auto flex items-center gap-2 pb-1">
+                <span className="text-sm text-[#64748B]">Show inactive</span>
                 <Switch checked={showInactive} onCheckedChange={setShowInactive} />
               </div>
             )}
           </div>
-        </CardContent>
-      </Card>
+        </div>
 
-      {/* Accounts grouped by type */}
-      {isLoading ? (
-        <div className="space-y-4">
-          {[1,2,3].map(i => <div key={i} className="h-48 rounded-lg bg-muted/50 animate-pulse" />)}
-        </div>
-      ) : byType.length === 0 ? (
-        <div className="text-center py-16 text-muted-foreground">
-          No accounts match your filter.
-        </div>
-      ) : (
-        <div className="space-y-4">
+        {isLoading ? (
+          <p className="py-16 text-center text-sm text-[#6B7280]">Loading...</p>
+        ) : byType.length === 0 ? (
+          <p className="py-16 text-center text-sm text-[#6B7280]">
+            No accounts match your filter.
+          </p>
+        ) : (
+          <div className="space-y-0">
           {byType.map(({ type, accounts: group }) => {
             const meta = typeMeta(type);
             return (
-              <Card key={type} className="overflow-hidden">
-                <div className={cn("flex items-center justify-between px-6 py-3 border-b", meta.headerBg)}>
+              <div key={type} className="border-b border-[#E8EDF5] last:border-b-0">
+                <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-[#F8FAFC] px-4 py-3">
                   <div className="flex items-center gap-2">
-                    <h2 className={cn("font-semibold text-sm uppercase tracking-wider", meta.color)}>
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#64748B]">
                       {meta.label}
                     </h2>
                     <Badge variant="secondary" className="text-xs">{group.length}</Badge>
                   </div>
-                  <span className={cn("text-xs font-medium", meta.color)}>
-                    {type.toUpperCase()}
+                  <span className="text-xs font-semibold uppercase text-[#94A3B8]">
+                    {type}
                   </span>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-muted/30 border-b text-xs text-muted-foreground uppercase">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left w-24">Code</th>
-                        <th className="px-4 py-2.5 text-left">Name</th>
-                        <th className="px-4 py-2.5 text-left hidden sm:table-cell">Sub-type</th>
-                        <th className="px-4 py-2.5 text-left hidden md:table-cell">Status</th>
-                        {canManage && <th className="px-4 py-2.5 text-right">Actions</th>}
+                <ManagementTableContainer>
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="border-0">
+                        {(["Code", "Name", "Sub-type", "Status", ...(canManage ? ["Actions"] : [])] as string[]).map((label, index, arr) => (
+                          <th
+                            key={label}
+                            className={acctThClass({
+                              first: index === 0,
+                              last: index === arr.length - 1,
+                              align: label === "Actions" ? "right" : "left",
+                              className: label === "Sub-type" ? "hidden sm:table-cell" : label === "Status" ? "hidden md:table-cell" : undefined,
+                            })}
+                          >
+                            {label}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y">
+                    <tbody>
                       {group.map(acc => (
                         <tr
                           key={acc.id}
-                          className={cn(
-                            "hover:bg-muted/20 transition-colors",
-                            !acc.isActive && "opacity-50"
-                          )}
+                          className={cn(acctTrClass, !acc.isActive && "opacity-50")}
                         >
-                          <td className="px-4 py-3 font-mono text-xs font-semibold text-muted-foreground">
+                          <td className={acctTdStrongClass}>
                             {acc.code}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className={acctTdClass}>
                             <div className="flex items-center gap-2">
-                              <span className={cn("font-medium", !acc.isActive && "line-through")}>
+                              <span className={cn("font-semibold text-[#111827]", !acc.isActive && "line-through")}>
                                 {acc.name}
                               </span>
                               {acc.isSystem && (
                                 <span title="System account — cannot be deleted">
-                                  <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#94A3B8]" />
                                 </span>
                               )}
                             </div>
                             {acc.description && (
-                              <p className="text-xs text-muted-foreground mt-0.5">{acc.description}</p>
+                              <p className="mt-0.5 text-sm text-[#94A3B8]">{acc.description}</p>
                             )}
                           </td>
-                          <td className="px-4 py-3 hidden sm:table-cell">
-                            <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", meta.bg)}>
+                          <td className={cn(acctTdClass, "hidden sm:table-cell")}>
+                            <span className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-0.5 text-sm font-medium text-[#475569]">
                               {subTypeLabel(acc.subType)}
                             </span>
                           </td>
-                          <td className="px-4 py-3 hidden md:table-cell">
+                          <td className={cn(acctTdClass, "hidden md:table-cell")}>
                             {acc.isActive
                               ? <Badge variant="outline" className="text-xs border-emerald-300 text-emerald-700 bg-emerald-50">Active</Badge>
                               : <Badge variant="secondary" className="text-xs">Inactive</Badge>
                             }
                           </td>
                           {canManage && (
-                            <td className="px-4 py-3">
+                            <td className="px-4 py-3.5">
                               <div className="flex items-center justify-end gap-1">
                                 <Button
                                   variant="ghost" size="sm"
-                                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                                  className="h-8 w-8 p-0 text-[#64748B] hover:text-[#0F172A]"
                                   title="Edit account"
                                   onClick={() => openEdit(acc)}
                                 >
-                                  <Edit2 className="h-3.5 w-3.5" />
+                                  <Edit2 className="h-4 w-4" />
                                 </Button>
                                 <Button
                                   variant="ghost" size="sm"
                                   className={cn(
-                                    "h-7 px-2 text-xs",
+                                    "h-8 px-2 text-sm",
                                     acc.isActive
-                                      ? "text-muted-foreground hover:text-orange-600"
-                                      : "text-muted-foreground hover:text-emerald-600"
+                                      ? "text-[#64748B] hover:text-orange-600"
+                                      : "text-[#64748B] hover:text-emerald-600"
                                   )}
                                   title={acc.isActive ? "Deactivate" : "Activate"}
                                   onClick={() => toggleActiveMutation.mutate({ id: acc.id, isActive: !acc.isActive })}
@@ -429,11 +462,11 @@ export default function ChartOfAccounts() {
                                 {!acc.isSystem && (
                                   <Button
                                     variant="ghost" size="sm"
-                                    className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                                    className="h-8 w-8 p-0 text-[#64748B] hover:text-destructive"
                                     title="Delete account"
                                     onClick={() => setDeleteId(acc.id)}
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-4 w-4" />
                                   </Button>
                                 )}
                               </div>
@@ -443,44 +476,74 @@ export default function ChartOfAccounts() {
                       ))}
                     </tbody>
                   </table>
-                </div>
-              </Card>
+                </ManagementTableContainer>
+              </div>
             );
           })}
           <ListPagination page={page} totalPages={totalPages} onPageChange={setPage} />
-        </div>
-      )}
+          </div>
+        )}
+      </ManagementTableCard>
 
       {/* Add / Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{editingId ? "Edit Account" : "Add Account"}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
+        <DialogContent className={cn(coaModalShellClass, "sm:max-w-[520px]")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <div
+              className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+              aria-hidden
+            />
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  {editingId ? <Edit2 className="h-5 w-5" strokeWidth={2.1} /> : <Plus className="h-5 w-5" strokeWidth={2.1} />}
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    {editingId ? "Edit Account" : "Add Account"}
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    {editingId
+                      ? "Update account details in your chart of accounts."
+                      : "Create a new ledger account for your company books."}
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+
+          <div className="space-y-4 px-6 py-5">
             {!editingId && (
               <div className="space-y-1.5">
-                <Label htmlFor="acc-code">Account Code <span className="text-destructive">*</span></Label>
+                <Label htmlFor="acc-code" className={coaFieldLabelClass}>
+                  Account Code <span className="text-red-500">*</span>
+                </Label>
                 <Input
                   id="acc-code"
                   placeholder="e.g. 1050"
                   value={form.code || ""}
                   onChange={e => setForm(f => ({ ...f, code: e.target.value }))}
+                  className={coaInputClass}
                 />
               </div>
             )}
             <div className="space-y-1.5">
-              <Label htmlFor="acc-name">Account Name <span className="text-destructive">*</span></Label>
+              <Label htmlFor="acc-name" className={coaFieldLabelClass}>
+                Account Name <span className="text-red-500">*</span>
+              </Label>
               <Input
                 id="acc-name"
                 placeholder="e.g. Cash at Bank - USD"
                 value={form.name || ""}
                 onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                className={coaInputClass}
               />
             </div>
             {!editingId && (
               <div className="space-y-1.5">
-                <Label>Account Type <span className="text-destructive">*</span></Label>
+                <Label className={coaFieldLabelClass}>
+                  Account Type <span className="text-red-500">*</span>
+                </Label>
                 <Select
                   value={form.type || "asset"}
                   onValueChange={(v) => {
@@ -493,9 +556,9 @@ export default function ChartOfAccounts() {
                     setForm((f) => ({ ...f, type: v, subType: firstSub }));
                   }}
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger className={coaInputClass}><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__create_type__" className="text-primary font-medium">
+                    <SelectItem value="__create_type__" className="font-medium text-[#2563EB]">
                       <span className="inline-flex items-center gap-2">
                         <Plus className="h-3.5 w-3.5" />
                         Create
@@ -509,12 +572,12 @@ export default function ChartOfAccounts() {
               </div>
             )}
             <div className="space-y-1.5">
-              <Label>Sub-type</Label>
+              <Label className={coaFieldLabelClass}>Sub-type</Label>
               <Select
                 value={form.subType || ""}
                 onValueChange={v => setForm(f => ({ ...f, subType: v }))}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger className={coaInputClass}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {getSubTypes(form.type || "asset").map(s => (
                     <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
@@ -523,39 +586,78 @@ export default function ChartOfAccounts() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="acc-desc">Description <span className="text-muted-foreground font-normal text-xs">(optional)</span></Label>
+              <Label htmlFor="acc-desc" className={coaFieldLabelClass}>
+                Description <OptionalMark />
+              </Label>
               <Textarea
                 id="acc-desc"
-                rows={2}
+                rows={3}
                 placeholder="Optional notes about this account…"
                 value={form.description || ""}
                 onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                className="resize-none"
+                className="min-h-[88px] resize-none rounded-xl border-[#E2E8F0] bg-white px-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25"
               />
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={saving}>
+
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setDialogOpen(false)}
+              className="h-10 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[13px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="h-10 rounded-xl border-0 px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95 disabled:opacity-50"
+              style={{
+                backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                backgroundColor: "#2B7BE8",
+              }}
+            >
               {saving ? "Saving…" : editingId ? "Save Changes" : "Create Account"}
-            </Button>
+            </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Create Account Type */}
       <Dialog open={createTypeOpen} onOpenChange={setCreateTypeOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Create Account Type</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
+        <DialogContent className={cn(coaModalShellClass, "sm:max-w-[420px]")}>
+          <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
+            <div
+              className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
+              aria-hidden
+            />
+            <DialogHeader className="relative space-y-0 text-left">
+              <div className="flex items-start gap-3 pr-10">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3B82F6] text-white shadow-[0_8px_18px_rgba(59,130,246,0.35)]">
+                  <Plus className="h-5 w-5" strokeWidth={2.1} />
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
+                    Create Account Type
+                  </DialogTitle>
+                  <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
+                    Add a custom account type for your chart of accounts.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+          <div className="space-y-4 px-6 py-5">
             <div className="space-y-1.5">
-              <Label>Type Name <span className="text-destructive">*</span></Label>
+              <Label className={coaFieldLabelClass}>
+                Type Name <span className="text-red-500">*</span>
+              </Label>
               <Input
                 placeholder="e.g. Other Assets"
                 value={newTypeLabel}
                 onChange={(e) => setNewTypeLabel(e.target.value)}
+                className={coaInputClass}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -565,9 +667,25 @@ export default function ChartOfAccounts() {
               />
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateTypeOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateAccountType}>Create</Button>
+          <DialogFooter className="gap-2 border-t border-[#EEF2F7] bg-[#FAFBFC] px-6 py-4 sm:justify-end sm:space-x-0 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateTypeOpen(false)}
+              className="h-10 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 text-[13px] font-semibold text-[#334155] shadow-sm transition-colors hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleCreateAccountType}
+              className="h-10 rounded-xl border-0 px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(30,58,138,0.28)] transition-opacity hover:opacity-95"
+              style={{
+                backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
+                backgroundColor: "#2B7BE8",
+              }}
+            >
+              Create
+            </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

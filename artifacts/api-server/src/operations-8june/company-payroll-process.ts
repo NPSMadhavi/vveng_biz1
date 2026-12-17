@@ -791,13 +791,24 @@ export async function batchProcessPayrollCompany(
         });
         return;
       }
-      if (changedConfigs.length > 0 || pendingConfigs.length === 0) {
+      if (changedConfigs.length > 0) {
+        res.json({
+          needsOverwriteConfirmation: true,
+          scenario: "overwrite",
+          alreadyProcessed: true,
+          message:
+            "Payroll for the selected period has already been processed. Payroll values have been modified for one or more employees. Do you want to update and re-process payroll?",
+          summary: buildStatusSummary(),
+        });
+        return;
+      }
+      if (pendingConfigs.length === 0) {
         res.json({
           needsNoChangesNotice: true,
           scenario: "no-changes",
           alreadyProcessed: true,
           message:
-            "Payroll for the selected period has already been processed. Payroll can be processed only once in a month.",
+            "Payroll for the selected period has already been processed.",
           summary: buildStatusSummary(),
         });
         return;
@@ -807,9 +818,12 @@ export async function batchProcessPayrollCompany(
     let configsToProcess: DbPayrollConfig[] = [];
     let useForceUpdate = forceOverwriteFlag;
 
-    if (forceOverwriteFlag || processScope === "changed") {
-      configsToProcess = pendingConfigs;
-      useForceUpdate = false;
+    if (forceOverwriteFlag) {
+      configsToProcess = configs;
+      useForceUpdate = true;
+    } else if (processScope === "changed") {
+      configsToProcess = [...pendingConfigs, ...changedConfigs];
+      useForceUpdate = true;
     } else if (processScope === "pending") {
       configsToProcess = pendingConfigs;
       useForceUpdate = false;
