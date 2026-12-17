@@ -562,6 +562,8 @@ export default function GeneralLedgerPage() {
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                 <Input
+                  name="search"
+                  aria-label="Search"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Search by code or name…"
@@ -637,12 +639,12 @@ export default function GeneralLedgerPage() {
 
             <div className="min-w-0 space-y-1">
               <Label className={acctFilterLabelClass}>From</Label>
-              <Input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className={acctInputClass} />
+              <Input name="fromDate" aria-label="From Date" type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className={acctInputClass} />
             </div>
 
             <div className="min-w-0 space-y-1">
               <Label className={acctFilterLabelClass}>To</Label>
-              <Input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className={acctInputClass} />
+              <Input name="toDate" aria-label="To Date" type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className={acctInputClass} />
             </div>
           </div>
         </div>

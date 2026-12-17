@@ -58,7 +58,7 @@ describe("QA matrix regression checks", () => {
   });
 
   it("4. a change to one field touches only that field", () => {
-    assert.match(VEDA_TURN_RULES, /change only the field the user named/i);
+    assert.match(VEDA_TURN_RULES, /change only the field the user asked to change/i);
   });
 
   it("5. honors auto-save for 'Shall I save it now?'", () => {
@@ -70,8 +70,8 @@ describe("QA matrix regression checks", () => {
   it("6. includes loop-breaking rules for open forms, read-only fields, and empty dropdowns", () => {
     assert.match(VEDA_TURN_RULES, /already open[^\n]*submitCurrentForm[^\n]*not open it again with openForm/i);
     assert.match(VEDA_TURN_RULES, /read-only or computed is not typed into/i);
-    assert.match(VEDA_TURN_RULES, /no options to pick[^\n]*not retried/i);
-    assert.match(VEDA_TURN_RULES, /focus ONLY on that record on screen/i);
+    assert.match(VEDA_TURN_RULES, /no selectable options is not retried/i);
+    assert.match(VEDA_TURN_RULES, /focus only on that record on screen/i);
   });
 
   it("7. allows FY years, account codes, and rounded screen totals in guardModelText", () => {

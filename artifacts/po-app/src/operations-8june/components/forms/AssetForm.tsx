@@ -168,9 +168,11 @@ const depreciationFrequencies = ["Monthly", "Quarterly", "Yearly"];
 const depreciationBooks = ["Financial (SFRS(I))", "Tax", "Management"];
 const usefulLifeUnits = ["Years", "Months"];
 
-const optionalDate = z.union([z.date(), z.literal(""), z.null(), z.undefined()]).optional().transform((val) => {
+const optionalDate = z.union([z.date(), z.string(), z.null(), z.undefined()]).optional().transform((val) => {
   if (val == null || val === "") return undefined;
-  return val instanceof Date && !Number.isNaN(val.getTime()) ? val : undefined;
+  if (val instanceof Date) return !Number.isNaN(val.getTime()) ? val : undefined;
+  const parsed = new Date(val);
+  return !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 });
 
 // Enhanced form schema with better validation
@@ -190,7 +192,7 @@ const formSchema = insertAssetSchema.extend({
   purchaseDate: optionalDate,
   warrantyExpiry: optionalDate,
   depreciationStartDate: optionalDate,
-  usefulLifeYears: z.number().min(1).max(100).optional(),
+  usefulLifeYears: z.coerce.number().min(1).max(100).optional(),
   usefulLifeUnit: z.string().optional(),
   depreciationMethod: z.string().optional(),
   residualValue: z.string().optional(),
@@ -1695,6 +1697,7 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
                         <Input
                           type="text"
                           inputMode="numeric"
+                          aria-label="Useful Life"
                           className="flex-1"
                           placeholder=""
                           value={field.value ?? ""}
@@ -1711,7 +1714,7 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
                         onValueChange={(v) => form.setValue("usefulLifeUnit", v)}
                         value={form.watch("usefulLifeUnit") || "Years"}
                       >
-                        <SelectTrigger className="w-[110px]">
+                        <SelectTrigger className="w-[110px]" aria-label="Useful Life Unit">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

@@ -307,11 +307,40 @@ export function LedgerCombobox({ accounts, value, onChange, defaultType = "expen
     <>
       <div ref={wrapperRef} className="relative">
         <Input
+          name="ledger"
+          aria-label="Ledger"
+          role="combobox"
+          aria-expanded={open}
           placeholder=""
           value={displayValue}
           onFocus={() => { setOpen(true); setQuery(""); }}
           onChange={e => { setQuery(e.target.value); setOpen(true); }}
-          onKeyDown={e => { if (e.key === "Escape") { setOpen(false); setQuery(""); } }}
+          onKeyDown={e => {
+            if (e.key === "Escape") { setOpen(false); setQuery(""); }
+            if (e.key === "Enter" && open) {
+              const q = query.trim().toLowerCase();
+              const exact = filtered.find((a) => a.name.toLowerCase() === q || a.code.toLowerCase() === q)
+                || (filtered.length === 1 ? filtered[0] : undefined);
+              if (exact) {
+                e.preventDefault();
+                onChange(exact);
+                setOpen(false);
+                setQuery("");
+              }
+            }
+          }}
+          onBlur={() => {
+            if (!open) return;
+            const q = query.trim().toLowerCase();
+            if (!q) return;
+            const exact = filtered.find((a) => a.name.toLowerCase() === q || a.code.toLowerCase() === q)
+              || (filtered.length === 1 ? filtered[0] : undefined);
+            if (exact) {
+              onChange(exact);
+              setOpen(false);
+              setQuery("");
+            }
+          }}
           autoComplete="nope"
         />
         {open && (
@@ -339,12 +368,19 @@ export function LedgerCombobox({ accounts, value, onChange, defaultType = "expen
                   {accs.map(a => (
                     <div
                       key={a.id}
+                      role="option"
+                      aria-selected={value === a.id}
                       className={cn(
                         "flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-accent hover:text-accent-foreground",
                         value === a.id && "bg-accent/60 font-medium"
                       )}
                       onMouseDown={e => {
                         e.preventDefault();
+                        onChange(a);
+                        setOpen(false);
+                        setQuery("");
+                      }}
+                      onClick={() => {
                         onChange(a);
                         setOpen(false);
                         setQuery("");

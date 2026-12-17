@@ -122,7 +122,7 @@ export function collectVisibleScreenContext(currentPath: string): {
   const main = document.querySelector("main");
   if (!main) return null;
 
-  const rows = Array.from(main.querySelectorAll<HTMLTableRowElement>("table tbody tr"))
+  const rows = Array.from(main.querySelectorAll<HTMLTableRowElement>("table tbody tr, table tfoot tr"))
     .slice(0, 50)
     .map((tr) =>
       Array.from(tr.querySelectorAll("td"))

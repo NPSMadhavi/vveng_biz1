@@ -273,6 +273,17 @@ function applyFields(form: UseFormReturn<any>, fields: Record<string, unknown>) 
     const control = findControlForKey(target, getVisibleFormInputs(getActiveFormRoot()));
     if (control && scoreControlForKey(target, control) >= 90
       && (controlKind(control) === "listbox" || controlKind(control) === "native-select")) {
+      const knownOpts = controlKind(control) === "listbox" ? listboxOptionsFromReact(control) : [];
+      const wantNorm = normalizeFieldKey(String(value ?? ""));
+      const exactOpt = wantNorm ? knownOpts.find((o) => normalizeFieldKey(o) === wantNorm) : undefined;
+      if (exactOpt) {
+        form.setValue(target as any, exactOpt as any, {
+          shouldDirty: true,
+          shouldTouch: true,
+          shouldValidate: true,
+        });
+        return;
+      }
       // Resolve spoken option labels through the control so the form receives the stored value.
       unmatched[target] = value;
       return;
@@ -824,8 +835,9 @@ export function scanVisibleFormFields(): VisibleFormFieldInfo[] {
     const type =
       kind === "native-select" || kind === "listbox" ? "select"
         : kind === "toggle" ? "checkbox"
-          : el instanceof HTMLTextAreaElement ? "textarea"
-            : ((el as HTMLInputElement).type || "text");
+          : kind === "date-picker" ? "date"
+            : el instanceof HTMLTextAreaElement ? "textarea"
+              : ((el as HTMLInputElement).type || "text");
     const info: VisibleFormFieldInfo = {
       name,
       label: (label || name).replace(/\*/g, "").trim() || name,
@@ -1016,6 +1028,15 @@ function typeIntoControl(el: HTMLInputElement | HTMLTextAreaElement, raw: string
   try { el.blur(); } catch { /* ignore */ }
   const stuck = valueStuck(el, typed);
   if (!stuck) lastControlProblem = { reason: "not_taken", value: raw };
+  if (el.getAttribute("role") === "combobox") {
+    const wrapper = el.parentElement;
+    const opts = wrapper ? Array.from(wrapper.querySelectorAll<HTMLElement>('[role="option"]')) : [];
+    const opt = pickOption(opts, (o) => o.textContent || "", raw);
+    if (opt) {
+      opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      opt.click();
+    }
+  }
   // Hand focus back (e.g. the Veda chat box) so typing there isn't interrupted.
   if (previousFocus && previousFocus !== el && previousFocus.isConnected) {
     try { previousFocus.focus({ preventScroll: true }); } catch { /* ignore */ }

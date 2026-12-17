@@ -942,7 +942,7 @@ async function executeTool(
         };
       }
       if (turn) turn.submittedThisTurn = true;
-      return { _formAction: true, action: "save", summary: args.summary };
+      return { _formAction: true, action: "save", summary: args.summary, _turn: turn };
     }
 
     case "previewCurrentDocument": {
@@ -1293,9 +1293,6 @@ async function executeTool(
       const routes = turn?.routes || [];
       let navPath = String(args.path || "").trim();
       if (navPath && !navPath.startsWith("/")) navPath = `/${navPath}`;
-      if (/^\/expenses(?:\/|$)/i.test(navPath) && pages.some((p) => p.path === "/accounting/expenses")) {
-        navPath = navPath.replace(/^\/expenses/i, "/accounting/expenses");
-      }
       const bare = navPath.split("?")[0].replace(/\/+$/, "") || "/";
       const route = navPath ? matchAppRoute(navPath, routes, pages) : null;
       const shown = !pages.length || pages.some((p) => {
@@ -2269,9 +2266,12 @@ async function emitExecutedTool(
       summary: toolResult.summary,
     })}\n\n`);
     const ack = (toolResult.action === "save" && ackScope)
-      ? await awaitUiAck(ackScope, "screen", { timeoutMs: 4500, match: (a: any) => a.after === "form_action" || a.detail?.after === "form_action" })
+      ? await awaitUiAck(ackScope, "screen", { timeoutMs: 6500, match: (a: any) => a.after === "form_action" || a.detail?.after === "form_action" })
       : null;
     const saveCheck = (ack?.screen as any)?.saveCheck;
+    if (toolResult._turn && saveCheck && saveCheck.saved === false) {
+      toolResult._turn.submittedThisTurn = false;
+    }
     toolResult = {
       triggered: true,
       action: toolResult.action,
