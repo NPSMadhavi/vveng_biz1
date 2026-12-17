@@ -1,0 +1,3 @@
+name,sampleCount,okCount,failCount,timeoutCount,errorRate,minMs,medianMs,meanMs,p90Ms,p95Ms,p99Ms,maxMs,stdDevMs,avgPromptTokens,avgCompletionTokens,throughputTokPerSec,toolCallCount,ttsRequestCount
+"concurrency_1",1,1,0,0,0,342.57,342.57,342.57,342.57,342.57,,342.57,0,70,16,46.71,0,0
+"concurrency_2",2,2,0,0,0,311.89,311.89,424.98,311.89,311.89,,538.06,113.09,70,16,37.65,0,0

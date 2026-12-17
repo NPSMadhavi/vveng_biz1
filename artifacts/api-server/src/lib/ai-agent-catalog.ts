@@ -13,7 +13,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "purchase_quotations", "credit_notes", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
             description: "Entity to count.",
           },
           filters: {
@@ -74,7 +74,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "purchase_quotations", "credit_notes", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
           },
           filters: { type: "object", description: "Optional filters: { status?: string, overdue?: boolean, period?: string, by?: 'sales', amountBelow?: number, amountAbove?: number, minAmount?: number, maxAmount?: number }. Amount = document total (invoices, quotations, orders), asset cost, payroll gross pay; e.g. assets with cost below 500 → { amountBelow: 500 }." },
           sort: { type: "string", enum: ["recent", "amount", "sales"] },
@@ -94,7 +94,7 @@ export const AGENT_TOOLS = [
         properties: {
           entity: {
             type: "string",
-            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
+            enum: ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "purchase_quotations", "credit_notes", "delivery_orders", "projects", "assets", "licenses", "stock_items", "payroll_records", "employers"],
           },
           idOrName: { type: "string", description: "Record ID, number, or name." },
         },
@@ -115,7 +115,7 @@ export const AGENT_TOOLS = [
             type: "string",
             enum: [
               "employees", "customers", "vendors", "sales_persons", "address_book",
-              "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders",
+              "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "purchase_quotations", "credit_notes", "delivery_orders",
               "projects", "assets", "licenses", "stock_items", "payroll_records", "employers",
             ],
           },
@@ -136,8 +136,8 @@ export const AGENT_TOOLS = [
             type: "string",
             enum: [
               "employees", "payroll", "customers", "vendors", "sales_persons", "address_book",
-              "invoices", "quotations", "sales_orders", "purchase_orders", "delivery_orders", "stock_items",
-              "assets", "employers",
+              "invoices", "quotations", "sales_orders", "purchase_orders", "vendor_invoices", "purchase_quotations", "credit_notes", "delivery_orders", "stock_items",
+              "projects", "assets", "employers",
             ],
           },
           id: { type: "integer", description: "Numeric record id from search/getRecord/focusRecord." },
@@ -514,6 +514,7 @@ export const AGENT_TOOLS = [
             type: "string",
             description: "Visible control text, e.g. 'Browse Folder', 'Create Backup Now', 'Create & Download Backup', 'Save', 'New Invoice'",
           },
+          row: { type: "string", description: "When the control is in a table row (Payslip, Edit, View in every row): text that picks the row, such as the employee's name or the document number ('Maya QA Employee', 'PQ5'). The click stays inside that row." },
           summary: { type: "string", description: "Optional one-line summary, e.g. 'Clicking Browse Folder'" },
         },
         required: ["label"],
@@ -529,6 +530,7 @@ export const AGENT_TOOLS = [
         type: "object",
         properties: {
           name: { type: "string", description: "Visible control name" },
+          row: { type: "string", description: "For a control in a table row: text that picks the row (a name or document number)." },
           summary: { type: "string", description: "Short confirmation summary" },
         },
         required: ["name"],

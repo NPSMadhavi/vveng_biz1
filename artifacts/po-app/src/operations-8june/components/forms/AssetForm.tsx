@@ -1574,6 +1574,8 @@ export default function AssetForm({ assetId, initialAsset, onSuccess, formId, hi
                               </span>
                               <Input
                                 className={cn(formControlClass, "pl-9")}
+                                name={field.name}
+                                aria-label="Purchase Cost"
                                 inputMode="decimal"
                                 placeholder="0.00"
                                 value={field.value ?? ""}

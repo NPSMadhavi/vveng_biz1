@@ -12,6 +12,7 @@ import { hideAppPaths, pageNameLookup } from "../lib/ai-agent-hide-paths.js";
 import { NO_FIELDS_ERROR, normalizeFillFields } from "../lib/ai-agent-fill-args.js";
 import { showForTool, type ShowTarget } from "../lib/ai-agent-show.js";
 import {
+  DATA_ENTITIES,
   executeCountRecords,
   executeQueryMetric,
   executeListRecords,
@@ -40,6 +41,7 @@ import {
 import { prepareSpeechChunks } from "../lib/ai-agent-speech-normalize.js";
 import {
   openRecordPath,
+  scopeEntityToCurrentPath,
 } from "../lib/ai-agent-entity-registry.js";
 import { canAccessEntity, loadCompanyTxnMode } from "../lib/ai-agent-access.js";
 import { customerReceivablesForName } from "../lib/ai-agent-customer-ar.js";
@@ -90,7 +92,7 @@ import { listConversation, saveConversationMessages } from "../lib/ai-agent-conv
 import { VedaOrchestrator } from "../lib/ai-agent-orchestrator.js";
 import { recordUiAck, awaitUiAck, latestUiAck } from "../lib/ai-agent-ui-ack.js";
 import { normalizeDateArgs } from "../lib/ai-agent-date-args.js";
-import { asksToSaveNow, hasSaveAccess, shouldSaveInsteadOfAsking, saveNowMessage, setSaveAccess, turnPreApproval } from "../lib/ai-agent-save-access.js";
+import { asksToSaveNow, hasSaveAccess, rememberSaveAccess, restoreSaveAccess, shouldSaveInsteadOfAsking, saveNowMessage, setSaveAccess, turnPreApproval } from "../lib/ai-agent-save-access.js";
 import { interruptedContextLine } from "../lib/ai-agent-interrupt.js";
 import { sanitizeScrollDetail, scrollTargetFor } from "../lib/ai-agent-scroll-target.js";
 import { saveStopReason, stopReasonFor, type StepResult } from "../lib/ai-agent-stop-reason.js";
@@ -183,6 +185,8 @@ async function executeTool(
     /** The app's own page list and routes, sent by the browser this turn. */
     pages?: ClientPage[];
     routes?: ClientRoute[];
+    /** "label|row" of clicks the browser could not do this turn: the same click is not sent again. */
+    failedClicks?: Set<string>;
   },
 ): Promise<any> {
   const denied = authorizeTool(auth, name, args || {}, currentPath);
@@ -839,7 +843,7 @@ async function executeTool(
     }
 
     case "openRecord": {
-      const rawEntity = String(args.entity || "employees").trim();
+      const rawEntity = scopeEntityToCurrentPath(String(args.entity || "employees").trim(), currentPath);
       const id = Number(args.id);
       const mode = String(args.mode || "view");
       if (!Number.isInteger(id) || id <= 0) return { error: "Valid numeric record id is required." };
@@ -848,13 +852,32 @@ async function executeTool(
       if (!access.allowed) {
         return { error: access.error, denied: true, reason: access.reason, txnMode };
       }
-      const entity = access.entity.key;
+      const entity = mode === "payslip" && access.entity.key === "employees" ? "payroll" : access.entity.key;
+      // Verify the record exists to avoid wrong-id / wrong-entity opens (e.g. 404s).
+      try {
+        const cfg = DATA_ENTITIES[entity] || (entity === "payroll" ? DATA_ENTITIES["employees"] : null);
+        const table = cfg?.table;
+        if (table) {
+          const exists = await pool.query(
+            `SELECT id FROM ${table} WHERE id = $1 AND company_id = $2${cfg?.softDelete ? " AND COALESCE(is_deleted, 0) = 0" : ""} LIMIT 1`,
+            [id, companyId],
+          );
+          if (!exists.rows[0]) {
+            return { error: `No ${entity} record found with id ${id} for this company. Use searchRecords/getRecord for entity "${entity}" to get the correct id, then retry.` , notFound: true, entity, id };
+          }
+        }
+      } catch {
+        // If verification fails (unknown table etc.), fall through to navigation attempt.
+      }
       const path = openRecordPath(entity, id, txnMode, mode === "edit" ? "edit" : "view");
       return { _openRecord: true, entity, id, mode, name: String(args.name || ""), path, txnMode };
     }
 
     case "searchRecords": {
-      return await executeSearchRecords(String(args.query || ""), args.entity, companyId, auth);
+      const scopedEntity = args.entity
+        ? scopeEntityToCurrentPath(String(args.entity), currentPath)
+        : scopeEntityToCurrentPath("", currentPath) || undefined;
+      return await executeSearchRecords(String(args.query || ""), scopedEntity, companyId, auth);
     }
 
     case "getFinancialStats": {
@@ -890,6 +913,21 @@ async function executeTool(
         fields.name = String(fields.employeeName);
         delete fields.employeeName;
       }
+      // Common field aliases from natural language.
+      if (fields.notes && !fields.termsAndConditions) fields.termsAndConditions = String(fields.notes);
+      if (fields.termsAndConditions && !fields.notes) fields.notes = String(fields.termsAndConditions);
+      if (fields.additionalInformation && !fields.notes) {
+        fields.notes = String(fields.additionalInformation);
+        fields.termsAndConditions = String(fields.additionalInformation);
+        delete fields.additionalInformation;
+      }
+      if (fields.additional_information && !fields.notes) {
+        fields.notes = String(fields.additional_information);
+        fields.termsAndConditions = String(fields.additional_information);
+        delete fields.additional_information;
+      }
+      if (fields.cost !== undefined && fields.purchaseValue === undefined) fields.purchaseValue = fields.cost;
+      if (fields.purchaseValue !== undefined && fields.cost === undefined) fields.cost = fields.purchaseValue;
       return { _fillForm: true, fields, summary: args.summary };
     }
 
@@ -975,7 +1013,18 @@ async function executeTool(
         return executeTool("pageAction", { action: pageKind.action, ...(pageKind.format ? { format: pageKind.format } : {}), summary: args.summary }, companyId, userId, auth, currentPath, turn);
       }
       if (opensFileWindow(label)) noteFileWindow(brainOwner(companyId, userId));
-      return { _uiClick: true, label, summary: args.summary || `Clicking ${label}` };
+      // "Payslip" / "Edit" in a table: the row it belongs to (an employee name, a document number).
+      const row = String(args.row || "").trim();
+      // A click the browser could not do is not tried again unchanged (the Warehouses "Edit" loop).
+      // Pressing the same button again after it worked ("Add Row" for a second line) is allowed.
+      if (turn?.failedClicks?.has(clickKey(label, row))) {
+        return {
+          ok: false,
+          error: "click_already_failed",
+          note: "This click already failed in this turn. Read the screen with getScreenState and pick a control (and row) that is there, or tell the user what is missing.",
+        };
+      }
+      return { _uiClick: true, label, ...(row ? { row } : {}), summary: args.summary || `Clicking ${label}` };
     }
 
     case "updateDocumentFields": {
@@ -1153,6 +1202,15 @@ async function executeTool(
           newForms: pages.filter((p) => p.newPath).map((p) => ({ page: p.label, path: p.newPath })),
         };
       }
+      // That New form is the one on screen: opening it again would clear what was filled in
+      // (sales order of 2026-12-16: "save it now" reopened the form three times).
+      if (sameAddress(hit.newPath, String(currentPath || ""))) {
+        return {
+          ok: false,
+          error: "form_already_open",
+          note: "This New form is already open on screen with what was filled in. Do not open it again: fill what is missing, or save it with submitCurrentForm.",
+        };
+      }
       const denied = authorizeTool(auth, "navigateTo", { path: hit.newPath.split("?")[0] });
       if (denied) return denied;
       return { _openForm: true, entity: hit.label, path: hit.newPath, label: `New ${hit.label}` };
@@ -1206,7 +1264,7 @@ async function executeTool(
 
     case "navigateTo": {
       // The path the model chose from the App pages list. Checked against the app's own router and
-      // the user's sidebar (sent by the browser this turn); nothing here maps words or aliases to pages.
+      // the user's sidebar (sent by the browser this turn).
       const pages = turn?.pages || [];
       const routes = turn?.routes || [];
       let navPath = String(args.path || "").trim();
@@ -1218,10 +1276,41 @@ async function executeTool(
         return bare === base || bare.startsWith(`${base}/`) || (p.newPath && bare === p.newPath.split("?")[0]);
       });
       if (!navPath || (!route && routes.length) || !shown) {
+        // Fallback: resolve by page label / path hint (e.g. "payroll", "stock items").
+        const hint = String(args.path || args.reason || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const hintTokens = hint.split(/\s+/).filter(Boolean);
+        const scorePage = (p: { path: string; label?: string; group?: string; newPath?: string }) => {
+          const hay = `${p.label || ""} ${p.path} ${p.group || ""}`.toLowerCase();
+          let score = 0;
+          for (const t of hintTokens) {
+            if (!t) continue;
+            if (hay.includes(t)) score += 2;
+            else if (t.endsWith("s") && hay.includes(t.slice(0, -1))) score += 1;
+            else if (hay.includes(t + "s")) score += 1;
+          }
+          // Prefer exact-ish label match
+          const labelNorm = String(p.label || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+          if (labelNorm && (labelNorm === hint || hint === labelNorm.replace(/s$/, "") || labelNorm.replace(/s$/, "") === hint)) score += 10;
+          if (bare !== "/" && p.path.toLowerCase().includes(bare.toLowerCase())) score += 5;
+          return score;
+        };
+        let best: { path: string; label?: string; score: number } | null = null;
+        for (const p of pages) {
+          const s = scorePage(p);
+          if (s > 0 && (!best || s > best.score)) best = { path: p.path, label: p.label, score: s };
+        }
+        if (best && best.score >= 2) {
+          const resolvedPath = best.path;
+          const allowed = matchAppRoute(resolvedPath, routes, pages) || !routes.length;
+          if (allowed) {
+            return { _navigate: true, key: null, path: resolvedPath, prefill: args.prefill || null, reason: args.reason || best.label || "" , resolvedFrom: String(args.path || "") };
+          }
+        }
         return {
           ok: false,
           error: "unknown_page",
           note: "No such page for this user. Choose a path from the App pages list in your context (or a record page under one of them); if none fits, tell the user.",
+          availablePages: pages.slice(0, 30).map((p) => ({ path: p.path, label: p.label, group: p.group })),
         };
       }
       return { _navigate: true, key: null, path: navPath, prefill: args.prefill || null, reason: args.reason || "" };
@@ -2004,13 +2093,28 @@ function parseGatewayAssistantReply(text: string): { toolCalls: GatewayToolCall[
   return { toolCalls: [], spoken: cleaned };
 }
 
+/** Key of one click: the control and the row it was asked in. */
+function clickKey(label: string, row: string): string {
+  return `${label.trim().toLowerCase()}|${row.trim().toLowerCase()}`;
+}
+
+/** Same page address, ignoring a trailing slash and the order of its options. */
+function sameAddress(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const [path, query = ""] = String(p || "").split("?");
+    const opts = query.split("&").filter(Boolean).sort().join("&");
+    return `${(path || "/").replace(/\/+$/, "") || "/"}?${opts}`;
+  };
+  return Boolean(a && b) && norm(a) === norm(b);
+}
+
 async function emitExecutedTool(
   res: any,
   tc: GatewayToolCall,
   toolResult: any,
   chatMessages: any[],
   ackScope?: { companyId?: number | string; userId?: number | string; sessionId?: string },
-  opts?: { verifyScreen?: boolean },
+  opts?: { verifyScreen?: boolean; failedClicks?: Set<string> },
 ): Promise<void> {
   // Agent brain: after a UI action, look at what the screen really shows before reporting it done.
   const uiStart = Date.now();
@@ -2142,18 +2246,31 @@ async function emitExecutedTool(
     res.write(`data: ${JSON.stringify({
       type: "ui_click",
       label: toolResult.label,
+      ...(toolResult.row ? { row: toolResult.row } : {}),
       summary: toolResult.summary,
     })}\n\n`);
     const ack = ackScope
       ? await awaitUiAck(ackScope, "ui_click", { match: (a) => a.label === toolResult.label || !toolResult.label })
       : null;
-    toolResult = {
-      triggered: true,
-      clicked: toolResult.label,
-      summary: toolResult.summary,
-      acked: ack ? ack.ok : false,
-      message: ack?.ok ? `Clicked ${toolResult.label}` : `Click directive sent for ${toolResult.label}; waiting for client ACK`,
-    };
+    if (ack && !ack.ok) {
+      opts?.failedClicks?.add(clickKey(String(toolResult.label || ""), String(toolResult.row || "")));
+      toolResult = {
+        ok: false,
+        clicked: false,
+        label: toolResult.label,
+        ...(toolResult.row ? { row: toolResult.row } : {}),
+        error: String((ack.detail as any)?.note || `Control "${toolResult.label}" not found or could not be clicked. Do not repeat the same click.`),
+      };
+    } else {
+      toolResult = {
+        triggered: true,
+        clicked: toolResult.label,
+        ...(toolResult.row ? { row: toolResult.row } : {}),
+        summary: toolResult.summary,
+        acked: ack ? ack.ok : false,
+        message: ack?.ok ? `Clicked ${toolResult.label}` : `Click directive sent for ${toolResult.label}; waiting for client ACK`,
+      };
+    }
   }
 
   if (toolResult && toolResult._pageAction) {
@@ -2351,6 +2468,8 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   if (!companyId) { res.status(400).json({ error: "No company selected." }); return; }
 
   const userId = req.session.userId!;
+  // "Saving without asking" survives a server restart: it is kept in the login session too.
+  restoreSaveAccess(brainOwner(companyId, userId), req.session.vedaSaveAccessUntil);
   const auth = await loadAgentAuthContext(req, companyId);
   const allowedTools = filterTools(AGENT_TOOLS, auth);
   const viewer = {...auth, isAdmin:!!req.session.isAdmin};
@@ -2409,6 +2528,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   const emitDoneOnce = () => {
     if (_doneSent) return;
     _doneSent = true;
+    rememberSaveAccess(req.session, brainOwner(companyId, userId));
     res.write(`data: ${JSON.stringify({ type: "done", turnId })}\n\n`);
   };
   const normQuestion = question.toLowerCase().replace(/\s+/g, " ").trim();
@@ -2539,7 +2659,15 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   );
   // The user's latest words, for tools that must only do what was asked now (pageAction).
   const userTexts = (messages as any[]).filter((m) => m?.role === "user").slice(-6).map((m) => String(m?.content ?? ""));
-  const turnCtx = { screenState, settledScreenState, userText: () => String(latestUserText || ""), userTexts: () => userTexts, pages: pageCatalog, routes: appRoutes };
+  const turnCtx = {
+    screenState,
+    settledScreenState,
+    userText: () => String(latestUserText || ""),
+    userTexts: () => userTexts,
+    pages: pageCatalog,
+    routes: appRoutes,
+    failedClicks: new Set<string>(),
+  };
   const runTool = async (name: string, args: any) =>
     orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx));
 
@@ -2808,7 +2936,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               // Streams UI actions (open record, navigate, fill form) and records the model-facing result.
               // The browser files its screen reports under its own session id (not the engine's).
               await emitExecutedTool(res, tc, toolResult, chatMessages,
-                { companyId, userId, sessionId: String(agentSessionId || "") }, { verifyScreen: true });
+                { companyId, userId, sessionId: String(agentSessionId || "") }, { verifyScreen: true, failedClicks: turnCtx.failedClicks });
               const sent = chatMessages[chatMessages.length - 1];
               let content: unknown = sent?.role === "tool" ? sent.content : toolResult;
               if (typeof content === "string") { try { content = JSON.parse(content); } catch { /* keep text */ } }
@@ -3246,7 +3374,9 @@ router.post("/agent/ui-ack", async (req: any, res: any): Promise<void> => {
     fields: Array.isArray(body.fields) ? body.fields.map(String) : undefined,
     screen: body.action === "screen" ? sanitizeScreen(body.screen) : undefined,
     detail: body.action === "page_action" ? sanitizePageActionDetail(body.detail)
-      : body.action === "scroll_page" ? sanitizeScrollDetail(body.detail) : undefined,
+      : body.action === "scroll_page" ? sanitizeScrollDetail(body.detail)
+      // Why a click failed ("Payslip is in 3 rows; rows shown: …"), so the model can name the row.
+      : body.action === "ui_click" && body.detail?.note ? { note: String(body.detail.note).slice(0, 600) } : undefined,
     // Server time: the browser's clock may differ from this server's.
     at: Date.now(),
     sessionId: String(body.sessionId || body.agentSessionId || ""),
@@ -3259,11 +3389,15 @@ router.post("/agent/ui-ack", async (req: any, res: any): Promise<void> => {
 // The panel's "Saving without asking" badge: read it, or turn it off ("Ask again").
 router.get("/agent/save-access", (req: any, res: any): void => {
   if (!requireAuth(req, res) || !requireCompany(req, res)) return;
-  res.json({ saveWithoutAsking: hasSaveAccess(brainOwner(req.session.companyId, req.session.userId)) });
+  const owner = brainOwner(req.session.companyId, req.session.userId);
+  restoreSaveAccess(owner, req.session.vedaSaveAccessUntil);
+  res.json({ saveWithoutAsking: hasSaveAccess(owner) });
 });
 router.post("/agent/save-access", (req: any, res: any): void => {
   if (!requireAuth(req, res) || !requireCompany(req, res)) return;
-  const grant = setSaveAccess(brainOwner(req.session.companyId, req.session.userId), req.body?.allow === true);
+  const owner = brainOwner(req.session.companyId, req.session.userId);
+  const grant = setSaveAccess(owner, req.body?.allow === true);
+  rememberSaveAccess(req.session, owner);
   res.json({ saveWithoutAsking: grant.allow });
 });
 

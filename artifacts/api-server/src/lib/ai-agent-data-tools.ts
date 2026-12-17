@@ -56,17 +56,14 @@ export const DATA_ENTITIES: Record<string, DataEntityConfig> = {
   sales_orders: fromRegistry("sales_orders")!,
   purchase_orders: fromRegistry("purchase_orders")!,
   vendor_invoices: fromRegistry("vendor_invoices")!,
+  purchase_quotations: fromRegistry("purchase_quotations")!,
+  credit_notes: fromRegistry("credit_notes")!,
+  payroll: fromRegistry("payroll")!,
   delivery_orders: fromRegistry("delivery_orders")!,
   stock_items: fromRegistry("stock_items")!,
   employers: fromRegistry("employers")!,
-  projects: {
-    table: "projects",
-    module: "projects",
-    label: "projects",
-    singular: "project",
-    nameCol: "name",
-    statusCol: "status",
-  },
+  // Projects in the sidebar are the organizations on Projects > Organizations & Sites.
+  projects: fromRegistry("projects")!,
   assets: {
     table: "assets",
     module: "assets",
@@ -156,8 +153,8 @@ function normalizeEntityKey(raw: string): string {
     project: "projects",
     asset: "assets",
     license: "licenses", licence: "licenses", licences: "licenses",
-    payroll: "payroll_records", payrolls: "payroll_records", payroll_record: "payroll_records",
-    payslip: "payroll_records", payslips: "payroll_records",
+    payroll_record: "payroll_records",
+    payslip: "payroll", payslips: "payroll",
   };
   return aliases[k] || k;
 }
@@ -552,7 +549,7 @@ export async function executeSearchRecords(
   const { txnMode } = await loadCompanyTxnMode(companyId);
   const targets = rawEntity
     ? [normalizeEntityKey(rawEntity)]
-    : ["employees", "customers", "vendors", "sales_persons", "address_book", "invoices", "stock_items"];
+    : Object.keys(DATA_ENTITIES);
 
   const results: Record<string, any[]> = {};
   const allMatches: any[] = [];

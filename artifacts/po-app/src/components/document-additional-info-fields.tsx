@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type * as React from "react";
 import { Control } from "react-hook-form";
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,7 +16,8 @@ export function AdditionalInfoTextarea({
   onChange,
   placeholder = "",
   className,
-}: {
+  ...props
+}: Omit<React.ComponentProps<"textarea">, "value" | "onChange"> & {
   value?: string | null;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -32,7 +34,10 @@ export function AdditionalInfoTextarea({
 
   return (
     <Textarea
+      {...props}
       ref={ref}
+      name="termsAndConditions"
+      aria-label="Additional Information"
       value={value ?? ""}
       onChange={(e) => {
         onChange(e.target.value);
@@ -40,7 +45,7 @@ export function AdditionalInfoTextarea({
         el.style.height = "auto";
         el.style.height = `${Math.max(44, el.scrollHeight)}px`;
       }}
-      placeholder={placeholder}
+      placeholder={placeholder || "Additional Information / Terms & Conditions"}
       rows={1}
       className={["min-h-[44px] resize-none overflow-hidden", className].filter(Boolean).join(" ")}
     />
@@ -92,6 +97,7 @@ export function DocumentAdditionalInfoFields({
     <div className="grid grid-cols-1 gap-4 items-stretch">
       <FormField control={control} name="termsAndConditions" render={({ field }) => (
         <FormItem className="flex flex-col">
+          <FormLabel className="sr-only">Additional Information</FormLabel>
           <FormControl>
             <AdditionalInfoTextarea value={field.value} onChange={field.onChange} />
           </FormControl>

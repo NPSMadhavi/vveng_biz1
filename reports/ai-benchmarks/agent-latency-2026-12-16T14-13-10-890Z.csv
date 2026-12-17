@@ -1,0 +1,3 @@
+name,sampleCount,okCount,failCount,timeoutCount,errorRate,minMs,medianMs,meanMs,p90Ms,p95Ms,p99Ms,maxMs,stdDevMs,avgPromptTokens,avgCompletionTokens,throughputTokPerSec,toolCallCount,ttsRequestCount
+"gateway_simple_chat_think_false_ctx_32768",10,10,0,0,0,389.43,656.55,654.18,756.26,756.26,,834.91,108.89,69,46,69.55,0,0
+"gateway_completeness_think_false_ctx_32768",10,10,0,0,0,303.46,373,397.89,486.63,486.63,,489.74,60.07,96,16,40.21,0,0

@@ -8,8 +8,11 @@ import {
   openRecordPath,
   resolveEntityRoutes,
   resolveTransactionMode,
+  rewritePathForMode,
+  scopeEntityToCurrentPath,
   SHELL_VISIBILITY,
 } from "../ai-agent-entity-registry.ts";
+import { DATA_ENTITIES } from "../ai-agent-data-tools.ts";
 import { getProductTxnMode } from "../product-txn-mode.ts";
 
 // The routing rules, tested with every area switched on; which areas a product shows is its own setting.
@@ -70,5 +73,66 @@ describe("aliases", () => {
     ]) {
       assert.ok(keys.includes(k), k);
     }
+  });
+
+  it("scopes vendor_invoices, purchase_quotations, and credit_notes to active module context", () => {
+    assert.equal(
+      openRecordPath("vendor_invoices", 2, "manpower", "edit"),
+      "/manpower/suppliers/vendor-invoices/2/edit",
+    );
+    assert.equal(
+      rewritePathForMode("/vendor-invoices/2/edit", "manpower"),
+      "/manpower/suppliers/vendor-invoices/2/edit",
+    );
+    assert.equal(
+      scopeEntityToCurrentPath("invoices", "/manpower/suppliers/vendor-invoices"),
+      "vendor_invoices",
+    );
+
+    assert.equal(
+      openRecordPath("purchase_quotations", 5, "manpower", "view"),
+      "/manpower/suppliers/quotations/5",
+    );
+    assert.equal(
+      rewritePathForMode("/purchase-quotations/5", "manpower"),
+      "/manpower/suppliers/quotations/5",
+    );
+    assert.equal(
+      scopeEntityToCurrentPath("quotations", "/manpower/suppliers/quotations"),
+      "purchase_quotations",
+    );
+
+    assert.equal(
+      openRecordPath("credit_notes", 1, "manpower", "edit"),
+      "/manpower/customers/credit-notes/1/edit",
+    );
+    assert.equal(
+      rewritePathForMode("/credit-notes/1/edit", "manpower"),
+      "/manpower/customers/credit-notes/1/edit",
+    );
+    assert.equal(
+      scopeEntityToCurrentPath("invoices", "/manpower/customers/credit-notes"),
+      "credit_notes",
+    );
+  });
+
+  it("registers projects as a searchable and navigable entity", () => {
+    const entity = getEntity("projects");
+    assert.ok(entity);
+    assert.equal(normalizeEntityKey("project"), "projects");
+    assert.equal(
+      openRecordPath("projects", 10, "manpower", "edit"),
+      "/projects/organizations-sites?vedaOrg=10",
+    );
+    assert.equal(canNavigateEntity(entity, () => true, "manpower", ALL_AREAS_ON).allowed, true);
+  });
+
+  it("targets employee records for payroll entity lookup and routes to /payroll", () => {
+    const entity = getEntity("payroll");
+    assert.ok(entity);
+    assert.equal(openRecordPath("payroll", 38, "manpower", "edit"), "/payroll");
+    assert.equal(DATA_ENTITIES.payroll?.table, "employees");
+    assert.ok(DATA_ENTITIES.purchase_quotations);
+    assert.ok(DATA_ENTITIES.credit_notes);
   });
 });

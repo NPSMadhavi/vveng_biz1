@@ -280,12 +280,61 @@ function dispatchRealClick(el: HTMLElement): void {
   el.click();
 }
 
+/** Words of a text, lower case, for comparing a row with what was asked ("PQ5", "Maya QA Employee"). */
+function rowWords(text: string): string[] {
+  return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean);
+}
+
+const ROW_SELECTOR = 'tr, [role="row"]';
+
+/** Table rows on screen (in the open dialog when there is one), not the header row. */
+function visibleRows(): HTMLElement[] {
+  const root = findOpenDialogRoot() ?? document.querySelector<HTMLElement>("main") ?? document.body;
+  return Array.from(root.querySelectorAll<HTMLElement>(ROW_SELECTOR))
+    .filter((r) => isVisible(r) && !r.closest("thead") && !r.querySelector("th") && !r.closest("[data-veda-panel='true']"));
+}
+
+/**
+ * The table row that holds every word of `rowText` (a name, a document number). The row with the
+ * fewest other words wins, so "PQ5" picks the PQ5 row and not a row that only mentions it.
+ */
+export function findRow(rowText: string): HTMLElement | null {
+  const want = rowWords(rowText);
+  if (!want.length) return null;
+  const hits = visibleRows()
+    .map((r) => ({ r, words: rowWords(r.innerText || r.textContent || "") }))
+    .filter((x) => want.every((w) => x.words.includes(w)))
+    .sort((a, b) => a.words.length - b.words.length);
+  return hits[0]?.r ?? null;
+}
+
+/** First cell text of a few rows, to tell the model which rows there are. */
+function rowNames(limit = 8): string[] {
+  return visibleRows().slice(0, limit).map((r) => {
+    const cell = r.querySelector<HTMLElement>("td, [role='cell'], [role='gridcell']");
+    return String((cell?.innerText || r.innerText || "").split("\n")[0]).trim();
+  }).filter(Boolean);
+}
+
 export function clickControl(
   nameOrControl: string | ScannedControl,
-  opts?: { confirmed?: boolean },
+  opts?: { confirmed?: boolean; row?: string },
 ): ClickControlResult {
   let control: ScannedControl | null = null;
-  if (typeof nameOrControl === "string") {
+  const rowText = String(opts?.row || "").trim();
+  if (typeof nameOrControl === "string" && rowText) {
+    const row = findRow(rowText);
+    if (!row) {
+      const names = rowNames();
+      return { ok: false, message: `No row with "${rowText}" is on this screen.${names.length ? ` Rows shown: ${names.join(", ")}.` : ""}` };
+    }
+    const m = matchControl(nameOrControl, row);
+    if (m.status !== "matched") {
+      const inRow = scanControls(row).map((c) => c.name).slice(0, 8);
+      return { ok: false, message: `"${nameOrControl}" is not in the row "${rowText}".${inRow.length ? ` That row has: ${inRow.join(", ")}.` : ""}` };
+    }
+    control = m.control;
+  } else if (typeof nameOrControl === "string") {
     const m = matchControl(nameOrControl);
     if (m.status === "ambiguous") {
       return {
@@ -297,6 +346,18 @@ export function clickControl(
       return { ok: false, message: `I could not find "${nameOrControl}" on this screen.` };
     }
     control = m.control;
+    // The same button in several rows (Payslip, Edit): clicking the first would act on the wrong
+    // record (payroll of 2026-12-16 opened Amirti Tanuja's payslip for Maya QA Employee).
+    const sameName = normalizeControlText(control.name);
+    const rowsWithIt = new Set(
+      scanControls()
+        .filter((c) => normalizeControlText(c.name) === sameName)
+        .map((c) => c.element.closest(ROW_SELECTOR))
+        .filter(Boolean),
+    );
+    if (rowsWithIt.size > 1) {
+      return { ok: false, message: `"${control.name}" is in ${rowsWithIt.size} rows. Say which row (row: the name or number shown in it). Rows shown: ${rowNames().join(", ")}.` };
+    }
   } else {
     control = nameOrControl;
   }

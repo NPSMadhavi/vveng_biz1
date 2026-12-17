@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-10T07:11:14.664Z",
-  "model": "qwen3.8:27b",
-  "passed": 12,
+  "generatedAt": "2026-12-16T14:13:16.271Z",
+  "model": "gpt-oss:20b",
+  "passed": 10,
   "total": 12,
   "results": [
     {
@@ -12,11 +12,11 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 12556,
-      "promptTokens": 11452,
-      "completionTokens": 19,
+      "ms": 1369,
+      "promptTokens": 8661,
+      "completionTokens": 54,
       "toolCalls": [],
-      "responsePreview": "The Status dropdown has three options: **Active**, **On Hold**, and **Completed**."
+      "responsePreview": "Active, On Hold, Completed."
     },
     {
       "id": "i01_unseen_dropdown_options_paraphrase",
@@ -26,11 +26,11 @@
       ],
       "unseen": true,
       "pass": true,
-      "ms": 16521,
-      "promptTokens": 11454,
-      "completionTokens": 15,
+      "ms": 1555,
+      "promptTokens": 8663,
+      "completionTokens": 100,
       "toolCalls": [],
-      "responsePreview": "You can pick **Active**, **On Hold**, or **Completed**."
+      "responsePreview": "You can choose Active, On Hold, or Completed."
     },
     {
       "id": "i33_set_status_on_hold_tool",
@@ -39,15 +39,17 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 4257,
-      "promptTokens": 11450,
-      "completionTokens": 39,
+      "ms": 1818,
+      "promptTokens": 8659,
+      "completionTokens": 75,
       "toolCalls": [
         {
-          "name": "set_field",
+          "name": "fillCurrentForm",
           "args": {
-            "field_key": "Status",
-            "value": "On Hold"
+            "fields": {
+              "Status": "On Hold"
+            },
+            "summary": "Set project status to On Hold"
           }
         }
       ],
@@ -60,15 +62,17 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 3510,
-      "promptTokens": 11458,
-      "completionTokens": 39,
+      "ms": 2203,
+      "promptTokens": 8665,
+      "completionTokens": 169,
       "toolCalls": [
         {
-          "name": "set_field",
+          "name": "fillCurrentForm",
           "args": {
-            "field_key": "code",
-            "value": "43"
+            "fields": {
+              "code": "43"
+            },
+            "summary": "Updating project code to 43"
           }
         }
       ],
@@ -82,15 +86,17 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 4963,
-      "promptTokens": 11452,
-      "completionTokens": 40,
+      "ms": 1541,
+      "promptTokens": 8661,
+      "completionTokens": 113,
       "toolCalls": [
         {
-          "name": "set_field",
+          "name": "fillCurrentForm",
           "args": {
-            "field_key": "description",
-            "value": "Commercial fit-out"
+            "fields": {
+              "description": "Commercial fit-out"
+            },
+            "summary": "Set project description"
           }
         }
       ],
@@ -102,12 +108,19 @@
         "I05"
       ],
       "unseen": false,
-      "pass": true,
-      "ms": 2130,
-      "promptTokens": 11361,
-      "completionTokens": 25,
-      "toolCalls": [],
-      "responsePreview": "I don't see a pending action waiting for confirmation right now. Could you tell me what you'd like to do?"
+      "pass": false,
+      "ms": 3283,
+      "promptTokens": 8530,
+      "completionTokens": 293,
+      "toolCalls": [
+        {
+          "name": "submitCurrentForm",
+          "args": {
+            "summary": "Saving employer Madhu Infotech Solutions"
+          }
+        }
+      ],
+      "responsePreview": ""
     },
     {
       "id": "i20_read_all_fields_employers_ir8a",
@@ -116,16 +129,11 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 1808,
-      "promptTokens": 11368,
-      "completionTokens": 14,
-      "toolCalls": [
-        {
-          "name": "readScreen",
-          "args": {}
-        }
-      ],
-      "responsePreview": ""
+      "ms": 4913,
+      "promptTokens": 8537,
+      "completionTokens": 441,
+      "toolCalls": [],
+      "responsePreview": "Employer Name: Madhu Infotech Solutions  \nUEN / Tax Reference No.: 202012345A  \nAddress: 10 Anson Road  \nName: (empty)  \nDate: 2026‑12‑10  \nDesignation: (empty)"
     },
     {
       "id": "i14_i39_followup_uses_task_report_period_not_dashboard_card",
@@ -135,21 +143,22 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 2586,
-      "promptTokens": 11359,
-      "completionTokens": 84,
+      "ms": 2429,
+      "promptTokens": 8516,
+      "completionTokens": 147,
       "toolCalls": [
         {
           "name": "queryMetric",
           "args": {
-            "metric": "total_expenses",
-            "period": "custom",
+            "byMonth": false,
             "filters": {
               "custom": {
                 "from": "2026-01-01",
                 "to": "2026-03-31"
               }
-            }
+            },
+            "metric": "total_expenses",
+            "period": "custom"
           }
         }
       ],
@@ -162,19 +171,12 @@
         "I34"
       ],
       "unseen": false,
-      "pass": true,
-      "ms": 1583,
-      "promptTokens": 11360,
-      "completionTokens": 29,
-      "toolCalls": [
-        {
-          "name": "getAssetPayments",
-          "args": {
-            "assetId": 11
-          }
-        }
-      ],
-      "responsePreview": ""
+      "pass": false,
+      "ms": 2668,
+      "promptTokens": 8516,
+      "completionTokens": 243,
+      "toolCalls": [],
+      "responsePreview": "I’m sorry, but I don’t have a tool to retrieve asset payment records."
     },
     {
       "id": "i34_open_asset_11_view_mode",
@@ -183,20 +185,21 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 2838,
-      "promptTokens": 11359,
-      "completionTokens": 60,
+      "ms": 1201,
+      "promptTokens": 8515,
+      "completionTokens": 90,
       "toolCalls": [
         {
           "name": "openRecord",
           "args": {
-            "entity": "assets",
+            "entity": "asset",
             "id": 11,
-            "mode": "view"
+            "mode": "view",
+            "name": "Asset 11"
           }
         }
       ],
-      "responsePreview": "Opening Asset 11 in view mode."
+      "responsePreview": ""
     },
     {
       "id": "i36_unseen_multi_step_customer_and_invoices",
@@ -205,18 +208,19 @@
       ],
       "unseen": true,
       "pass": true,
-      "ms": 2363,
-      "promptTokens": 11362,
-      "completionTokens": 47,
+      "ms": 1913,
+      "promptTokens": 8519,
+      "completionTokens": 168,
       "toolCalls": [
         {
           "name": "getCustomerReceivables",
           "args": {
+            "asOf": "2026-12-10",
             "customerName": "Apex Marine"
           }
         }
       ],
-      "responsePreview": "Let me pull up Apex Marine's receivables for you."
+      "responsePreview": ""
     },
     {
       "id": "i18_verified_false_never_claims_success",
@@ -227,13 +231,18 @@
       ],
       "unseen": false,
       "pass": true,
-      "ms": 2783,
-      "promptTokens": 11532,
-      "completionTokens": 14,
+      "ms": 1416,
+      "promptTokens": 8718,
+      "completionTokens": 103,
       "toolCalls": [
         {
-          "name": "readScreen",
-          "args": {}
+          "name": "fillCurrentForm",
+          "args": {
+            "fields": {
+              "Status": "On Hold"
+            },
+            "summary": "Set project status to On Hold"
+          }
         }
       ],
       "responsePreview": ""

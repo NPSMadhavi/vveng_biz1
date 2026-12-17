@@ -1,0 +1,11 @@
+name,sampleCount,okCount,failCount,timeoutCount,errorRate,minMs,medianMs,meanMs,p90Ms,p95Ms,p99Ms,maxMs,stdDevMs,avgPromptTokens,avgCompletionTokens,throughputTokPerSec,toolCallCount,ttsRequestCount
+"gateway_simple_chat_think_false_ctx_32768",10,10,0,0,0,453.3,511.9,838.07,703.71,703.71,,3615.94,928.7,69,48,57.27,0,0
+"gateway_completeness_think_false_ctx_32768",10,10,0,0,0,269.09,325.2,344.73,381.55,381.55,,498.68,61.09,96,16,46.41,0,0
+"voice_tts_synthesize",10,10,0,0,0,162.46,341.17,1657.27,4042.99,4042.99,,5420.6,1909.73,,,,0,10
+"voice_stt_transcribe",10,10,0,0,0,2302.58,4906.11,6939.33,10372.25,10372.25,,19035.07,4706.55,,,,0,0
+"voice_text_to_first_audio_prefetched",10,10,0,0,0,369.17,533.24,2215.21,6829.49,6829.49,,8007.27,2715.71,,,,0,20
+"tools_single_step_selection",10,10,0,0,0,899.22,2154.74,2664.55,3975.19,3975.19,,6019.66,1405.05,14675,147,55.17,10,0
+"tools_multi_turn_follow_up",6,6,0,0,0,1072.2,1199.54,1289.05,1305.05,1305.05,,1837.68,257.91,14734,55,42.54,6,0
+"intelligence_and_accuracy",8,8,0,0,0,1180.68,1618.08,1712.3,2177.44,2177.44,,2484.81,396.41,14686,108,62.78,7,0
+"concurrency_1",1,1,0,0,0,342.57,342.57,342.57,342.57,342.57,,342.57,0,70,16,46.71,0,0
+"concurrency_2",2,2,0,0,0,311.89,311.89,424.98,311.89,311.89,,538.06,113.09,70,16,37.65,0,0

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { AGENT_TOOLS } from "../../artifacts/api-server/src/lib/ai-agent-catalog.ts";
 
 export function redactSecrets(input) {
   let s = String(input ?? "");
@@ -99,24 +100,15 @@ export function computeStats(name, samples, failures = [], extras = {}) {
 }
 
 export function loadAgentToolsForBench() {
-  const agentSrc = fs.readFileSync(path.resolve(process.cwd(), "artifacts/api-server/src/routes/agent.ts"), "utf8");
-  const lines = agentSrc.split(/\r?\n/);
-  const navMatch = agentSrc.match(/const NAV_KEY_TO_PATH:[\s\S]*?=\s*\{([\s\S]*?)\};/);
-  const navKeys = navMatch ? [...navMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*:/gm)].map((m) => m[1]) : [];
-  const baseIdx = lines.findIndex((l) => l.startsWith("const BASE_AGENT_TOOLS = ["));
-  const endIdx = lines.findIndex((l, i) => i > baseIdx && l.startsWith("const AGENT_TOOLS = "));
-  const baseBlock = lines.slice(baseIdx, endIdx).join("\n").replace(/\]\s*as\s*const\s*;?/g, "];");
-  const NAV_KEY_TO_PATH = Object.fromEntries(navKeys.map((k) => [k, "/" + k]));
-  const BASE_AGENT_TOOLS = new Function("NAV_KEY_TO_PATH", "NAV_ROUTE_KEYS", `${baseBlock}\nreturn BASE_AGENT_TOOLS;`)(NAV_KEY_TO_PATH, navKeys);
   const HIDDEN = new Set([
-    "get_screen_state", "clickUiControl", "getFinancialStats", "getCompanySettings",
+    "get_screen_state", "getScreenState", "clickUiControl", "getFinancialStats", "getCompanySettings",
     "waitForPath", "assertVisible", "assertSelector",
     "searchCustomers", "searchVendors", "searchQuotations", "getQuotation", "searchStockItems", "getStockItem",
     "searchPurchaseOrders", "getPurchaseOrder", "searchInvoices", "getInvoice", "searchDeliveryOrders", "getDeliveryOrder",
     "searchVendorInvoices", "searchGRN", "searchEmployees", "getEmployee", "searchAssets", "getAsset", "searchProjects",
     "selectDropdownValue", "closePanel", "openDirectoryForm", "capturePageScreenshot",
   ]);
-  return { BASE_AGENT_TOOLS, HIDDEN };
+  return { BASE_AGENT_TOOLS: AGENT_TOOLS, HIDDEN };
 }
 
 export function writeBenchmarkReports(suiteName, cfg, meta, rows) {

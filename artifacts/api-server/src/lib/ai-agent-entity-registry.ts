@@ -14,6 +14,7 @@ export type EntitySidebarGroup =
   | "inventory"
   | "payroll"
   | "fixed_assets"
+  | "projects"
   | "other";
 
 export type EntityRegistryEntry = {
@@ -304,6 +305,78 @@ export const ENTITY_REGISTRY: Record<string, EntityRegistryEntry> = {
     sidebarGroup: "transactions",
     b1Read: true,
   },
+  purchase_quotations: {
+    key: "purchase_quotations",
+    label: "Purchase Quotations",
+    aliases: ["purchase quotation", "purchase quotations", "supplier quotation", "supplier quotations", "pq"],
+    module: "purchase_quotations",
+    routes: {
+      general: { list: "/purchase-quotations", new: "/purchase-quotations/new", edit: "/purchase-quotations/:id/edit", view: "/purchase-quotations/:id" },
+      manpower: {
+        list: "/manpower/suppliers/quotations",
+        new: "/manpower/suppliers/quotations/new",
+        edit: "/manpower/suppliers/quotations/:id/edit",
+        view: "/manpower/suppliers/quotations/:id",
+      },
+    },
+    viewAction: "route",
+    table: "purchase_quotations",
+    searchFields: ["pq_number", "vendor_name", "status"],
+    nameCol: "vendor_name",
+    numberCol: "pq_number",
+    amountCol: "total_amount",
+    statusCol: "status",
+    softDelete: true,
+    manpowerScoped: true,
+    defaultSort: { field: "pq_number", dir: "desc" },
+    sidebarGroup: "transactions",
+    b1Read: true,
+  },
+  credit_notes: {
+    key: "credit_notes",
+    label: "Credit Notes",
+    aliases: ["credit note", "credit notes", "cn"],
+    module: "credit_notes",
+    routes: {
+      general: { list: "/credit-notes", new: "/credit-notes/new", edit: "/credit-notes/:id/edit", view: "/credit-notes/:id" },
+      manpower: {
+        list: "/manpower/customers/credit-notes",
+        new: "/manpower/customers/credit-notes/new",
+        edit: "/manpower/customers/credit-notes/:id/edit",
+        view: "/manpower/customers/credit-notes/:id",
+      },
+    },
+    viewAction: "route",
+    table: "credit_notes",
+    searchFields: ["cn_number", "customer_name", "status"],
+    nameCol: "customer_name",
+    numberCol: "cn_number",
+    amountCol: "total_amount",
+    statusCol: "status",
+    softDelete: true,
+    manpowerScoped: true,
+    defaultSort: { field: "cn_number", dir: "desc" },
+    sidebarGroup: "transactions",
+    b1Read: true,
+  },
+  projects: {
+    key: "projects",
+    label: "Projects",
+    aliases: ["project", "projects", "organization", "organizations", "site", "sites"],
+    module: "projects",
+    // The sidebar's Projects page lists organizations; ?vedaOrg=<id> selects one (its details and sites
+    // are edited there), ?vedaNew=1 opens the New Organization dialog.
+    routes: { default: { list: "/projects/organizations-sites", new: "/projects/organizations-sites?vedaNew=1", edit: "/projects/organizations-sites?vedaOrg=:id", view: "/projects/organizations-sites?vedaOrg=:id" } },
+    viewAction: "route",
+    table: "asset_organizations",
+    searchFields: ["name", "code", "contact_name"],
+    numberCol: "code",
+    nameCol: "name",
+    softDelete: false,
+    defaultSort: { field: "name", dir: "asc" },
+    sidebarGroup: "projects",
+    b1Read: false,
+  },
   delivery_orders: {
     key: "delivery_orders",
     label: "Delivery Orders",
@@ -480,6 +553,9 @@ export function rewritePathForMode(path: string, mode: TxnMode): string {
     { entity: "quotations", generalPrefix: "/quotations" },
     { entity: "sales_orders", generalPrefix: "/sales-orders" },
     { entity: "purchase_orders", generalPrefix: "/purchase-orders" },
+    { entity: "vendor_invoices", generalPrefix: "/vendor-invoices" },
+    { entity: "purchase_quotations", generalPrefix: "/purchase-quotations" },
+    { entity: "credit_notes", generalPrefix: "/credit-notes" },
     { entity: "delivery_orders", generalPrefix: "/delivery-orders" },
   ];
 
@@ -534,4 +610,24 @@ export function openRecordPath(
     return fillRouteId(routes.edit || "/stock/:id/edit", id);
   }
   return fillRouteId(pattern, id) || routes.list;
+}
+
+/**
+ * Scope an entity key to the active module route when the caller is already on a supplier/credit-note page
+ * and passed an ambiguous customer/generic entity key (e.g. "invoices" on /vendor-invoices).
+ */
+export function scopeEntityToCurrentPath(rawEntity: string, currentPath?: string): string {
+  const norm = normalizeEntityKey(rawEntity);
+  const cleanPath = String(currentPath || "").split("?")[0].toLowerCase();
+  if (!cleanPath) return norm;
+  if (cleanPath.startsWith("/manpower/suppliers/vendor-invoices") || cleanPath.startsWith("/vendor-invoices")) {
+    if (!norm || norm === "invoices") return "vendor_invoices";
+  }
+  if (cleanPath.startsWith("/manpower/suppliers/quotations") || cleanPath.startsWith("/purchase-quotations")) {
+    if (!norm || norm === "quotations") return "purchase_quotations";
+  }
+  if (cleanPath.startsWith("/manpower/customers/credit-notes") || cleanPath.startsWith("/credit-notes")) {
+    if (!norm || norm === "invoices") return "credit_notes";
+  }
+  return norm;
 }

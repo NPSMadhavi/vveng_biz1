@@ -67,4 +67,6 @@ assert.equal(shouldSaveInsteadOfAsking({ kind: "ask", status: "awaiting_input", 
 assert.equal(shouldSaveInsteadOfAsking({ kind: "answer", status: "completed", text: ask }, false), false);
 assert.equal(shouldSaveInsteadOfAsking({ kind: "ask", status: "awaiting_approval", text: ask }, true), false);
 assert.equal(shouldSaveInsteadOfAsking({ kind: "ask", status: "awaiting_input", text: "What is the warehouse code?" }, true), false);
+assert.equal(asksPermissionToSave("Shall I save it now?"), true);
+assert.equal(shouldSaveInsteadOfAsking({ kind: "answer", status: "completed", text: "Shall I save it now?" }, true), true);
 console.log("veda-save-access re-drive passed");

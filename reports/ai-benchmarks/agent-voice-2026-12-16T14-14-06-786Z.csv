@@ -1,0 +1,4 @@
+name,sampleCount,okCount,failCount,timeoutCount,errorRate,minMs,medianMs,meanMs,p90Ms,p95Ms,p99Ms,maxMs,stdDevMs,avgPromptTokens,avgCompletionTokens,throughputTokPerSec,toolCallCount,ttsRequestCount
+"voice_tts_synthesize",10,10,0,0,0,380.38,619.96,744.65,1042.87,1042.87,,1707.96,372.78,,,,0,10
+"voice_stt_transcribe",10,10,0,0,0,874.71,2156.09,3869.24,7978.06,7978.06,,14936.66,4155.3,,,,0,0
+"voice_text_to_first_audio_prefetched",10,10,0,0,0,235.02,503.8,865.94,1045.4,1045.4,,4114.5,1103.66,,,,0,20

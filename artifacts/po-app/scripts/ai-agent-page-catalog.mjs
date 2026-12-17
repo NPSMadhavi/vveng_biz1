@@ -68,7 +68,7 @@ export function parseSidebar(src) {
   const groups = [];
   const pages = [];
   const stack = []; // { kind: "group" | "branch", id?, label }
-  const re = /<(\/?)(NavGroup|TxnBranch|NavItem)\b/g;
+  const re = /<(\/?)(NavGroup|TxnBranch|NavItem|span)\b/g;
   let m;
   while ((m = re.exec(body))) {
     const [, closing, name] = m;
@@ -78,9 +78,21 @@ export function parseSidebar(src) {
       }
       continue;
     }
+    if (name === "span" && closing) continue;
     const end = tagEnd(body, m.index);
     const tag = body.slice(m.index, end);
     const selfClosing = /\/>$/.test(tag);
+    // A small upper-case heading inside a branch ("Vendors", "Customer" under Man power supply):
+    // the pages after it belong to it, so two pages both called "Quotation" can be told apart.
+    if (name === "span") {
+      const branchNow = [...stack].reverse().find((s) => s.name === "TxnBranch");
+      if (branchNow && /\buppercase\b/.test(attr(tag, "className") || "") && !selfClosing) {
+        const close = body.indexOf("</span>", end);
+        const text = cleanLabel(body.slice(end, close < 0 ? end : close));
+        if (text) branchNow.sub = text;
+      }
+      continue;
+    }
     if (name === "NavGroup") {
       const g = { name, id: attr(tag, "id"), label: attr(tag, "label"), hidden: isHidden(m.index) };
       if (!selfClosing) stack.push(g);
@@ -108,7 +120,7 @@ export function parseSidebar(src) {
       label,
       groupId: group?.id || null,
       groupLabel: group?.label || null,
-      branch: branch?.label || null,
+      branch: [branch?.label, branch?.sub].filter(Boolean).join(" / ") || null,
       hidden: hiddenItem,
     });
   }

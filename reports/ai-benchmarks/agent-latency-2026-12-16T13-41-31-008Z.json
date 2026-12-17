@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-16T13:41:31.009Z",
+  "suite": "agent-latency",
+  "environment": {
+    "configuredModel": "gpt-oss:20b",
+    "sttEngine": "fast-whisper",
+    "ttsEngine": "configured_gateway",
+    "numCtx": 32768,
+    "think": false,
+    "concurrency": 2,
+    "iterations": 10,
+    "warmState": "assumed_warm_not_restarted",
+    "hardwareNote": "Host telemetry reported via user/external diagnostics; API keys redacted",
+    "agentEngineReachable": true
+  },
+  "accuracy": null,
+  "results": [
+    {
+      "name": "gateway_simple_chat_think_false_ctx_32768",
+      "sampleCount": 10,
+      "okCount": 10,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 512.09,
+      "medianMs": 610.55,
+      "meanMs": 969.02,
+      "p90Ms": 2452.27,
+      "p95Ms": 2452.27,
+      "p99Ms": null,
+      "maxMs": 2473.5,
+      "stdDevMs": 750.37,
+      "avgPromptTokens": 69,
+      "avgCompletionTokens": 48,
+      "throughputTokPerSec": 49.53,
+      "toolCallCount": 0,
+      "modelRequestCount": 10,
+      "ttsRequestCount": 0,
+      "failures": []
+    },
+    {
+      "name": "gateway_completeness_think_false_ctx_32768",
+      "sampleCount": 10,
+      "okCount": 10,
+      "failCount": 0,
+      "timeoutCount": 0,
+      "cancelledCount": 0,
+      "errorRate": 0,
+      "minMs": 302.32,
+      "medianMs": 408.4,
+      "meanMs": 392.96,
+      "p90Ms": 411.03,
+      "p95Ms": 411.03,
+      "p99Ms": null,
+      "maxMs": 614.41,
+      "stdDevMs": 86.64,
+      "avgPromptTokens": 96,
+      "avgCompletionTokens": 16,
+      "throughputTokPerSec": 40.72,
+      "toolCallCount": 0,
+      "modelRequestCount": 10,
+      "ttsRequestCount": 0,
+      "failures": []
+    }
+  ],
+  "limitations": [
+    "BIZONE_BENCH_URL + VEDA_EVAL_COOKIE not set; skipped HTTP /api/agent/chat layer.",
+    "Gateway /api/v1/chat does not return Ollama internal nanosecond fields (load_duration/eval_duration)."
+  ]
+}

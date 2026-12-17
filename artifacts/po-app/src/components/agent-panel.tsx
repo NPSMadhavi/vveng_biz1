@@ -1874,8 +1874,8 @@ async function streamChat(
             .catch(() => postVedaUiAck({ action: "page_action", ok: false, detail: { clicked: [], note: "The page action failed in the browser." }, at: Date.now() }));
         }
         if (ev.type === "ui_click" && ev.label) {
-          const clicked = clickControl(String(ev.label));
-          postVedaUiAck({ action: "ui_click", label: ev.label, ok: Boolean(clicked?.ok), at: Date.now() });
+          const clicked = clickControl(String(ev.label), ev.row ? { row: String(ev.row) } : undefined);
+          postVedaUiAck({ action: "ui_click", label: ev.label, ok: Boolean(clicked?.ok), ...(clicked?.ok ? {} : { detail: { note: clicked?.message } }), at: Date.now() });
         }
         if (ev.type === "assert_visible" && ev.selector) {
           const el = document.querySelector(String(ev.selector));
@@ -3863,7 +3863,7 @@ export function AgentPanel() {
       const entity = ev.entity || "employees";
       const mode: VedaRecordMode = ev.mode || "view";
       if (ev.name) focusRecordRef.current = { entity, id: ev.id, name: ev.name };
-      if (entity === "payroll") {
+      if (entity === "payroll" || (entity === "employees" && mode === "payslip")) {
         const executed = executeVedaRecordAction({ entity: "payroll", id: ev.id, mode, name: ev.name });
         if (!executed) {
           queueVedaRecordAction({ entity: "payroll", id: ev.id, mode, name: ev.name });
@@ -3911,6 +3911,15 @@ export function AgentPanel() {
         else if (entity === "quotations") navigate(`/quotations/${ev.id}`);
         else if (entity === "purchase_orders") navigate(`/purchase-orders/${ev.id}`);
         else if (entity === "delivery_orders") navigate(`/delivery-orders/${ev.id}`);
+        else if (entity === "credit_notes") navigate(`/credit-notes/${ev.id}`);
+        else if (entity === "vendor_invoices") navigate(`/vendor-invoices/${ev.id}`);
+        else if (entity === "purchase_quotations") navigate(`/purchase-quotations/${ev.id}`);
+        else if (entity === "sales_orders") navigate(`/sales-orders/${ev.id}`);
+        else if (entity === "projects") navigate("/projects/organizations-sites");
+        else if (entity === "assets") navigate(`/assets/${ev.id}/edit`);
+        else if (entity === "stock_items") navigate(`/stock/${ev.id}/edit`);
+        else if (entity === "employers") navigate("/payroll/ir8a/employers");
+        else if (entity === "payroll") navigate("/payroll");
       }
     }
   }, [navigate]);

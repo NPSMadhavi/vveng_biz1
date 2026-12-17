@@ -1,4 +1,4 @@
-import { EXTRA_ERP_AND_UI_TOOLS } from "../../artifacts/api-server/src/lib/ai-agent-erp-tools.ts";
+import { AGENT_TOOLS as EXTRA_ERP_AND_UI_TOOLS } from "../../artifacts/api-server/src/lib/ai-agent-catalog.ts";
 import { buildVedaSystemPrompt } from "../../artifacts/api-server/src/lib/ai-agent-system-prompt.ts";
 import { computeStats, getBenchConfig, loadAgentToolsForBench, writeBenchmarkReports } from "./bench_common.mjs";
 

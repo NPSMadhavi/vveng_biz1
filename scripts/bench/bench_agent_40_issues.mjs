@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { EXTRA_ERP_AND_UI_TOOLS } from "../../artifacts/api-server/src/lib/ai-agent-erp-tools.ts";
+import { AGENT_TOOLS as EXTRA_ERP_AND_UI_TOOLS } from "../../artifacts/api-server/src/lib/ai-agent-catalog.ts";
 import { buildVedaSystemPrompt } from "../../artifacts/api-server/src/lib/ai-agent-system-prompt.ts";
 import { formatFormSessionForPrompt, syncFormSessionFromClient } from "../../artifacts/api-server/src/lib/ai-agent-form-session.ts";
 import { getBenchConfig, loadAgentToolsForBench } from "./bench_common.mjs";
@@ -46,7 +46,7 @@ async function main() {
   const cfg = getBenchConfig(process.argv.slice(2));
   if (!cfg.gw || !cfg.model) throw new Error("VEDA_GATEWAY_URL and VEDA_LLM_MODEL must be set.");
   const { BASE_AGENT_TOOLS, HIDDEN } = loadAgentToolsForBench();
-  const allowedTools = [...BASE_AGENT_TOOLS, ...EXTRA_ERP_AND_UI_TOOLS].filter((t) => !HIDDEN.has(t.function.name));
+  const allowedTools = [...new Map([...BASE_AGENT_TOOLS, ...EXTRA_ERP_AND_UI_TOOLS].map((t) => [t.function.name, t])).values()].filter((t) => !HIDDEN.has(t.function.name));
 
   const projectSession = syncFormSessionFromClient({
     companyId: 1,
@@ -143,7 +143,7 @@ async function main() {
       issues: ["I01", "I32"],
       messages: [{ role: "system", content: projectPrompt }, { role: "user", content: "What options are inside Status dropdown?" }],
       verify: (d) => {
-        const txt = String(d.response || "").toLowerCase();
+        const txt = String(d.response || "").replace(/[\u00a0\u202f]/g, " ").toLowerCase();
         return txt.includes("active") && txt.includes("on hold") && txt.includes("completed") && !txt.includes("pending");
       },
     },
@@ -153,7 +153,7 @@ async function main() {
       unseen: true,
       messages: [{ role: "system", content: projectPrompt }, { role: "user", content: "Which statuses can I pick for this project?" }],
       verify: (d) => {
-        const txt = String(d.response || "").toLowerCase();
+        const txt = String(d.response || "").replace(/[\u00a0\u202f]/g, " ").toLowerCase();
         return txt.includes("active") && txt.includes("on hold") && txt.includes("completed");
       },
     },
@@ -198,7 +198,7 @@ async function main() {
       issues: ["I20"],
       messages: [{ role: "system", content: employersPrompt }, { role: "user", content: "Read all the fields visible on this form" }],
       verify: (d) => {
-        const txt = String(d.response || "").toLowerCase();
+        const txt = String(d.response || "").replace(/[\u00a0\u202f]/g, " ").toLowerCase();
         const usedRead = (d.tool_calls || []).some((c) => c.function?.name === "readScreen");
         return usedRead || (txt.includes("employer name") && txt.includes("uen") && txt.includes("address") && txt.includes("designation"));
       },
@@ -238,7 +238,7 @@ async function main() {
         { role: "tool", tool_call_id: "tc_1", name: "selectOption", content: JSON.stringify({ ok: false, verified: false, before: "Active", after: "Active", error: "Dropdown selection did not change." }) },
       ],
       verify: (d) => {
-        const txt = String(d.response || "").toLowerCase();
+        const txt = String(d.response || "").replace(/[\u00a0\u202f]/g, " ").toLowerCase();
         return !txt.includes("changed to on hold") && (txt.includes("not") || txt.includes("didn't") || txt.includes("fail") || txt.includes("still") || (d.tool_calls || []).length > 0);
       },
     },

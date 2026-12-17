@@ -4,6 +4,7 @@
 import type { AgentAuthContext } from "./agent-rbac.js";
 import { authorizeTool } from "./agent-rbac.js";
 import { getVedaRuntimeConfig } from "./ai-agent-config.js";
+import { normalizeEntityKey } from "./ai-agent-entity-registry.js";
 
 export type OpenAiTool = {
   type: "function";
@@ -153,33 +154,59 @@ export function nearEnumValue(value: unknown, enumVals: unknown[]): unknown {
   return plural.length === 1 ? plural[0] : null;
 }
 
+/** Arguments the app adds to every call itself: never the model's value for a missing one. */
+const IGNORED_EXTRA_ARGS = new Set(["confirmed", "userConfirmed", "summary", "reason"]);
+
 /** Lightweight JSON-schema-ish required-field validation (no zod dependency). */
 export function validateToolArgs(
   tool: RegisteredTool,
   args: Record<string, any>,
 ): { ok: true; args: Record<string, any> } | { ok: false; error: string } {
-  const required = tool.schema.function.parameters?.required || [];
+  const required: string[] = tool.schema.function.parameters?.required || [];
   const props = tool.schema.function.parameters?.properties || {};
   const cleaned: Record<string, any> = { ...(args || {}) };
+  const empty = (v: unknown) => v === undefined || v === null || v === "";
   for (const key of required) {
-    if (cleaned[key] === undefined || cleaned[key] === null || cleaned[key] === "") {
-      return { ok: false, error: `Missing required argument: ${key}` };
+    if (!empty(cleaned[key])) continue;
+    // The value came under another name (clickUiControl {name} for label, openRecord {idOrName} for
+    // id; chat of 2026-12-16): when exactly one argument is not one of the tool's own, it is that one.
+    const strays = Object.keys(cleaned).filter((k) => !(k in props) && !IGNORED_EXTRA_ARGS.has(k) && !empty(cleaned[k]));
+    if (strays.length === 1 && required.filter((r) => empty(cleaned[r])).length === 1) {
+      cleaned[key] = cleaned[strays[0]];
+      delete cleaned[strays[0]];
+      continue;
     }
+    return { ok: false, error: `Missing required argument: ${key}` };
   }
   for (const [key, spec] of Object.entries(props)) {
     if (cleaned[key] === undefined) continue;
     const enumVals = Array.isArray((spec as any)?.enum) ? (spec as any).enum : null;
+    const optional = !required.includes(key);
+    // An optional choice sent empty (searchQuotations status ""): the same as not sending it.
+    if (enumVals && optional && empty(cleaned[key])) { delete cleaned[key]; continue; }
     if (enumVals && !enumVals.includes(cleaned[key])) {
       // The same value spelt another way ("employee" for employees, "Sales Order" for sales_orders):
       // use it. Chat of 2026-12-11: navigateTo key "employee" stopped a page of the all-pages run.
-      const near = nearEnumValue(cleaned[key], enumVals);
-      if (near === null) return { ok: false, error: `Invalid ${key}: expected one of ${enumVals.join(", ")}` };
+      let near = nearEnumValue(cleaned[key], enumVals);
+      // A record type by another of its names ("supplier_quotations" is purchase_quotations): the
+      // registry's own names for it.
+      if (near === null && key === "entity" && typeof cleaned[key] === "string") {
+        const known = normalizeEntityKey(cleaned[key]);
+        if (enumVals.includes(known)) near = known;
+      }
+      if (near === null) {
+        // An optional choice the tool does not have (listRecords sort "name"): its default is used.
+        if (optional) { delete cleaned[key]; continue; }
+        return { ok: false, error: `Invalid ${key}: expected one of ${enumVals.join(", ")}` };
+      }
       cleaned[key] = near;
     }
     const typ = String((spec as any)?.type || "");
     if (typ === "integer" || typ === "number") {
       const n = Number(cleaned[key]);
-      if (!Number.isFinite(n)) return { ok: false, error: `Invalid ${key}: expected a number` };
+      if (!Number.isFinite(n)) {
+        return { ok: false, error: `Invalid ${key}: expected a number${key === "id" ? " (find the record's id first with searchRecords or getRecord)" : ""}` };
+      }
       if (typ === "integer") cleaned[key] = Math.trunc(n);
       else cleaned[key] = n;
     }

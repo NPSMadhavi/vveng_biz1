@@ -1,7 +1,7 @@
 # AI Benchmark Report — agent-all
 
-- **Generated**: 2026-12-10T04:42:17.666Z
-- **Configured Model**: `qwen3.8:27b`
+- **Generated**: 2026-12-16T14:16:04.884Z
+- **Configured Model**: `gpt-oss:20b`
 - **STT Engine**: `fast-whisper`
 - **Context (`num_ctx`)**: 32768
 - **Thinking Mode**: false
@@ -10,21 +10,22 @@
 
 | Scenario | Samples (OK/Total) | Timeouts | Min ms | Median ms | P90 ms | P95 ms | Max ms | Tok/s | Tools |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gateway_simple_chat_think_false_ctx_32768 | 15/15 | 0 | 386 | 467.67 | 1531.45 | 17366.09 | 31128.48 | 1.31 | 0 |
-| gateway_completeness_think_false_ctx_32768 | 15/15 | 0 | 464.45 | 474.89 | 551.23 | 551.5 | 551.76 | 11.98 | 0 |
-| voice_tts_synthesize | 15/15 | 0 | 454.81 | 870.39 | 1511.81 | 1700.9 | 1725.37 | — | 0 |
-| voice_stt_transcribe | 10/10 | 0 | 829 | 1503.7 | 2594.91 | 2594.91 | 6115.89 | — | 0 |
-| tools_single_step_selection | 15/15 | 0 | 1309.41 | 1752.22 | 2403.41 | 2520.93 | 10624.55 | 15.09 | 14 |
-| tools_multi_turn_follow_up | 6/6 | 0 | 1506.27 | 1576.47 | 1582.35 | 1582.35 | 1637.32 | 18.71 | 6 |
-| intelligence_and_accuracy | 8/8 | 0 | 1409.94 | 1648.25 | 2046.54 | 2046.54 | 2415.06 | 19.98 | 4 |
-| concurrency_1 | 1/1 | 0 | 6241.4 | 6241.4 | 6241.4 | 6241.4 | 6241.4 | 1.6 | 0 |
-| concurrency_2 | 2/2 | 0 | 1499.08 | 1499.08 | 1499.08 | 1499.08 | 1807.57 | 6.96 | 0 |
+| gateway_simple_chat_think_false_ctx_32768 | 10/10 | 0 | 389.43 | 656.55 | 756.26 | 756.26 | 834.91 | 69.55 | 0 |
+| gateway_completeness_think_false_ctx_32768 | 10/10 | 0 | 303.46 | 373 | 486.63 | 486.63 | 489.74 | 40.21 | 0 |
+| voice_tts_synthesize | 10/10 | 0 | 380.38 | 619.96 | 1042.87 | 1042.87 | 1707.96 | — | 0 |
+| voice_stt_transcribe | 10/10 | 0 | 874.71 | 2156.09 | 7978.06 | 7978.06 | 14936.66 | — | 0 |
+| voice_text_to_first_audio_prefetched | 10/10 | 0 | 235.02 | 503.8 | 1045.4 | 1045.4 | 4114.5 | — | 0 |
+| tools_single_step_selection | 10/10 | 0 | 2964.34 | 3718.08 | 5379.7 | 5379.7 | 5811.39 | 45.88 | 8 |
+| tools_multi_turn_follow_up | 6/6 | 0 | 2251.5 | 2387.29 | 3168.65 | 3168.65 | 3637.55 | 19.59 | 6 |
+| intelligence_and_accuracy | 8/8 | 0 | 1806.02 | 5658.97 | 11418.51 | 11418.51 | 13046.48 | 19.62 | 7 |
+| concurrency_1 | 1/1 | 0 | 360.94 | 360.94 | 360.94 | 360.94 | 360.94 | 44.33 | 0 |
+| concurrency_2 | 2/2 | 0 | 559.27 | 559.27 | 559.27 | 559.27 | 576.06 | 28.19 | 0 |
 
 ## Accuracy Summary
 
 ```json
 {
-  "passedCases": 7,
+  "passedCases": 4,
   "totalCases": 8
 }
 ```

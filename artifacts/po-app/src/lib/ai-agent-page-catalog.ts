@@ -145,13 +145,21 @@ export function visibleSidebarPaths(): Set<string> | null {
   return hrefs.size >= 3 ? hrefs : null;
 }
 
+/** "Man power supply / Vendors" is in the branch "Man power supply" and in "Man power supply / Vendors". */
+function inBranch(pageBranch: string | null, want: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+  const have = norm(pageBranch || "");
+  const w = norm(want);
+  return have === w || have.startsWith(`${w}/`);
+}
+
 /** Visible pages of one sidebar group (or sub-branch), in sidebar order. */
 export function pagesInGroup(groupId: string, branch?: string | null): CatalogPage[] {
   const visible = visibleSidebarPaths();
   return CATALOG_PAGES.filter((p) =>
     p.groupId === groupId
     && !p.hidden
-    && (!branch || (p.branch || "").toLowerCase().replace(/\s+/g, "") === branch.toLowerCase().replace(/\s+/g, ""))
+    && (!branch || inBranch(p.branch, branch))
     && (!visible || visible.has(p.path)));
 }
 

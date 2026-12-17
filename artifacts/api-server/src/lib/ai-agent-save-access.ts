@@ -24,6 +24,30 @@ export function setSaveAccess(owner: string, allow: boolean, now = Date.now()): 
   return { allow: true, until };
 }
 
+/** When the save access ends (ms), or null when it is off. */
+export function saveAccessUntil(owner: string, now = Date.now()): number | null {
+  return hasSaveAccess(owner, now) ? grants.get(owner) ?? null : null;
+}
+
+/**
+ * The grant is also kept in the user's login session (stored in the database), so a server restart
+ * does not end it while the panel still shows "Saving without asking" (test of 2026-12-16: after a
+ * restart the invoice was answered with "Shall I save it now?"). Call with the session's value at the
+ * start of a request, and `rememberSaveAccess` before it ends.
+ */
+export function restoreSaveAccess(owner: string, until: unknown, now = Date.now()): void {
+  const ms = Number(until);
+  if (!Number.isFinite(ms) || ms <= now || grants.has(owner)) return;
+  grants.set(owner, Math.min(ms, now + hours() * 3_600_000));
+}
+
+export function rememberSaveAccess(session: Record<string, any> | undefined, owner: string): void {
+  if (!session) return;
+  const until = saveAccessUntil(owner);
+  if (until) session.vedaSaveAccessUntil = until;
+  else delete session.vedaSaveAccessUntil;
+}
+
 export function hasSaveAccess(owner: string, now = Date.now()): boolean {
   const until = grants.get(owner);
   if (!until) return false;
@@ -86,7 +110,7 @@ export function shouldSaveInsteadOfAsking(
 
 /** Sent back to the model when it asked to save although the user said not to ask. */
 export function saveNowMessage(userText: string): string {
-  return `${userText}\n\n(Save access is on: the user told you not to ask. Save the open form now with submitCurrentForm, then carry on with anything still to do. Do not ask again.)`;
+  return `${userText}\n\n(Save access is on: the user told you not to ask. Save the open form now with submitCurrentForm—or create/save the requested record directly—then carry on with anything still to do. Do not ask again.)`;
 }
 
 /**

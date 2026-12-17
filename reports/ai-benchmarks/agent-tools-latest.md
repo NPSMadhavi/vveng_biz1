@@ -1,7 +1,7 @@
 # AI Benchmark Report — agent-tools
 
-- **Generated**: 2026-12-10T07:16:21.787Z
-- **Configured Model**: `qwen3.8:27b`
+- **Generated**: 2026-12-16T14:15:05.904Z
+- **Configured Model**: `gpt-oss:20b`
 - **STT Engine**: `fast-whisper`
 - **Context (`num_ctx`)**: 32768
 - **Thinking Mode**: false
@@ -10,15 +10,15 @@
 
 | Scenario | Samples (OK/Total) | Timeouts | Min ms | Median ms | P90 ms | P95 ms | Max ms | Tok/s | Tools |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| tools_single_step_selection | 5/5 | 0 | 1674.95 | 2018.16 | 2052.99 | 2052.99 | 2664.46 | 18.45 | 5 |
-| tools_multi_turn_follow_up | 5/5 | 0 | 1257.69 | 1349.79 | 1496.71 | 1496.71 | 1520.05 | 20.86 | 5 |
+| tools_single_step_selection | 10/10 | 0 | 2964.34 | 3718.08 | 5379.7 | 5379.7 | 5811.39 | 45.88 | 8 |
+| tools_multi_turn_follow_up | 6/6 | 0 | 2251.5 | 2387.29 | 3168.65 | 3168.65 | 3637.55 | 19.59 | 6 |
 
 ## Accuracy Summary
 
 ```json
 {
-  "singleStepSelectionRate": 1,
+  "singleStepSelectionRate": 0.6,
   "multiTurnToolEmissionRate": 1,
-  "activeToolSchemaCount": 55
+  "activeToolSchemaCount": 96
 }
 ```

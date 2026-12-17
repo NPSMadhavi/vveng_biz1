@@ -756,27 +756,32 @@ export default function PayrollPage() {
     setSelectedConfig(null);
   };
 
-  /** Veda: find an employee's payroll by employee id, then by name. */
+  /** Veda: find an employee's payroll by name first when provided, else by employee id. */
   const findPayrollForVeda = (id: number, name?: string): PayrollConfig | undefined => {
-    const byId = configs.find((c) => Number(c.employeeId) === Number(id));
-    if (byId) return byId;
     const wantName = String(name || "").trim().toLowerCase();
-    if (!wantName) return undefined;
     const nameOf = (c: PayrollConfig) =>
       String(employees.find((e) => Number(e.id) === Number(c.employeeId))?.name || "").trim().toLowerCase();
-    return configs.find((c) => nameOf(c) === wantName)
-      || configs.find((c) => {
+    if (wantName) {
+      const exactByName = configs.find((c) => nameOf(c) === wantName);
+      if (exactByName) return exactByName;
+      const partialByName = configs.find((c) => {
         const n = nameOf(c);
         return !!n && (n.includes(wantName) || wantName.includes(n));
       });
+      if (partialByName) return partialByName;
+    }
+    const byEmployeeId = configs.find((c) => Number(c.employeeId) === Number(id));
+    if (byEmployeeId) return byEmployeeId;
+    return configs.find((c) => Number(c.id) === Number(id));
   };
 
   // Returning false tells Veda the page is still loading, so it retries.
-  const openPayrollForVeda = (id: number, name: string | undefined, mode: "view" | "edit") => {
+  const openPayrollForVeda = (id: number, name: string | undefined, mode: "view" | "edit" | "payslip") => {
     if (configsLoading || employeesLoading) return false;
     const cfg = findPayrollForVeda(id, name);
     if (cfg) {
       if (mode === "edit") openConfigForm(cfg);
+      else if (mode === "payslip") openPayslipModal(cfg);
       else openConfigDetails(cfg);
       return true;
     }
@@ -790,6 +795,7 @@ export default function PayrollPage() {
   useAiAgentActions({
     viewPayroll: (id, name) => openPayrollForVeda(id, name, "view"),
     editPayroll: (id, name) => openPayrollForVeda(id, name, "edit"),
+    payslipPayroll: (id, name) => openPayrollForVeda(id, name, "payslip"),
   });
 
   const toggleSelectAll = (checked: boolean) => {

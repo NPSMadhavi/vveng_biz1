@@ -523,7 +523,10 @@ function lineItemLabel(el: HTMLElement): string {
   const td = el.closest("td");
   if (td) {
     const tr = td.parentElement;
-    const head = td.closest("table")?.querySelector("thead tr");
+    // The heading row: in <thead>, or a first row of <th> cells.
+    const table = td.closest("table");
+    const head = table?.querySelector("thead tr")
+      || Array.from(table?.querySelectorAll("tr") || []).find((r) => r.querySelector("th") && !r.querySelector("td"));
     if (!tr || !head) return "";
     return withLine(textOf(head.children[Array.from(tr.children).indexOf(td)] || null), tr);
   }
@@ -789,9 +792,12 @@ function fieldValueFromDom(el: HTMLElement): string | null {
   return v == null ? null : String(v);
 }
 
-/** Auto-generated ids (radix-:r3:, :r1:) are useless as field names for the model. */
-function isGeneratedId(id: string): boolean {
-  return !id || id.includes(":") || /^radix-/i.test(id);
+/**
+ * Auto-generated ids (radix-:r3:, :r1:, and React 19's «r1f2» / «r1f2»-form-item) are useless as
+ * field names for the model: the line table of 2026-12-16 was filled as "«r1f2»-form-item".
+ */
+export function isGeneratedId(id: string): boolean {
+  return !id || id.includes(":") || /[«»]/.test(id) || /^radix-/i.test(id);
 }
 
 function controlFieldName(el: HTMLElement, label: string, idx: number): string {
@@ -991,6 +997,14 @@ function pressKey(target: EventTarget, key: string) {
  * Returns false (and why) when it did not stick.
  */
 function typeIntoControl(el: HTMLInputElement | HTMLTextAreaElement, raw: string): boolean {
+  if (isTrulyReadOnly(el)) {
+    lastControlProblem = {
+      reason: "not_taken",
+      value: raw,
+      tried: ["Field is read-only / computed and cannot be edited"],
+    };
+    return false;
+  }
   const previousFocus = document.activeElement as HTMLElement | null;
   try { el.focus({ preventScroll: true }); } catch { /* ignore */ }
   const typed = coerceTypedValue(el, raw);
@@ -1097,6 +1111,18 @@ async function chooseFromListbox(trigger: HTMLElement, value: string): Promise<b
   };
   let options = (await waitFor(() => { const f = readOptions(); return f.length ? f : null; }, 800)) || [];
   tried.push(`read ${options.length} option${options.length === 1 ? "" : "s"}`);
+  const allActionItems = options.length > 0 && options.every((o) => /^\+\s*create\b|^clear\b/i.test(optionText(o)));
+  if (allActionItems) {
+    const emptyHint = /no\s+[\w\s]+(?:created|found|configured|available)/i.test(popup.textContent || "");
+    lastControlProblem = {
+      reason: "no_option",
+      value,
+      options: [...seen].slice(0, 60),
+      tried: [...tried, emptyHint ? "No configured options in dropdown (only create/clear actions)" : "Only create/clear actions in dropdown"],
+    };
+    pressKey(document, "Escape");
+    return false;
+  }
   let option = match(options, true);
 
   // Searchable list: type the value into its own search box, then read again.
@@ -1344,11 +1370,16 @@ function fillVisibleDomForm(fields: Record<string, unknown>, retryMissed = false
     .catch(() => undefined)
     .then(async () => {
       const report = await fillVisibleDomFormNow(fields);
-      if (!retryMissed || !report.missed.length) return report;
+      const retryableMissed = report.missed.filter((key, i) => {
+        const prob = report.problems?.[i];
+        return prob?.reason !== "no_option" && !prob?.tried?.some((t) => /read-only/i.test(t));
+      });
+      if (!retryMissed || !retryableMissed.length) return report;
       await sleep(180);
       if (location !== window.location.href) return report;
-      const retry = await fillVisibleDomFormNow(Object.fromEntries(report.missed.map((key) => [key, fields[key]])));
-      return { filled: [...report.filled, ...retry.filled], missed: retry.missed, problems: retry.problems };
+      const retry = await fillVisibleDomFormNow(Object.fromEntries(retryableMissed.map((key) => [key, fields[key]])));
+      const keptMissed = report.missed.filter((k) => !retryableMissed.includes(k));
+      return { filled: [...report.filled, ...retry.filled], missed: [...keptMissed, ...retry.missed], problems: retry.problems };
     })
     .then((report) => {
       for (const p of report.problems || []) recordFillProblem(p);
