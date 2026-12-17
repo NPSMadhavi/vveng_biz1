@@ -1,0 +1,36 @@
+name: Veda QA
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: veda_qa
+          POSTGRES_PASSWORD: qa-local
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - run: npm install --prefix "$RUNNER_TEMP/veda-dom-check" --ignore-scripts jsdom@26.1.0
+      - run: npm run qa:veda -- --database
+        env:
+          VEDA_JSDOM: ${{ runner.temp }}/veda-dom-check
+          VEDA_QA_DATABASE_URL: postgres://postgres:qa-local@localhost:5432/veda_qa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: veda-qa
+          path: reports/veda-qa/
+          retention-days: 14

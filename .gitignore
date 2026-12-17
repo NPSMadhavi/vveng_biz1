@@ -73,3 +73,5 @@ artifacts/api-server/data/veda-metrics/
 artifacts/api-server/data/veda-ui-audit.log
 *.dump
 scripts/*.tmp.mjs
+reports/veda-qa/
+*.veda-qa.local.json

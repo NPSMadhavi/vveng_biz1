@@ -136,3 +136,11 @@ describe("aliases", () => {
     assert.ok(DATA_ENTITIES.credit_notes);
   });
 });
+
+it("resolves asset register and license edits in either transaction mode", () => {
+  for (const mode of ["general", "manpower"] as const) {
+    assert.equal(openRecordPath("assets", 42, mode, "edit"), "/assets/register/42/edit");
+    assert.equal(openRecordPath("licenses", 42, mode, "edit"), "/licenses/42/edit");
+    assert.equal(normalizeEntityKey("licence"), "licenses");
+  }
+});

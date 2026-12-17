@@ -3,6 +3,7 @@
  * Each page builds these itself (Excel/CSV writers, import dialogs, print views), so the
  * assistant presses the page's button rather than re-implementing them. Nothing is deleted here.
  */
+import { getAccessibleName } from "./ai-agent-ui";
 import { noteFilePickerOpened } from "./ai-agent-voice-text";
 
 /** confirm_import: press the Import / Confirm button inside an open import window whose rows are staged. */
@@ -195,20 +196,17 @@ export function exportOutcome(messages: string[]): { failed: boolean; text: stri
 function visible(el: HTMLElement): boolean {
   if (!el.isConnected || el.closest('[aria-hidden="true"]')) return false;
   const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden") return false;
+  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
 
-function nameOf(el: HTMLElement): string {
-  const labelled = el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
-  return (el.getAttribute("aria-label") || labelled || el.innerText || (el as HTMLInputElement).value || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-}
+const nameOf = getAccessibleName;
 
 /** Pressable things on the page and in open dialogs or menus, not in the assistant or the app's menus. */
 function pageControls(): Array<{ el: HTMLElement; label: string }> {
   const nodes = Array.from(document.querySelectorAll<HTMLElement>(
-    'button, input[type="button"], input[type="submit"], a[href], [role="button"], [role="menuitem"], [role="option"]',
+    'button, input[type="button"], input[type="submit"], input[type="image"], label:has(input[type="file"]), [data-veda-action], a[href], [role="button"], [role="menuitem"], [role="option"]',
   ));
   const dialogs = openDialogs().filter(d => !d.closest("[data-veda-panel], [data-veda-ignore=true]"));
   const activeDialog = dialogs[dialogs.length - 1];

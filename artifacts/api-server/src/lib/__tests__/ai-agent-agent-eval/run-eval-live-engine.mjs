@@ -27,6 +27,15 @@ const ALL_CASES = SET === "tester" ? TESTER_CASES : SET === "live" ? LIVE_DECISI
 const systemPrompt = [buildVedaGrounding({ assistantName: "Veda" }), readVedaTextConfig("engine-guidance.md")]
   .filter(Boolean).join("\n\n");
 const tools = brainTools(AGENT_TOOLS);
+// Use the same routing information as the chat endpoint. Without it the model
+// must guess addresses that the real application supplies on every turn.
+const web = path.resolve(here, "../../../../../po-app/src/lib");
+const { pathToFileURL } = await import("node:url");
+await import(pathToFileURL(path.join(web, "__tests__/support/page-catalog-register.mjs")).href);
+const { catalogForServer, CATALOG_PAGES } = await import(pathToFileURL(path.join(web,"ai-agent-page-catalog.ts")).href);
+const { appPagesPromptBlock, sidebarPromptLine, sanitizePageCatalog } = await import("../../ai-agent-page-catalog.ts");
+const pages = sanitizePageCatalog(catalogForServer(CATALOG_PAGES,null));
+if (!pages.length) throw Error("No app pages found");
 
 function contextFor(c) {
   const live = buildVedaLiveContextBlock({
@@ -35,7 +44,7 @@ function contextFor(c) {
     screenContext: null, today: "2026-12-09", timezone: "Asia/Singapore",
   });
   const formLine = c.form ? `Open form: ${c.path} (dirty: false). Fields: ${JSON.stringify(c.form)}` : "";
-  return [live, formLine, ...(c.context || [])].filter(Boolean).join("\n\n");
+  return [live, formLine, sidebarPromptLine(pages), appPagesPromptBlock(pages), ...(c.context || [])].filter(Boolean).join("\n\n");
 }
 
 /** Run one case: follow the model's tool calls with mocked results until it answers or asks. */
@@ -78,6 +87,7 @@ const rows = [];
 // EVAL_ONLY=id1,id2 runs just those cases.
 const only = (process.env.EVAL_ONLY || "").split(",").map((x) => x.trim()).filter(Boolean);
 const CASES = only.length ? ALL_CASES.filter((c) => only.includes(c.id)) : ALL_CASES;
+if (!CASES.length || only.some(id=>!CASES.some(c=>c.id===id))) throw Error("Missing live evaluation fixtures");
 for (const c of CASES) {
   let trace;
   let ok = false;

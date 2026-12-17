@@ -4507,7 +4507,7 @@ export function AgentPanel() {
                 </span>
               </div>
             ) : (
-              <div key={msg.id} className={cn(
+              <div key={msg.id} data-veda-message={msg.role} data-veda-complete={msg.complete ? "true" : "false"} className={cn(
                 "group flex gap-2.5",
                 msg.role === "user" ? "justify-end" : "justify-start",
               )}>

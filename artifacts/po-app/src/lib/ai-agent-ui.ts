@@ -105,7 +105,7 @@ function getAssociatedLabel(el: HTMLElement): string {
   return "";
 }
 
-function getAccessibleName(el: HTMLElement): string {
+export function getAccessibleName(el: HTMLElement): string {
   const aria = (el.getAttribute("aria-label") || "").trim();
   if (aria) return aria;
   const labelled = el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
@@ -113,12 +113,16 @@ function getAccessibleName(el: HTMLElement): string {
   const buttonValue = el.matches('input[type="submit"], input[type="button"]') ? (el as HTMLInputElement).value : "";
   const text = (el.innerText || buttonValue).replace(/\s+/g, " ").trim();
   if (text) return text;
-  const title = (el.getAttribute("title") || "").trim();
+  const title = (el.getAttribute("title") || el.getAttribute("alt") || "").trim();
   if (title) return title;
   const assoc = getAssociatedLabel(el);
   if (assoc) return assoc;
   const veda = (el.getAttribute("data-veda-action") || "").replace(/-/g, " ").trim();
-  return veda;
+  if (veda) return veda;
+  // Icon-only actions often put their accessible name on the child graphic.
+  const icon = el.querySelector('svg[aria-label], img[alt], svg title');
+  return (el.getAttribute("data-tooltip") || icon?.getAttribute("aria-label") ||
+    icon?.getAttribute("alt") || icon?.textContent || "").replace(/\s+/g, " ").trim();
 }
 
 function getNearestSection(el: HTMLElement): string {
@@ -151,6 +155,7 @@ const CONTROL_SELECTOR = [
   '[role="menuitem"]',
   '[role="option"]',
   "summary",
+  'input[type="image"], label:has(input[type="file"])',
   'input[type="button"], input[type="submit"]',
   '[role="switch"], [role="checkbox"], [role="radio"], [role="menuitemcheckbox"], [role="menuitemradio"]',
   'input[type="checkbox"]',

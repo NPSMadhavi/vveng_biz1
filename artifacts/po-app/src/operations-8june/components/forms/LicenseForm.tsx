@@ -695,6 +695,23 @@ export default function LicenseForm({
                 <ModalSectionHeader title="Purchase Details" />
                 <div className={licenseFieldGridClass}>
 
+                          <FormField
+                            control={form.control}
+                            name="seats"
+                            render={({ field }) => (
+                              <FormItem className={fieldItemClass}>
+                                <FormLabel className={fieldLabelClass}>Quantity (seats)</FormLabel>
+                                <FormControl>
+                                  <Input {...field} type="number" min={1} step={1}
+                                    value={field.value ?? ""}
+                                    onChange={e => field.onChange(e.target.value === "" ? null : e.target.valueAsNumber)}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
                           {/* Cost */}
                           <FormField
                             control={form.control}

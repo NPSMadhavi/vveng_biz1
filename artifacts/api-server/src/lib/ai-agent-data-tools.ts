@@ -64,24 +64,8 @@ export const DATA_ENTITIES: Record<string, DataEntityConfig> = {
   employers: fromRegistry("employers")!,
   // Projects in the sidebar are the organizations on Projects > Organizations & Sites.
   projects: fromRegistry("projects")!,
-  assets: {
-    table: "assets",
-    module: "assets",
-    label: "assets",
-    singular: "asset",
-    nameCol: "type",
-    numberCol: "tag",
-    amountCol: "cost",
-    statusCol: "status",
-  },
-  licenses: {
-    table: "licenses",
-    module: "licenses",
-    label: "licenses",
-    singular: "license",
-    nameCol: "name",
-    statusCol: "status",
-  },
+  assets: fromRegistry("assets")!,
+  licenses: fromRegistry("licenses")!,
   payroll_records: {
     table: "payroll_records",
     module: "payroll",
@@ -429,6 +413,10 @@ function maskIdValue(v: unknown): string | undefined {
 
 function sanitizeRecordRow(entity: string, row: any, auth: AgentAuthContext, includeSensitive = false): Record<string, unknown> {
   if (!row) return {};
+  if (entity === "licenses") {
+    const { license_key: _key, ...details } = row;
+    return details;
+  }
   if (entity === "employees") {
     const out: Record<string, unknown> = {
       id: row.id,
@@ -498,8 +486,9 @@ export async function executeGetRecord(
   const rawQuery = String(idOrName || "");
   const normalizedQuery = stripNameQueryFiller(rawQuery);
   const allQ = await pool.query(
-    `SELECT * FROM ${cfg.table} WHERE company_id = $1${soft}${scope} ORDER BY id DESC LIMIT 500`,
-    [companyId],
+    `SELECT * FROM ${cfg.table} WHERE company_id = $1${soft}${scope}
+     ORDER BY ${cfg.numberCol ? `CASE WHEN LOWER(${cfg.numberCol}::text) = LOWER($2) THEN 0 ELSE 1 END,` : ""} id DESC LIMIT 500`,
+    cfg.numberCol ? [companyId, normalizedQuery || rawQuery] : [companyId],
   );
   const ranked = fuzzyRankRecords(
     normalizedQuery || rawQuery,
@@ -565,6 +554,7 @@ export async function executeSearchRecords(
     const scopeParts: string[] = [];
     manpowerScopeSql(cfg, txnMode, scopeParts);
     const scope = scopeParts.length ? ` AND ${scopeParts.join(" AND ")}` : "";
+    const numberMatch = cfg.numberCol ? `LOWER(${cfg.numberCol}::text) = LOWER($2)` : "FALSE";
     // Prefer pg_trgm when available; fall back to in-memory fuzzyRankRecords
     let rows: any[] = [];
     try {
@@ -574,10 +564,12 @@ export async function executeSearchRecords(
          WHERE company_id = $1${soft}${scope}
            AND (
              LOWER(COALESCE(${cfg.nameCol}::text, '')) LIKE '%' || LOWER($2) || '%'
+             OR ${numberMatch}
              OR similarity(LOWER(COALESCE(${cfg.nameCol}::text, '')), LOWER($2)) >= 0.3
            )
          ORDER BY
-           CASE WHEN LOWER(COALESCE(${cfg.nameCol}::text, '')) = LOWER($2) THEN 0
+           CASE WHEN ${numberMatch} THEN -1
+                WHEN LOWER(COALESCE(${cfg.nameCol}::text, '')) = LOWER($2) THEN 0
                 WHEN LOWER(COALESCE(${cfg.nameCol}::text, '')) LIKE LOWER($2) || '%' THEN 1
                 WHEN LOWER(COALESCE(${cfg.nameCol}::text, '')) LIKE '%' || LOWER($2) || '%' THEN 2
                 ELSE 3 END,
@@ -588,8 +580,9 @@ export async function executeSearchRecords(
       rows = trgm.rows;
     } catch {
       const res = await pool.query(
-        `SELECT * FROM ${cfg.table} WHERE company_id = $1${soft}${scope} ORDER BY id DESC LIMIT 500`,
-        [companyId],
+        `SELECT * FROM ${cfg.table} WHERE company_id = $1${soft}${scope}
+         ORDER BY ${cfg.numberCol ? `CASE WHEN ${numberMatch} THEN 0 ELSE 1 END,` : ""} id DESC LIMIT 500`,
+        cfg.numberCol ? [companyId, normalizedQuery] : [companyId],
       );
       rows = res.rows;
     }

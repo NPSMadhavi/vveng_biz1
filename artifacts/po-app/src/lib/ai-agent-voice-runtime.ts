@@ -1014,6 +1014,16 @@ function ensureRecognition() {
     rec.lang = _lang;
     rec.maxAlternatives = 8;
     _rec = rec;
+    // A recognizer can stall before its first result, including after a file dialog.
+    const armWatchdog = () => {
+      if (_watchdogTimer) clearTimeout(_watchdogTimer);
+      _watchdogTimer = setTimeout(() => {
+        if (_rec !== rec || !_recDesired) return;
+        voiceTimelineMark("sr_watchdog_restart");
+        killRec("watchdog_60s");
+        scheduleRestart(20);
+      }, 50_000);
+    };
     // No second microphone capture: there is no voice check (anyone's voice is taken).
     let buf = "";
     let lastFinalAt = 0;
@@ -1075,6 +1085,7 @@ function ensureRecognition() {
         let text = String(res?.[0]?.transcript || "").trim();
         // A final standalone stop must interrupt a slow turn, even with buffered speech.
         if (_sessionActive && !hardSpeaking && res.isFinal && matchVoiceControl(text, ["shutdown"])) {
+          voiceTimelineMark("shutdown_recognized");
           if (_silenceTimer) clearTimeout(_silenceTimer);
           _silenceTimer = null;
           buf = "";
@@ -1159,13 +1170,7 @@ function ensureRecognition() {
           }, delay);
         }
       }
-      // Chrome ~60s auto-stop — keep watchdog refreshed
-      if (_watchdogTimer) clearTimeout(_watchdogTimer);
-      _watchdogTimer = setTimeout(() => {
-        voiceTimelineMark("sr_watchdog_restart");
-        killRec("watchdog_60s");
-        scheduleRestart(20);
-      }, 50_000);
+      armWatchdog();
     };
 
     rec.onerror = (e: any) => {
@@ -1215,6 +1220,7 @@ function ensureRecognition() {
     };
 
     rec.start();
+    if (_rec === rec) armWatchdog();
     voiceTimelineMark("sr_start", { phase: _phase, session: _sessionActive });
   } catch (err) {
     voiceTimelineMark("sr_start_fail", { error: err instanceof Error ? err.message : String(err) });

@@ -261,29 +261,28 @@ function applyFields(form: UseFormReturn<any>, fields: Record<string, unknown>) 
   const knownByNorm = new Map<string, string>();
   for (const k of Object.keys(currentValues)) knownByNorm.set(normalizeFieldKey(k), k);
   const unmatched: Record<string, unknown> = {};
+  const controls = getVisibleFormInputs(getActiveFormRoot());
+  // A spoken label can differ from the registered key. Resolve only unique exact labels.
+  const byLabel = new Map<string, string | null>();
+  for (const el of controls) {
+    const label = normalizeFieldKey(resolveOwnLabel(el));
+    const field = realFieldName(el);
+    if (!label || !field || !Object.prototype.hasOwnProperty.call(currentValues, field)) continue;
+    byLabel.set(label, byLabel.has(label) ? null : field);
+  }
 
   Object.entries(normalized).forEach(([key, value]) => {
     if (key === "items" || key === "item" || key === "lineItem" || key === "lineItems") return;
-    const target = Object.prototype.hasOwnProperty.call(currentValues, key) ? key : knownByNorm.get(normalizeFieldKey(key));
+    const target = Object.prototype.hasOwnProperty.call(currentValues, key) ? key : knownByNorm.get(normalizeFieldKey(key)) ?? byLabel.get(normalizeFieldKey(key));
     const isLineItemKey = Array.isArray(currentValues.items) && LINE_ITEM_KEYS.has(key);
     if (!target) {
       if (!isLineItemKey) unmatched[key] = value;
       return;
     }
-    const control = findControlForKey(target, getVisibleFormInputs(getActiveFormRoot()));
+    const control = findControlForKey(target, controls);
     if (control && scoreControlForKey(target, control) >= 90
       && (controlKind(control) === "listbox" || controlKind(control) === "native-select")) {
-      const knownOpts = controlKind(control) === "listbox" ? listboxOptionsFromReact(control) : [];
-      const wantNorm = normalizeFieldKey(String(value ?? ""));
-      const exactOpt = wantNorm ? knownOpts.find((o) => normalizeFieldKey(o) === wantNorm) : undefined;
-      if (exactOpt) {
-        form.setValue(target as any, exactOpt as any, {
-          shouldDirty: true,
-          shouldTouch: true,
-          shouldValidate: true,
-        });
-        return;
-      }
+      if (controlKind(control) === "listbox" && selectReactOption(control, String(value ?? ""))) return;
       // Resolve spoken option labels through the control so the form receives the stored value.
       unmatched[target] = value;
       return;
@@ -694,6 +693,8 @@ function isTrulyReadOnly(el: HTMLElement): boolean {
 
 /** <Input name="x"> is rendered as name="nf_x_<stamp>_<n>" (autofill block); recover "x". */
 function realFieldName(el: HTMLElement): string {
+  const registered = el.getAttribute("data-form-field");
+  if (registered) return registered;
   const raw = el.getAttribute("name") || "";
   if (!raw.startsWith("nf_")) return raw;
   const m = raw.match(/^nf_(.+)_[a-z0-9]+_\d+$/);
@@ -756,6 +757,22 @@ function reactNodeText(node: any, depth = 0): string {
 /** Walk up from the trigger to the Select root (the fiber with onValueChange) and list its items. */
 /** Exported for tests. */
 export function listboxOptionsFromReact(trigger: HTMLElement): string[] {
+  return [...new Set(reactOptions(trigger).map(option => option.label))];
+}
+
+export function selectReactOption(trigger: HTMLElement, spoken: string): boolean {
+  const want = normalizeFieldKey(spoken);
+  if (!want) return false;
+  const matches = reactOptions(trigger).filter(o =>
+    normalizeFieldKey(o.label) === want || normalizeFieldKey(o.value) === want);
+  if (matches.length !== 1 || !matches[0].select) return false;
+  matches[0].select(matches[0].value);
+  return true;
+}
+
+type ReactOption = { label: string; value: string; select?: (value: string) => void };
+
+function reactOptions(trigger: HTMLElement): ReactOption[] {
   try {
     const key = Object.keys(trigger).find((k) => k.startsWith("__reactFiber$"));
     let fiber: any = key ? (trigger as any)[key] : null;
@@ -767,7 +784,7 @@ export function listboxOptionsFromReact(trigger: HTMLElement): string[] {
       if (p && (typeof p.onValueChange === "function" || typeof p.onOpenChange === "function") && p.children) { root = p; break; }
     }
     if (!root) return [];
-    const out: string[] = [];
+    const out: ReactOption[] = [];
     // group: the heading of the group the item sits in ("Revenue", "Assets"), kept with the item so
     // the assistant can tell an income account from a bank one ("4000 Sales (Revenue)").
     const walk = (node: any, depth: number, group: string) => {
@@ -778,7 +795,7 @@ export function listboxOptionsFromReact(trigger: HTMLElement): string[] {
       if (typeof node.props.value === "string" && node.props.value && node.type !== "input" && node.type !== "textarea") {
         const t = reactNodeText(node.props.children).replace(/\s+/g, " ").trim() || node.props.value;
         const label = t && group ? `${t} (${group})` : t;
-        if (label && !out.includes(label)) out.push(label);
+        if (label) out.push({ label, value: node.props.value, select: typeof root.onValueChange === 'function' ? root.onValueChange : undefined });
         return;
       }
       const heading = typeof node.props.heading === "string" ? node.props.heading.trim() : "";

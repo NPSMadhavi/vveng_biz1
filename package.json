@@ -9,6 +9,9 @@
     "scripts"
   ],
   "scripts": {
+    "qa:veda": "node scripts/veda-qa/run.mjs",
+    "qa:veda:plan": "node scripts/veda-qa/plan.mjs",
+    "certify:veda": "node scripts/veda-qa/run.mjs --services --live --strict",
     "dev": "node ./scripts/dev.mjs",
     "build": "npm run build:libs && npm run build --workspace=@workspace/api-server && npm run build --workspace=@workspace/po-app",
     "build:libs": "tsc --build",
