@@ -310,7 +310,8 @@ export default function DeliveryOrderList() {
         partyGroups={bulk.partyGroups}
         getGroupProps={(group) => ({
           contactName: group.docs.find((d: any) => d.customerContact)?.customerContact || "Sir/Madam",
-          email: group.docs.find((d: any) => (d as any).customerContactEmail)?.customerContactEmail || "",
+          email: group.docs.map(d => "customerContactEmail" in d && typeof d.customerContactEmail === "string"
+            ? d.customerContactEmail.trim() : "").find(Boolean) || "",
           numbers: group.docs.map((d: any) => d.doNumber),
           generateAttachments: async () => {
             const attachments: { filename: string; content: string }[] = [];

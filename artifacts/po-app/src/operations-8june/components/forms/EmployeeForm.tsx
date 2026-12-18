@@ -3,6 +3,7 @@ import { useForm, useFieldArray, type FieldErrors, type Resolver } from "react-h
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertEmployeeSchema, insertDependentSchema, Employee } from "@shared/schema";
 import { z } from "zod";
+import { employeeTypeDefaults } from "./employee-types";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, parseApiResponse } from "@/operations-8june/lib/queryClient";
@@ -314,7 +315,7 @@ export default function EmployeeForm({
     status: (emp?.status || "active") as EmployeeFormData["status"],
     salary: (emp as any)?.salary?.toString() || "",
     annualSalary: (emp as any)?.annualSalary?.toString() || "",
-    employmentType: (emp as any)?.employmentType || "",
+    ...employeeTypeDefaults(emp) as Pick<EmployeeFormData, "employmentType" | "visaType">,
     workType: (emp as any)?.workType || "",
     perHourCharge: (emp as any)?.perHourCharge?.toString() || "",
     nationality: (emp as any)?.nationality || "",
@@ -328,7 +329,6 @@ export default function EmployeeForm({
     nricExpiry: (emp as any)?.nricExpiry ? new Date((emp as any).nricExpiry) : null,
     demobilizationDate: (emp as any)?.demobilizationDate ? new Date((emp as any).demobilizationDate) : null,
     demobLetterName: (emp as any)?.demobLetterName || "",
-    visaType: (emp?.visaType || null) as EmployeeFormData["visaType"],
     visaRemarks: emp?.visaRemarks || "",
     passportScan: emp?.passportScan || "",
     visaScan: emp?.visaScan || "",
@@ -679,13 +679,9 @@ export default function EmployeeForm({
   }, [watchedNationality, isOpen, employee?.id]);
   const isPrNationality = nationality === "PR";
   const isHourlyWork = form.watch("workType") === "hourly";
-  const watchedEmploymentType = form.watch("employmentType");
   const watchedVisaType = form.watch("visaType");
-  const isWorkPermit = [watchedEmploymentType, watchedVisaType].some((value) => {
-    const key = String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
-    return key === "work_permit";
-  });
-  const isSPass = watchedEmploymentType === "S Pass" || String(watchedVisaType || "") === "s_pass";
+  const isWorkPermit = watchedVisaType === "work_permit";
+  const isSPass = watchedVisaType === "s_pass";
   const lockedMoneyClass = "disabled:cursor-not-allowed disabled:bg-[#F3F4F6] disabled:text-[#6B7280]";
   const isForeigner = nationality === "Foreigner";
 
@@ -1648,20 +1644,8 @@ export default function EmployeeForm({
                       <FormItem>
                         <FormLabel className={formLabelClass}>Employee Type</FormLabel>
                         <Select
-                          onValueChange={(value) => {
-                            field.onChange(value);
-                            const employment = String(form.getValues("employmentType") || "");
-                            if (employment === "Work Permit" || employment === "S Pass" || employment === "Employment Pass") {
-                              form.setValue("employmentType", "");
-                            }
-                          }}
-                          value={
-                            field.value
-                            || (watchedEmploymentType === "Work Permit" ? "work_permit"
-                              : watchedEmploymentType === "S Pass" ? "s_pass"
-                              : watchedEmploymentType === "Employment Pass" ? "employment_pass"
-                              : undefined)
-                          }
+                          onValueChange={field.onChange}
+                          value={field.value || ""}
                         >
                           <FormControl>
                             <SelectTrigger className="w-full">

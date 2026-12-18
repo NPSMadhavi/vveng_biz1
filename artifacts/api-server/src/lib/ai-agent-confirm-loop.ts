@@ -31,6 +31,34 @@ export function asksConfirmation(text: string): boolean {
 
 type ChatMessage = { role?: string; content?: unknown };
 
+// A conversational question can precede the engine's actual tool approval.
+// Only recognize a single, fully specified rename, never a list or an alternative.
+export function renameProposal(question: string) {
+  const text = question.trim().replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const pair = /^(?:do you want me to|would you like me to|shall I|should I) rename (?:the organi[sz]ation )?(["'])(.+?)\1 to (["'])(.+?)\3\?$/i.exec(text)
+    ?? /^renaming (["'])(.+?)\1 to (["'])(.+?)\3\s*[-—,:.]\s*(?:shall|should) I (?:proceed|go ahead)\?$/i.exec(text);
+  if (!pair || pair[2].includes(pair[1]) || pair[4].includes(pair[3]) || pair[2] === pair[4]) return null;
+  return { before: pair[2], after: pair[4] };
+}
+
+export type PendingRename = {
+  owner: string; sessionId: string; at: number; question: string; id: number; name: string;
+};
+
+export function confirmedRename(p: PendingRename | undefined, owner: string, sessionId: string,
+  question: string, reply: string): PendingRename | null {
+  if (!p || p.owner !== owner || p.sessionId !== sessionId || p.question !== question ||
+      Date.now() - p.at > 5 * 60_000 || !isPlainYes(reply) || /[^a-z\s.,!]/i.test(reply) ||
+      /\b(?:send|post|submit|all|them)\b/i.test(reply)) return null;
+  return p;
+}
+
+export function matchesRename(p: PendingRename, calls: Array<{name: string; arguments: Record<string, unknown>}>) {
+  if (calls.length !== 1 || calls[0].name !== "updateOrganization") return false;
+  const args = calls[0].arguments;
+  return !!args && Object.keys(args).length === 2 && String(args.id) === String(p.id) && args.name === p.name;
+}
+
 /** The assistant's message just before the user's latest one ("" when there is none). */
 export function questionBeforeLatestUser(messages: ChatMessage[]): string {
   const list = Array.isArray(messages) ? messages : [];

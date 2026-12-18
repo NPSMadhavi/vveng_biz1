@@ -129,6 +129,8 @@ async function runTests() {
   await Promise.all([p1, p2]);
   await speakOnce("msg-1", "There are 23 employees.");
   assert.equal(gatewaySpeakCalls, 1, "speakOnce must only call /api/agent/speak once per messageId");
+  await speakOnce("turn-2:sentence:0", "There are 23 employees.");
+  assert.equal(gatewaySpeakCalls, 2, "same text on a new turn must be spoken again");
   assert.equal(browserSpeakCalls, 0);
 
   // 2. Unit: 400/422 and {silent:true} never trigger browser fallback

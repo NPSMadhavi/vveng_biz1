@@ -537,7 +537,7 @@ export default function PurchaseQuotationEdit() {
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="customerId" render={({ field }) => {
-                    const selectedId = field.value != null && field.value !== "" ? String(field.value) : "";
+                    const selectedId = field.value != null ? String(field.value) : "";
                     const partyOk = isManpower ? isManpowerParty : isGeneralParty;
                     const options = customers.filter(
                       (c: any) => partyOk(c) || String(c.id) === selectedId,

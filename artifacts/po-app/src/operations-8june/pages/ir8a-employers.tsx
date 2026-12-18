@@ -713,7 +713,7 @@ export default function Ir8aEmployersPage() {
       >
         {viewEmployer && (
           <div className="space-y-6">
-            <EntityViewFieldGrid columns={2}>
+            <EntityViewFieldGrid>
               <EntityViewField label="Employer Name" value={viewEmployer.employerName || "—"} />
               <EntityViewField
                 label="UEN / Tax Reference No."
@@ -729,7 +729,7 @@ export default function Ir8aEmployersPage() {
 
             <div className="rounded-xl border border-[#EEF2F8] bg-[#F8FAFC] p-4 space-y-4">
               <h3 className="text-sm font-bold text-[#1E3A5F]">Employer's Declaration</h3>
-              <EntityViewFieldGrid columns={2}>
+              <EntityViewFieldGrid>
                 <EntityViewField label="Signatory Name" value={viewEmployer.signatoryName || "—"} />
                 <EntityViewField label="Designation" value={viewEmployer.designation || "—"} />
                 <EntityViewField label="Declaration Date" value={formatDisplayDate(viewEmployer.declarationDate)} />

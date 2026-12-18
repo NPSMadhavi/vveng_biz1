@@ -35,6 +35,7 @@ let renames = 0;
 const mockDb = {
   async query(sql: any) {
     const text = typeof sql === "string" ? sql : sql.text;
+    if (/SELECT id FROM asset_organizations WHERE company_id/.test(text)) return { rows: [{ id: 19 }] };
     if (/SELECT id, name, code, customer_id/.test(text)) return { rows: [{ id: 19, name: "Old name" }] };
     if (/^\s*UPDATE asset_organizations/.test(text)) {
       renames++;
@@ -45,13 +46,13 @@ const mockDb = {
     return { rows: [] };
   },
 };
-async function run(question: string) {
+async function run(question: string, session = { ...tenant, isAdmin: true }, history: Array<{role: string; content: string}> = []) {
   const req = {
     headers: {},
-    session: { ...tenant, isAdmin: true },
+    session,
     log: { info() {}, warn() {}, error() {} },
     body: {
-      messages: [{ role: "user", content: question }],
+      messages: [...history, { role: "user", content: question }],
       agentSessionId: tenant.sessionId,
       currentPath: "/dashboard",
       pageCatalog: [{ label: "Employees", path: "/employees" }],
@@ -137,6 +138,36 @@ await run("Rename organization 19 to Praveen solutions");
 globalThis.fetch = offline;
 assert.equal(renames, 1, JSON.stringify(feedback));
 assert.equal(feedback.content.display.recordConfirmed, true);
+
+// A conversational question turns into an engine approval after "go ahead".
+// The same change must run once without another question.
+const conversation = { ...tenant, isAdmin: true };
+const question = "Do you want me to rename “Old name” to “Praveen solutions”?";
+const request = "Can you rename the organisation to Praveen solutions?";
+const call = { name: "updateOrganization", arguments: { id: 19, name: "Praveen solutions" } };
+let approvals = 0;
+let starts = 0;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).includes("/agent/runs")) return offline(url, init);
+  const body = JSON.parse(String(init?.body));
+  if (String(url).endsWith("/continue")) {
+    if (body.approved) {
+      approvals++;
+      return Response.json({ run_id: "next", status: "awaiting_tool_execution", pending_id: "ready",
+        tool_calls: [{ ...call, id: "call-19", approved: true }] });
+    }
+    return Response.json({ run_id: "next", status: "completed", response: "Organization renamed to Praveen solutions." });
+  }
+  if (++starts === 1) return Response.json({ run_id: "first", status: "completed", response: question });
+  return Response.json({ run_id: "next", status: "awaiting_approval", pending_id: "approval",
+    question: "Shall I update the organization?", approval_for: [call] });
+};
+const asked = await run(request, conversation);
+const answer = await run("go ahead", conversation, [{ role: "user", content: request }, { role: "assistant", content: asked }]);
+globalThis.fetch = offline;
+assert.equal(approvals, 1, JSON.stringify({ asked, answer }));
+assert.equal(renames, 2);
+assert.match(answer, /renamed/i);
 
 const accept = (router as any).stack.find(
   (l: any) => l.route?.path === "/agent/ui-ack",

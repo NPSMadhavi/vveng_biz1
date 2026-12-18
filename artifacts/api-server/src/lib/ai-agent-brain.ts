@@ -212,7 +212,7 @@ type DriveInput = {
    * The user said "don't ask, just save" (save access): an approval the engine asks for is answered
    * yes here when every call waiting is covered. Tools that always ask (void, send…) still reach the user.
    */
-  autoApprove?: (toolNames: string[]) => boolean;
+  autoApprove?: (toolNames: string[], calls: NonNullable<AgentRunView["approval_for"]>) => boolean;
   /** False once a newer turn took over: then no tool runs and the engine is asked for nothing more. */
   isCurrent?: () => boolean;
   /**
@@ -257,7 +257,7 @@ async function driveBrainTurnInner(input: DriveInput): Promise<BrainOutcome> {
   const maxRounds = input.maxRounds ?? brainMaxRounds();
   for (let round = 0; round < maxRounds; round++) {
     const waiting = (view.approval_for || []).map((c) => c.name);
-    if (view.status === "awaiting_approval" && waiting.length && input.autoApprove?.(waiting)) {
+    if (view.status === "awaiting_approval" && waiting.length && input.autoApprove?.(waiting, view.approval_for || [])) {
       stillMine();
       try {
         view = await cont(view.run_id, {

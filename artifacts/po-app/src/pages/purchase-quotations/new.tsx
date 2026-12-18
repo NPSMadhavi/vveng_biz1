@@ -96,7 +96,7 @@ function blankPurchaseQuotation(isManpower: boolean): z.infer<typeof schema> {
     discountAmount: 0,
     isPrivate: false,
     manpowerDetails: { ...emptyManpowerDetails, source: "supplier" },
-    items: [{ type: "item" as const, sectionLabel: "", sectionAlign: "left" as const, partNumber: "", description: "", qty: 1, uom: isManpower ? "Hourly" : "", unitPrice: 0, discount: 0, isFoc: false, itemImage: "" }],
+    items: [{ type: "item" as const, sectionLabel: "", sectionAlign: "left" as const, partNumber: "", description: "", qty: 1, hours: "", uom: isManpower ? "Hourly" : "", unitPrice: 0, discount: 0, isFoc: false, itemImage: "" }],
   };
 }
 

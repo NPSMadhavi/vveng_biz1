@@ -5,7 +5,26 @@
 import assert from "node:assert/strict";
 import {
   asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser,
+  confirmedRename, matchesRename, renameProposal,
 } from "./ai-agent-confirm-loop.ts";
+
+const renameQuestion = "Renaming 'Praveen solutions' to 'Taloja solutions'—should I proceed?";
+assert.deepEqual(renameProposal(renameQuestion), { before: "Praveen solutions", after: "Taloja solutions" });
+assert.equal(renameProposal('Rename "Alpha" to "Bravo" or "Charlie"?'), null);
+const saved = { owner: "owner", sessionId: "session", at: Date.now(), question: renameQuestion, id: 19, name: "Taloja solutions" };
+const decide = (reply: string) => confirmedRename(saved, saved.owner, saved.sessionId, renameQuestion, reply);
+assert.equal(decide("go ahead"), saved);
+for (const reply of ["asmaya", "no", "go ahead with a different name", "go ahead 22", "yes?"]) {
+  assert.equal(decide(reply), null);
+}
+assert.equal(confirmedRename(saved, "owner", "another", renameQuestion, "yes"), null);
+assert.equal(confirmedRename({ ...saved, at: 0 }, "owner", "session", renameQuestion, "yes"), null);
+const renameCall = { name: "updateOrganization", arguments: { id: 19, name: saved.name } };
+assert.ok(matchesRename(saved, [renameCall]));
+assert.ok(!matchesRename(saved, [renameCall, renameCall]));
+for (const extra of [{ id: 20 }, { name: "Elsewhere" }, { code: "new" }]) {
+  assert.ok(!matchesRename(saved, [{ ...renameCall, arguments: { ...renameCall.arguments, ...extra } }]));
+}
 
 // The live loop: four documents, one address, "yes" asked again three times.
 const ask = "Ready to send INV13, QT13, PO30 and DO10 to isayipavankumar3@gmail.com — shall I go ahead?";

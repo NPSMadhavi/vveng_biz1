@@ -108,6 +108,7 @@ import { resolveEmailArgs } from "../lib/ai-agent-email-target.js";
 import { stepLabelFor } from "../lib/ai-agent-step-label.js";
 import { dedupeReplySentences, emptyReplyText, hasNoWords, honestReply, reasonFromUser, repeatsEarlierReply, replyNotYetSaid, VOID_REASON_NEEDED, type TurnStep } from "../lib/ai-agent-turn-reply.js";
 import { asksConfirmation, confirmedQuestion, coveredByYes, doItNowMessage, isPlainYes, questionBeforeLatestUser, yesToChoice, yesToChoiceMessage, newMessageNote } from "../lib/ai-agent-confirm-loop.js";
+import { confirmedRename, matchesRename, renameProposal } from "../lib/ai-agent-confirm-loop.js";
 import { falseFieldClaims, fieldTruthMessage } from "../lib/ai-agent-form-truth.js";
 import { BULK_FILL_TOOL, BULK_STEP_NO_QUESTIONS, BULK_STEP_TOOLS, bulkFillState, bulkFillStepMessage, bulkFillSummary, bulkFillTargets, dropAnythingElse, pageName, saveBulkFillState, unfinishedBulkFillLine } from "../lib/ai-agent-bulk-fill.js";
 import { batchStillPending, finishBatchMessage, itemsLeft, pendingBatchFromQuestion, type BatchCall, type PendingBatch } from "../lib/ai-agent-pending-batch.js";
@@ -2901,6 +2902,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         // The items that question named (kept in the session too, in case the chat history lost it).
         const sessionBatch = (req.session as any)?.vedaPendingBatch as PendingBatch | undefined;
         let yesTo = confirmedQuestion(messages, String(latestUserText));
+        const rename = confirmedRename((req.session as any)?.vedaRename, owner, sessionId, yesTo, String(latestUserText));
+        if (req.session) delete (req.session as any).vedaRename;
+        let usedRename = false;
         if (!yesTo && isPlainYes(String(latestUserText)) && batchStillPending(sessionBatch)) yesTo = sessionBatch.question;
         const yesBatch: PendingBatch | null = yesTo
           ? (pendingBatchFromQuestion(yesTo) || (batchStillPending(sessionBatch) ? sessionBatch : null))
@@ -2963,7 +2967,14 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
             requestId: turnRequestId,
             isCurrent,
             signal: turnAbort.signal,
-            autoApprove: (names) => names.every((n) => approves(n) || coveredByYes(yesTo, n)),
+            autoApprove: (names, calls) => {
+              if (rename) {
+                if (usedRename || changedStoredData || !matchesRename(rename, calls)) return false;
+                usedRename = true;
+                return true;
+              }
+              return names.every((n) => approves(n) || (!renameProposal(yesTo) && coveredByYes(yesTo, n)));
+            },
             start: () => createAgentRun({
               owner,
               message: turnMessage,
@@ -3089,7 +3100,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           const hadConversation = (messages as any[]).some((m) => m?.role === "assistant" && String(m?.content ?? "").trim());
           const asSaid = Boolean(yesTo) || pending?.status === "awaiting_approval" || !hadConversation;
           let outcome = await drive(
-            choiceYes ? yesToChoiceMessage(choiceYes)
+            rename && pending?.status !== "awaiting_approval"
+              ? doItNowMessage(rename.question) + " Organization ID: " + rename.id
+              : choiceYes ? yesToChoiceMessage(choiceYes)
               : asSaid ? String(latestUserText)
               : newMessageNote(String(latestUserText)),
             requestId, pending);
@@ -3226,6 +3239,23 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           }
           req.log?.info?.({ requestId, status: outcome.status, tools: toolsForMemory }, "[veda-brain] turn");
           text = dedupeReplySentences(text);
+          // Bind a conversational question to one server-verified organization. A real
+          // pending engine approval already has its own immutable arguments.
+          const proposal = !changedStoredData && outcome.status !== "awaiting_approval"
+            && /\borgani[sz]ations?\b/i.test(userTexts.join(" ")) && renameProposal(text);
+          if (proposal && req.session && userTexts.some(t => t.toLowerCase().includes(proposal.after.toLowerCase()))
+              && !authorizeTool(auth, "findOrganizations", {})) {
+            const matches = await pool.query(
+              "SELECT id FROM asset_organizations WHERE company_id = $1 AND lower(name) = lower($2) LIMIT 2",
+              [companyId, proposal.before],
+            ).catch(() => null);
+            if (!isCurrent()) return;
+            const id = Number(matches?.rows[0]?.id);
+            if (matches?.rows.length === 1 && Number.isSafeInteger(id) && id > 0 &&
+                !authorizeTool(auth, "updateOrganization", { id, name: proposal.after })) {
+              (req.session as any).vedaRename = { owner, sessionId, at: Date.now(), question: text, id, name: proposal.after };
+            }
+          }
           if (text) {
             emittedText = true;
             res.write(`data: ${JSON.stringify({ type: "text", content: text, requestId, sessionId, turnId, status: outcome.status })}\n\n`);

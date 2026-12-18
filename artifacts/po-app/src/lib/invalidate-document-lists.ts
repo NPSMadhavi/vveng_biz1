@@ -17,6 +17,7 @@ export type DocumentListKind =
   | "delivery-orders"
   | "proforma-invoices"
   | "vendor-proforma-invoices"
+  | "vendor-invoices"
   | "credit-notes"
   | "debit-notes"
   | "grn";
@@ -30,6 +31,7 @@ const QUERY_KEYS: Record<DocumentListKind, readonly unknown[]> = {
   "delivery-orders": getListDeliveryOrdersQueryKey(),
   "proforma-invoices": ["proforma-invoices"],
   "vendor-proforma-invoices": ["vendor-proforma-invoices"],
+  "vendor-invoices": ["vendor-invoices"],
   "credit-notes": ["credit-notes"],
   "debit-notes": ["debit-notes"],
   grn: ["grns"],

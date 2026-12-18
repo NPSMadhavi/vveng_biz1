@@ -87,7 +87,7 @@ export default function LicensesPage() {
         license.type,
         license.assetId,
         license.seats,
-        license.vendor,
+        license.vendorId,
       ].some((value) => String(value ?? "").toLowerCase().includes(q));
     });
   }, [licenses, activeTab, searchTerm]);

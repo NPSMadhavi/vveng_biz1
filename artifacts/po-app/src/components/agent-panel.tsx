@@ -912,6 +912,7 @@ function stopAllSentenceSpeakers() {
 
 /** Sentence-by-sentence streaming speaker for human-like low-latency voice replies. */
 function createSentenceSpeaker(
+  replyId: string,
   signal?: AbortSignal,
   onInterrupt?: (command: string) => void,
   // Called the moment the user is confirmed talking over her (before their sentence is finished):
@@ -923,6 +924,7 @@ function createSentenceSpeaker(
   let buf = "";
   let queue = Promise.resolve();
   let spokeAny = false;
+  let sentenceIndex = 0;
   let stopped = false;
   // ONE listener for the whole reply. A new recogniser per sentence spent most of each short
   // sentence starting up and dropped words said across sentence boundaries, so talking over
@@ -981,9 +983,12 @@ function createSentenceSpeaker(
     spokeAny = true;
     spokenSoFar = `${spokenSoFar} ${clean}`.trim().slice(-2000);
     startBargeListener();
+    // The same words in a later reply still need audio. Deduplicate only
+    // delivery of this sentence in this reply, never across turns.
+    const messageId = `${replyId}:sentence:${sentenceIndex++}`;
     queue = queue.then(async () => {
       if (stopped || signal?.aborted) return;
-      await speak(clean, signal);
+      await speak(clean, signal, "other", { messageId });
     });
   };
 
@@ -4033,7 +4038,7 @@ export function AgentPanel() {
     abortRef.current = new AbortController();
     const shouldSpeak = fromVoice || handsFree;
     const genId = _responseGen.begin();
-    const speaker = shouldSpeak ? createSentenceSpeaker(abortRef.current.signal,
+    const speaker = shouldSpeak ? createSentenceSpeaker(aid, abortRef.current.signal,
       fromVoice ? (command) => {
         isSpeakingRef.current = false;
         _isSpeakingTts = false;

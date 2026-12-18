@@ -709,7 +709,7 @@ await invalidateDocumentList(qc, "invoices");
                                   <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-2" />
                                   <FormField control={form.control} name={`items.${idx}.sectionLabel`} render={({ field: f }) => (
                                     <FormItem className="flex-1 min-w-0"><FormControl>
-                                      <RichTextEditor value={f.value} onChange={f.onChange} />
+                                      <RichTextEditor value={f.value ?? ""} onChange={f.onChange} />
                                     </FormControl></FormItem>
                                   )} />
                                   <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => remove(idx)}>
@@ -741,7 +741,7 @@ await invalidateDocumentList(qc, "invoices");
                           <td className="px-2 py-2 align-top">
                             <div className="flex gap-2 items-start">
                               <FormField control={form.control} name={`items.${idx}.description`} render={({ field: f }) => (
-                                <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={f.value} onChange={f.onChange} /></FormControl></FormItem>
+                                <FormItem className="flex-1 min-w-0"><FormControl><RichTextEditor value={f.value ?? ""} onChange={f.onChange} /></FormControl></FormItem>
                               )} />
                               <FormField control={form.control} name={`items.${idx}.itemImage`} render={({ field: f }) => (
                                 <FormItem><FormControl><ItemImageField value={f.value ?? ""} onChange={f.onChange} /></FormControl></FormItem>
