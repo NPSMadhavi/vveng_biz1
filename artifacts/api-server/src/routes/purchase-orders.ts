@@ -1,3 +1,4 @@
+import { manpowerSubtotal } from "../lib/manpower-subtotal.js";
 import { Router, type IRouter } from "express";
 import { db, pool, purchaseOrdersTable, usersTable, vendorsTable, vendorInvoicesTable, customersTable } from "@workspace/db";
 import { eq, desc, and, inArray, ilike, sql } from "drizzle-orm";
@@ -181,7 +182,7 @@ router.post("/purchase-orders", async (req, res): Promise<void> => {
     amount: item.type === "section" || item.isFoc ? 0 : (Number(item.qty) || 0) * (Number(item.unitPrice) || 0) * (1 - (Number(item.discount) || 0) / 100),
   }));
 
-  const subtotal = itemsWithAmounts.reduce((sum: number, item: any) => sum + (item.amount || 0), 0);
+  const subtotal = manpowerSubtotal(manpowerDetails) ?? itemsWithAmounts.reduce((sum: number, item: any) => sum + (item.amount || 0), 0);
   const taxAmount = (subtotal * (Number(tax) || 0)) / 100;
   const totalAmount = subtotal + taxAmount;
 
@@ -291,7 +292,7 @@ router.put("/purchase-orders/:id", async (req, res): Promise<void> => {
   // Keep cube-picked stockItemId/warehouseId if the edit payload omitted them.
   const mergedItems = mergePurchaseOrderStockMeta(itemsWithAmounts, existing[0].items as any[]);
 
-  const subtotal = mergedItems.reduce((sum: number, item: any) => sum + (item.amount || 0), 0);
+  const subtotal = manpowerSubtotal(manpowerDetails) ?? mergedItems.reduce((sum: number, item: any) => sum + (item.amount || 0), 0);
   const taxAmount = (subtotal * (Number(tax) || 0)) / 100;
   const totalAmount = subtotal + taxAmount;
 

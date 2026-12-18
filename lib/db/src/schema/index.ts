@@ -11,6 +11,7 @@ export * from "./sales-orders";
 export * from "./invoices";
 export * from "./delivery-orders";
 export * from "./settings";
+export * from "./cpf";
 export * from "./grn";
 export * from "./stock-items";
 export * from "./stock-item-purchase-prices";

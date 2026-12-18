@@ -1,3 +1,4 @@
+import { CpfRateManagement } from "@/pages/settings/cpf-rate-management";
 import { OptionalMark } from "@/components/optional-mark";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/auth-context";
@@ -67,7 +68,7 @@ function formatFinancialYear(fy: { startDate?: string; endDate?: string } | null
       year: "numeric",
     });
   };
-  return `${fmt(fy.startDate)} â€“ ${fmt(fy.endDate)}`;
+  return `${fmt(fy.startDate)} to ${fmt(fy.endDate)}`;
 }
 
 export default function Settings() {
@@ -82,7 +83,7 @@ export default function Settings() {
     const wantedRaw = new URLSearchParams(search).get("tab");
     // Tax tab was moved into Companies (next to GST Registered).
     const wanted = wantedRaw === "tax" ? "companies" : wantedRaw;
-    const SETTINGS_TABS = [{ value: "companies", adminOnly: true }, { value: "running-numbers", adminOnly: false }, { value: "currencies", adminOnly: true }, { value: "terms", adminOnly: true }, { value: "financial-years", adminOnly: true }, { value: "ai-assistant", adminOnly: true }, { value: "account", adminOnly: false }, { value: "letters", adminOnly: false }];
+    const SETTINGS_TABS = [{ value: "companies", adminOnly: true }, { value: "running-numbers", adminOnly: false }, { value: "currencies", adminOnly: true }, { value: "terms", adminOnly: true }, { value: "financial-years", adminOnly: true }, { value: "ai-assistant", adminOnly: true }, { value: "account", adminOnly: false }, { value: "letters", adminOnly: false }, { value: "cpf", adminOnly: true }];
     const known = SETTINGS_TABS.find((t) => t.value === wanted);
     return known && (!known.adminOnly || isAdmin) ? known.value : null;
   })();
@@ -640,7 +641,7 @@ export default function Settings() {
       <ManagementPageHeader title="Settings" />
 
       <Tabs value={activeTab} onValueChange={changeTab}>
-        <TabsList className="w-full justify-start border-b rounded-none bg-transparent h-auto p-0 mb-6 gap-0">
+        <TabsList className="w-full justify-start flex-wrap border-b rounded-none bg-transparent h-auto p-0 mb-6 gap-0">
           <TabsTrigger
             value="running-numbers"
             className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-4 pb-3 pt-1 text-sm font-medium gap-2"
@@ -708,6 +709,15 @@ export default function Settings() {
             <FileText className="h-4 w-4" />
             Letters
           </TabsTrigger>
+          {isAdmin && (
+            <TabsTrigger
+              value="cpf"
+              className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-4 pb-3 pt-1 text-sm font-medium gap-2"
+            >
+              <Percent className="h-4 w-4" />
+              CPF %
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* RUNNING NUMBERS */}
@@ -2015,6 +2025,11 @@ export default function Settings() {
             </CardContent>
           </Card>
         </TabsContent>
+        {isAdmin && (
+          <TabsContent value="cpf">
+            <CpfRateManagement key={selectedCompany?.id} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

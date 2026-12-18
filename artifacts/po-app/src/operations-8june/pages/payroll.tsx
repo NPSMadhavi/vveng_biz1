@@ -57,10 +57,11 @@ import {
   resolveBatchPayrollStatus,
   batchProcessPayrollForPeriod,
   getUniquePayrollRecords,
-  hasProcessedPayrollForEmployee,
   getAvailablePayslipMonthsForEmployee,
+  isFinalizedPayrollStatus,
+  payrollJoinStart,
   isPayslipMonthSelectable,
-  isPayrollProcessedForPeriod,
+
   formatPayrollMonthLabel,
   listEmployeePayrollMonths,
   recordPayrollMonthYear,
@@ -415,19 +416,12 @@ async function resolvePayslipPdfForMonth(args: {
   return buildPayslipFromSetSalary(args);
 }
 
-function findLatestAvailablePayslipMonth(
-  employeeDbId: number,
-  payrollRecords: any[],
-  now = new Date()
-): { year: number; month: number } | null {
-  const currentYear = now.getFullYear();
-  for (let year = currentYear; year >= currentYear - 5; year -= 1) {
-    const available = getAvailablePayslipMonthsForEmployee(employeeDbId, year, payrollRecords, now);
-    if (available.length > 0) {
-      return { year, month: available[available.length - 1] };
-    }
-  }
-  return null;
+function availablePayslips(employeeId: number, records: any[]) {
+  const rows = records.filter(row => Number(row.employeeId) === Number(employeeId));
+  const years = new Set(rows.map(row => Number(String(row.payPeriodStart).slice(0, 4))).filter(Boolean));
+  return [...years].sort((a, b) => b - a).flatMap(year =>
+    getAvailablePayslipMonthsForEmployee(employeeId, year, rows).reverse().map(month => ({ year, month }))
+  );
 }
 
 export default function PayrollPage() {
@@ -592,18 +586,16 @@ export default function PayrollPage() {
     return { from, to };
   }, [dateFrom, dateTo]);
 
-  const viewPayPeriodStart = normalizedDateRange.from || payPeriodStart;
-  const viewPayPeriodEnd =
-    normalizedDateRange.to ||
-    (normalizedDateRange.from
-      ? (() => {
-          // Single "Date From" → use that calendar month as the view period
-          const y = Number(normalizedDateRange.from.slice(0, 4));
-          const m = Number(normalizedDateRange.from.slice(5, 7));
-          if (y && m) return getPayPeriodForMonth(y, m).payPeriodEnd;
-          return normalizedDateRange.from;
-        })()
-      : payPeriodEnd);
+  const payslipRecords = useMemo(() => {
+    const { from, to } = normalizedDateRange;
+    return payrollRecords.filter(row => {
+      if (!isFinalizedPayrollStatus(row.status)) return false;
+      const start = String(row.payPeriodStart || "").slice(0, 10);
+      const end = String(row.payPeriodEnd || start).slice(0, 10);
+      if (workingYear.active && !isoInBounds(start, workingYear.from, workingYear.to)) return false;
+      return (!from || end >= from) && (!(to || from) || start <= (to || from));
+    });
+  }, [payrollRecords, normalizedDateRange, workingYear.active, workingYear.from, workingYear.to]);
 
   const filteredConfigs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -713,7 +705,7 @@ export default function PayrollPage() {
   const processedRowClass = "bg-[#E3F2FD] border-l-4 border-[#90CAF9]";
 
   const isConfigProcessed = (config: PayrollConfig) =>
-    isPayrollProcessedForPeriod(config.employeeId, payrollRecords, viewPayPeriodStart, viewPayPeriodEnd);
+    payslipRecords.some(row => Number(row.employeeId) === Number(config.employeeId));
 
   const configPreviews = useMemo(() => {
     const previews = new Map<number, ReturnType<typeof calculateSyncBridgePayrollPreview>>();
@@ -814,6 +806,15 @@ export default function PayrollPage() {
     setBatchPayPeriodEnd(payPeriodEnd);
   };
 
+  const batchEmployees = activeConfigs
+    .filter(c => !selectedIds.length || selectedIds.includes(c.id))
+    .map(config => ({
+      config,
+      start: payrollJoinStart(yearEmployees.find(e => Number(e.id) === Number(config.employeeId))?.joinDate),
+    }));
+  const firstBatchPeriod = batchEmployees.map(e => e.start).sort()[0];
+  const configsToProcess = batchEmployees.filter(e => e.start <= batchPayPeriodStart).map(e => e.config);
+
   const handleBatchProcessOpen = () => {
     const period = payPeriodForFinancialYear(workingYear.from, workingYear.to);
     setBatchPayPeriodStart(period.payPeriodStart);
@@ -854,13 +855,6 @@ export default function PayrollPage() {
       return;
     }
 
-    const targetConfigs =
-      selectedIds.length > 0
-        ? configs.filter((c) => selectedIds.includes(c.id))
-        : activeConfigs;
-
-    const configsToProcess = targetConfigs.filter((c) => c.isActive);
-
     if (configsToProcess.length === 0) {
       toast({
         title: "No eligible employees",
@@ -890,7 +884,8 @@ export default function PayrollPage() {
     setIsBatchProcessing(true);
 
     try {
-      const targetConfigIds = selectedIds.length > 0 ? selectedIds : undefined;
+      if (!configsToProcess.length) throw new Error("No employees have joined for this period.");
+      const targetConfigIds = configsToProcess.map(c => c.id);
       const result = await batchProcessPayrollForPeriod(
         batchPayPeriodStart,
         batchPayPeriodEnd,
@@ -947,7 +942,8 @@ export default function PayrollPage() {
   };
 
   const handlePayslipButtonClick = (config: PayrollConfig) => {
-    const latest = findLatestAvailablePayslipMonth(config.employeeId, payrollRecords);
+    const available = availablePayslips(config.employeeId, payslipRecords);
+    const latest = available[0];
     if (!latest) {
       toast({
         title: "Payslip unavailable",
@@ -957,19 +953,7 @@ export default function PayrollPage() {
       return;
     }
 
-    let availableCount = 0;
-    const currentYear = new Date().getFullYear();
-    for (let year = currentYear; year >= currentYear - 5; year -= 1) {
-      availableCount += getAvailablePayslipMonthsForEmployee(
-        config.employeeId,
-        year,
-        payrollRecords
-      ).length;
-      if (availableCount > 1) break;
-    }
-
-    // Multiple processed months → let the user choose; otherwise download immediately.
-    if (availableCount > 1) {
+    if (available.length > 1) {
       openPayslipModal(config);
       return;
     }
@@ -1162,7 +1146,7 @@ export default function PayrollPage() {
   };
 
   const handleQuickPayslipDownload = async (config: PayrollConfig) => {
-    const latest = findLatestAvailablePayslipMonth(config.employeeId, payrollRecords);
+    const latest = availablePayslips(config.employeeId, payslipRecords)[0];
     if (!latest) {
       toast({
         title: "Payslip unavailable",
@@ -1193,7 +1177,7 @@ export default function PayrollPage() {
         month: latest.month,
         year: latest.year,
         employees,
-        payrollRecords,
+        payrollRecords: payslipRecords,
         company: selectedCompany,
       });
       if (!resolved) {
@@ -1261,7 +1245,7 @@ export default function PayrollPage() {
           month,
           year: payslipYear,
           employees,
-          payrollRecords,
+          payrollRecords: payslipRecords,
           company: selectedCompany,
         });
 
@@ -1325,7 +1309,7 @@ export default function PayrollPage() {
         month,
         year: payslipYear,
         employees,
-        payrollRecords,
+        payrollRecords: payslipRecords,
         company: selectedCompany,
       });
 
@@ -1355,29 +1339,9 @@ export default function PayrollPage() {
   };
 
   const openPayslipModal = (config: PayrollConfig) => {
-    const year = new Date().getFullYear();
-
-    const findLatestSelectableMonth = (targetYear: number) => {
-      const available = getAvailablePayslipMonthsForEmployee(
-        config.employeeId,
-        targetYear,
-        payrollRecords
-      );
-      return available.length > 0 ? available[available.length - 1] : null;
-    };
-
-    let defaultYear = year;
-    let defaultMonth = findLatestSelectableMonth(year);
-
-    if (!defaultMonth) {
-      const previousYear = year - 1;
-      const previousMonth = findLatestSelectableMonth(previousYear);
-      if (previousMonth) {
-        defaultYear = previousYear;
-        defaultMonth = previousMonth;
-      }
-    }
-
+    const latest = availablePayslips(config.employeeId, payslipRecords)[0];
+    const defaultYear = latest?.year ?? new Date().getFullYear();
+    const defaultMonth = latest?.month;
     setPayslipConfig(config);
     setPayslipYear(defaultYear);
     setSelectedPayslipMonths(defaultMonth ? [defaultMonth] : []);
@@ -1385,7 +1349,7 @@ export default function PayrollPage() {
   };
 
   const payslipAvailableMonths = payslipConfig
-    ? getAvailablePayslipMonthsForEmployee(payslipConfig.employeeId, payslipYear, payrollRecords)
+    ? getAvailablePayslipMonthsForEmployee(payslipConfig.employeeId, payslipYear, payslipRecords)
     : [];
 
   const isPayslipMonthAvailable = (month: number) => payslipAvailableMonths.includes(month);
@@ -1757,7 +1721,7 @@ export default function PayrollPage() {
                           type="button"
                           title={
                             canDownloadPayslip
-                              ? `Download latest payslip for ${config.employeeName}`
+                              ? `Download payslip for ${config.employeeName}`
                               : "Process payroll first to enable payslip download"
                           }
                           disabled={!canDownloadPayslip || isBatchProcessing || isPayslipDownloading}
@@ -1887,6 +1851,7 @@ export default function PayrollPage() {
                 <Label>Pay Period Start *</Label>
                 <StringDatePicker
                   value={batchPayPeriodStart}
+                  min={firstBatchPeriod}
                   onChange={handleBatchPayPeriodChange}
                 />
               </div>
@@ -1894,10 +1859,14 @@ export default function PayrollPage() {
                 <Label>Pay Period End *</Label>
                 <StringDatePicker
                   value={batchPayPeriodEnd}
+                  min={firstBatchPeriod}
                   onChange={handleBatchPayPeriodChange}
                 />
               </div>
             </div>
+            {firstBatchPeriod && batchPayPeriodStart < firstBatchPeriod && (
+              <p role="status">Payroll starts in {derivePayrollMonthYear(firstBatchPeriod).monthLabel}.</p>
+            )}
           </div>
           <DialogFooter>
             <Button
@@ -1910,7 +1879,7 @@ export default function PayrollPage() {
             <Button
               className={payrollPrimaryButtonClass}
               onClick={confirmBatchProcess}
-              disabled={isBatchProcessing}
+              disabled={isBatchProcessing || !configsToProcess.length}
             >
               {isBatchProcessing ? "Processing..." : "Save & Process"}
             </Button>
@@ -2249,7 +2218,7 @@ export default function PayrollPage() {
                       const available = getAvailablePayslipMonthsForEmployee(
                         payslipConfig.employeeId,
                         nextYear,
-                        payrollRecords
+                        payslipRecords
                       );
                       setSelectedPayslipMonths((prev) =>
                         prev.filter((m) => available.includes(m))

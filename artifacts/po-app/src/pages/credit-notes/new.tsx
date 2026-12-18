@@ -325,7 +325,6 @@ export default function CreditNoteNew() {
       );
       qc.setQueryData(["credit-note", String(doc.id)], doc);
       await invalidateDocumentList(qc, "credit-notes");
-      await invalidateDocumentList(qc, "invoices");
       toast({ title: status === "confirmed" ? "Credit note confirmed" : "Draft saved", description: doc.cnNumber });
       if (status === "confirmed") { setShowPreview(true); }
       else { setLocation(`/credit-notes/${doc.id}`); }
@@ -454,6 +453,7 @@ export default function CreditNoteNew() {
                       <FormLabel>Tax Invoice Ref No.</FormLabel>
                       <FormControl>
                         <InvoiceRefPicker
+                          manpowerScope={isManpower}
                           value={field.value || ""}
                           loading={loadingInvoice}
                           placeholder=""
@@ -465,9 +465,10 @@ export default function CreditNoteNew() {
                             lastLoadedRef.current = "";
                             void loadFromInvoice(inv.invNumber, inv.id);
                           }}
-                          onCommitTyped={(v) => {
+                          onCommitTyped={() => {
                             lastLoadedRef.current = "";
-                            void loadFromInvoice(v);
+                            field.onChange("");
+                            toast({ title: "Select a tax invoice from this list", variant: "destructive" });
                           }}
                         />
                       </FormControl>

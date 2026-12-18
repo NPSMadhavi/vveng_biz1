@@ -144,16 +144,23 @@ async function captureFormPdf(data: Ir8aOfficialFormData) {
   const sheet = node.cloneNode(true);
   if (!(sheet instanceof HTMLElement)) return;
   layoutSheet(sheet);
+  // Draw the frame in PDF coordinates so neither side is cropped by the capture.
+  Object.assign(sheet.style, { border: "none", borderRadius: "0", boxShadow: "none", overflowWrap: "anywhere" });
   mount.appendChild(sheet);
   document.body.appendChild(mount);
   try {
+    await document.fonts.ready;
+    await Promise.all(Array.from(sheet.querySelectorAll("img"), img => img.decode().catch(() => undefined)));
+    const bounds = sheet.getBoundingClientRect();
+    const breaks = Array.from(sheet.querySelectorAll(":scope > section > *:not(:first-child)"),
+      row => row.getBoundingClientRect().bottom - bounds.top);
     const canvas = await html2canvas(sheet, {
       scale: 2,
       backgroundColor: "#ffffff",
       useCORS: true,
       logging: false,
-      width: sheet.scrollWidth,
-      height: sheet.scrollHeight,
+      width: Math.ceil(bounds.width),
+      height: Math.ceil(bounds.height),
     });
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -161,19 +168,26 @@ async function captureFormPdf(data: Ir8aOfficialFormData) {
     const margin = 6;
     const usableWidth = pageWidth - margin * 2;
     const usableHeight = pageHeight - margin * 2;
-    const imgWidth = usableWidth;
-    const imgHeight = (canvas.height * imgWidth) / canvas.width;
-    const imgData = canvas.toDataURL("image/jpeg", 0.95);
-
-    let heightLeft = imgHeight;
-    let position = margin;
-    doc.addImage(imgData, "JPEG", margin, position, imgWidth, imgHeight);
-    heightLeft -= usableHeight;
-    while (heightLeft > 1) {
-      position = margin - (imgHeight - heightLeft);
-      doc.addPage();
-      doc.addImage(imgData, "JPEG", margin, position, imgWidth, imgHeight);
-      heightLeft -= usableHeight;
+    const mmPerPixel = usableWidth / canvas.width;
+    const capacity = Math.floor(usableHeight / mmPerPixel);
+    const stops = breaks.map(y => Math.round(y * canvas.width / bounds.width)).reverse();
+    const page = document.createElement("canvas");
+    page.width = canvas.width;
+    for (let top = 0; top < canvas.height;) {
+      const limit = top + capacity;
+      const bottom = limit >= canvas.height ? canvas.height :
+        (stops.find(y => y > top && y <= limit) ?? limit);
+      page.height = bottom - top;
+      const ctx = page.getContext("2d");
+      if (!ctx) throw new Error("Unable to render IR8A page");
+      ctx.drawImage(canvas, 0, top, page.width, page.height, 0, 0, page.width, page.height);
+      if (top) doc.addPage();
+      const height = page.height * mmPerPixel;
+      doc.addImage(page.toDataURL("image/jpeg", 0.95), "JPEG", margin, margin, usableWidth, height);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.rect(margin, margin, usableWidth, height);
+      top = bottom;
     }
 
     const safeName = (data.employeeName || "form").replace(/[^\w.-]+/g, "-");

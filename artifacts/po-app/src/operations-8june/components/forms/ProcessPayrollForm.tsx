@@ -27,6 +27,7 @@ import {
   resolveBatchPayrollStatus,
   derivePayrollMonthYear,
   getLastCompletedPayPeriod,
+  payrollJoinStart,
   normalizePayPeriodFromDate,
   payPeriodForFinancialYear,
   isPayPeriodEligibleForProcessing,
@@ -301,10 +302,15 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
     return activeConfigEmployeePairs.filter(({ employee }) => ids.has(Number(employee.id)));
   }, [activeConfigEmployeePairs, customerId, deploymentLinks]);
 
-  const scopedConfigs = useMemo(
-    () => scopedPairs.map(({ config }) => config),
-    [scopedPairs],
+  const firstPeriod = isAllEmployees
+    ? scopedPairs.map(({ employee }) => payrollJoinStart(employee.joinDate)).sort()[0]
+    : payrollJoinStart(selectedEmployee?.joinDate);
+  const beforeJoining = !!firstPeriod && payPeriodStart < firstPeriod;
+  const eligiblePairs = useMemo(
+    () => scopedPairs.filter(({ employee }) => payrollJoinStart(employee.joinDate) <= payPeriodStart),
+    [scopedPairs, payPeriodStart],
   );
+  const scopedConfigs = eligiblePairs.map(({ config }) => config);
 
   const handleCustomerChange = (id: string) => {
     setCustomerId(id);
@@ -400,9 +406,9 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
 
   const calculationPreview = useMemo((): PreviewView | null => {
     if (isAllEmployees) {
-      if (scopedPairs.length === 0) return null;
+      if (eligiblePairs.length === 0) return null;
 
-      const previews = scopedPairs.map(({ config, employee }) =>
+      const previews = eligiblePairs.map(({ config, employee }) =>
         buildEmployeePreview(config, employee)
       );
 
@@ -444,7 +450,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
       employeeCount: 1,
       ratesMixed: false,
     };
-  }, [isAllEmployees, scopedPairs, payrollConfig, selectedEmployee]);
+  }, [isAllEmployees, eligiblePairs, payrollConfig, selectedEmployee]);
 
   const processPayrollMutation = useMutation({
     mutationFn: async (
@@ -588,6 +594,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
   });
 
   const onSubmit = (data: ProcessPayrollFormData) => {
+    if (firstPeriod && data.payPeriodStart < firstPeriod) return;
     if (!isPayPeriodEligibleForProcessing(data.payPeriodStart, data.payPeriodEnd)) {
       toast({
         title: "Month not ready",
@@ -711,7 +718,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
     }
   };
 
-  const isSubmitDisabled = processPayrollMutation.isPending || !calculationPreview;
+  const isSubmitDisabled = processPayrollMutation.isPending || !calculationPreview || beforeJoining;
 
   if (configsLoading || employeesLoading) {
     return (
@@ -868,6 +875,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                           <FormLabel className="text-[17px] font-semibold text-[#334155]">Pay Period Start *</FormLabel>
                           <FormControl>
                             <StringDatePicker
+                              min={firstPeriod}
                               value={field.value ?? ""}
                               onChange={(v) => applyPayPeriodMonth(v ?? "", form.setValue)}
                             />
@@ -884,6 +892,7 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                           <FormLabel className="text-[17px] font-semibold text-[#334155]">Pay Period End *</FormLabel>
                           <FormControl>
                             <StringDatePicker
+                              min={firstPeriod}
                               value={field.value ?? ""}
                               onChange={(v) => applyPayPeriodMonth(v ?? "", form.setValue)}
                             />
@@ -893,6 +902,9 @@ export default function ProcessPayrollForm({ onSuccess, onCancel }: ProcessPayro
                       )}
                     />
                   </div>
+                  {beforeJoining && <p role="status" className="text-sm text-amber-700">
+                    Payroll starts in {derivePayrollMonthYear(firstPeriod).monthLabel}. Select that month or later.
+                  </p>}
                 </div>
               </section>
 

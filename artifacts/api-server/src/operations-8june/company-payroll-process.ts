@@ -5,7 +5,10 @@ import {
   calculateProcessPayroll,
   calculateAgeFromDob,
   mapEmployeeResidency,
+  type CpfRateOverride,
 } from "./singapore-payroll-shared";
+import { calculateCpfForCompany, ensureCpfSchema } from "../lib/cpf-rate-service.js";
+import { getCpfAgeForPayrollMonth } from "../lib/cpf-engine.js";
 import { resolvePayrollEarnings, splitEarnings } from "./payroll-earnings";
 import {
   derivePayrollMonthYear,
@@ -37,7 +40,16 @@ export interface BatchPayrollSummary {
   failures: { employeeName: string; message: string }[];
 }
 
+function joinedByPeriod(joinDate: string | Date | null, period: string) {
+  if (!joinDate) return true;
+  const date = new Date(joinDate);
+  if (!Number.isFinite(date.getTime())) return false;
+  // Compare calendar months in Singapore, including dates saved as UTC timestamps.
+  return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 7) <= period.slice(0, 7);
+}
+
 interface DbEmployee {
+  join_date: string | Date | null;
   id: number;
   employee_id: string;
   name: string;
@@ -129,6 +141,9 @@ function calculatePayrollAmounts(params: {
   age: number;
   nationality?: string | null;
   prStatus?: string | null;
+  cpfRates?: CpfRateOverride | null;
+  payrollYear?: number;
+  cpfSnapshot?: Record<string, unknown> | null;
 }) {
   const hourlyNormalPay = Number(params.allowances.hourlyNormalPay) || 0;
   const perHourCharge = Number(params.allowances.perHourCharge) || 0;
@@ -157,6 +172,9 @@ function calculatePayrollAmounts(params: {
     monthlyAllowances: earnings.taxableEarnings,
     monthlyDeductions: deductionsTotal,
     overtimePay: earnings.overtimePay,
+    cpfRates: params.cpfRates,
+    payrollYear: params.payrollYear,
+    useOfficialRounding: true,
   });
 
   return {
@@ -171,7 +189,70 @@ function calculatePayrollAmounts(params: {
     deductionsTotal: calc.deductionsTotal,
     employeeCpfRate: calc.cpfEmployeeRate,
     employerCpfRate: calc.cpfEmployerRate,
+    cpfSnapshot: params.cpfSnapshot ?? null,
+    cpfConfigurationId: (params.cpfSnapshot?.configurationId as number | null | undefined) ?? null,
+    cpfConfigurationVersion: (params.cpfSnapshot?.configurationVersion as number | null | undefined) ?? null,
   };
+}
+
+async function resolveCpfForPayroll(
+  companyId: number,
+  employee: DbEmployee,
+  payPeriodStart: string,
+  ordinaryWages: number,
+) {
+  const { year, month } = derivePayrollMonthYear(payPeriodStart);
+  const { residencyType, prYear } = mapEmployeeResidency({
+    nationality: employee.nationality,
+    prStatus: employee.pr_status,
+  });
+  try {
+    await ensureCpfSchema();
+    const result = await calculateCpfForCompany(companyId, {
+      dateOfBirth: employee.date_of_birth,
+      payrollYear: year,
+      payrollMonth: month,
+      ordinaryWages,
+      additionalWages: 0,
+      citizenshipStatus: residencyType,
+      sprYear: prYear,
+    });
+    return {
+      age: result.cpfAge,
+      cpfRates: {
+        employerRate: result.employerPercent / 100,
+        employeeRate: result.employeePercent / 100,
+        wageCeiling: result.ordinaryWageCeiling,
+      } satisfies CpfRateOverride,
+      payrollYear: year,
+      cpfSnapshot: {
+        payrollMonth: `${year}-${String(month).padStart(2, "0")}`,
+        ageGroup: result.ageGroupLabel,
+        ageGroupKey: result.ageGroupKey,
+        citizenshipStatus: result.citizenshipStatus,
+        sprYear: result.sprYear,
+        configurationId: result.configurationId,
+        configurationName: result.configurationName,
+        configurationVersion: result.configurationVersion,
+        effectiveFrom: result.effectiveFrom,
+        effectiveTo: result.effectiveTo,
+        employerPercent: result.employerPercent,
+        employeePercent: result.employeePercent,
+        employerCpf: result.employerCpf,
+        employeeCpf: result.employeeCpf,
+        totalCpf: result.totalCpf,
+        ordinaryWageCeiling: result.ordinaryWageCeiling,
+        breakdown: result.breakdown,
+      },
+    };
+  } catch {
+    return {
+      age: getCpfAgeForPayrollMonth(employee.date_of_birth, year, month),
+      cpfRates: null,
+      payrollYear: year,
+      cpfSnapshot: null,
+    };
+  }
 }
 
 function resolveMonthlySalaryFromEmployee(employee: DbEmployee): number | null {
@@ -451,17 +532,41 @@ async function upsertPayrollRecord(
   const baseSalary = Number(activeConfig.base_salary) || 0;
   const allowances = parsePayrollComponents(activeConfig.allowances);
   const deductions = parsePayrollComponents(activeConfig.deductions);
-  const age = calculateAgeFromDob(employee.date_of_birth);
   const overtimeRate = resolveOvertimeRate(baseSalary);
+  const earningsPreview = resolvePayrollEarnings({
+    allowances,
+    overtimeHours,
+    overtimeRate,
+  });
+  const periodSalaryPreview = (() => {
+    const hourlyNormalPay = Number(allowances.hourlyNormalPay) || 0;
+    const perHourCharge = Number(allowances.perHourCharge) || 0;
+    const workingDays = Number(allowances.normalWorkingDays) || 0;
+    if (hourlyNormalPay > 0) return round2(hourlyNormalPay);
+    if (perHourCharge > 0 && workingDays > 0) return round2(perHourCharge * workingDays);
+    return baseSalary;
+  })();
+  const ordinaryWagesForCpf = round2(
+    Math.max(0, periodSalaryPreview + earningsPreview.taxableEarnings + earningsPreview.overtimePay),
+  );
+  const cpfResolved = await resolveCpfForPayroll(
+    companyId,
+    employee,
+    payPeriodStart,
+    ordinaryWagesForCpf,
+  );
   const amounts = calculatePayrollAmounts({
     baseSalary,
     overtimeHours,
     overtimeRate,
     allowances,
     deductions,
-    age,
+    age: cpfResolved.age,
     nationality: employee.nationality,
     prStatus: employee.pr_status,
+    cpfRates: cpfResolved.cpfRates,
+    payrollYear: cpfResolved.payrollYear,
+    cpfSnapshot: cpfResolved.cpfSnapshot,
   });
 
   const existing = await findPayrollRecordForPeriod(
@@ -487,6 +592,11 @@ async function upsertPayrollRecord(
     amounts.netPay,
     amounts.employeeCpf,
     amounts.employerCpf,
+    amounts.employeeCpfRate,
+    amounts.employerCpfRate,
+    amounts.cpfConfigurationId,
+    amounts.cpfConfigurationVersion,
+    amounts.cpfSnapshot ? JSON.stringify(amounts.cpfSnapshot) : null,
   ];
 
   if (!existing) {
@@ -497,8 +607,10 @@ async function upsertPayrollRecord(
          base_salary, overtime_hours, overtime_pay,
          allowances, deductions,
          gross_pay, net_pay, cpf_employee, cpf_employer,
+         cpf_employee_rate, cpf_employer_rate,
+         cpf_configuration_id, cpf_configuration_version, cpf_snapshot,
          status, processed_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, 'processed', NOW())
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, 'processed', NOW())
        RETURNING *`,
       payloadValues,
     );
@@ -542,10 +654,15 @@ async function upsertPayrollRecord(
        net_pay = $10,
        cpf_employee = $11,
        cpf_employer = $12,
+       cpf_employee_rate = $13,
+       cpf_employer_rate = $14,
+       cpf_configuration_id = $15,
+       cpf_configuration_version = $16,
+       cpf_snapshot = $17::jsonb,
        status = 'processed',
        processed_at = COALESCE(processed_at, NOW()),
        updated_at = NOW()
-     WHERE id = $13 AND company_id = $14
+     WHERE id = $18 AND company_id = $19
      RETURNING *`,
     [
       activeConfig.id,
@@ -560,6 +677,11 @@ async function upsertPayrollRecord(
       amounts.netPay,
       amounts.employeeCpf,
       amounts.employerCpf,
+      amounts.employeeCpfRate,
+      amounts.employerCpfRate,
+      amounts.cpfConfigurationId,
+      amounts.cpfConfigurationVersion,
+      amounts.cpfSnapshot ? JSON.stringify(amounts.cpfSnapshot) : null,
       existing.id,
       companyId,
     ],
@@ -611,6 +733,10 @@ export async function processIndividualPayrollCompany(
     }
 
     const { config, employee } = ctx;
+    if (!joinedByPeriod(employee.join_date, normalizedPayPeriodStart)) {
+      res.status(400).json({ message: "Payroll cannot start before the employee's joining month." });
+      return;
+    }
     const forceOverwriteFlag = parseForceOverwriteFlag(forceOverwrite);
 
     const result = await upsertPayrollRecord(
@@ -715,11 +841,13 @@ export async function batchProcessPayrollCompany(
       return;
     }
 
-    let configsResult = await pool.query<DbPayrollConfig>(
-      `SELECT * FROM employee_payroll WHERE company_id = $1 AND is_active = true`,
+    const configsResult = await pool.query<DbPayrollConfig & Pick<DbEmployee, "join_date">>(
+      `SELECT p.*, e.join_date FROM employee_payroll p
+       JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
+       WHERE p.company_id = $1 AND p.is_active = true`,
       [companyId],
     );
-    let configs = configsResult.rows;
+    let configs = configsResult.rows.filter(row => joinedByPeriod(row.join_date, resolvedPayPeriodStart));
 
     if (Array.isArray(payrollConfigIds) && payrollConfigIds.length > 0) {
       const idSet = new Set(payrollConfigIds.map(Number));

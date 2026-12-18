@@ -47,17 +47,20 @@ export async function computeCustomerReceivables(
   }
 
   const { rows } = await pool.query(
-    `SELECT id, inv_number, customer_name, issue_date, total_amount, status, payment_terms, sales_person
+    `SELECT id, inv_number, customer_name, issue_date, total_amount -
+       COALESCE((SELECT SUM(p.amount) FROM invoice_payments p WHERE p.invoice_id=invoices.id
+         AND p.company_id=invoices.company_id AND p.payment_date <= $2),0) AS total_amount,
+       status, payment_terms, sales_person
      FROM invoices
      WHERE company_id = $1
        AND COALESCE(is_deleted, 0) = 0
-       AND status NOT IN ('draft', 'void', 'paid')
+       AND status NOT IN ('draft', 'void', 'cancelled', 'paid')
        AND COALESCE(issue_date, to_char(created_at::date, 'YYYY-MM-DD')) <= $2
        ${nameFilter}`,
     params,
   );
 
-  const byCustomer: Record<string, CustomerArBucket> = {};
+  const byCustomer: Record<string, CustomerArBucket> = Object.create(null);
   for (const inv of rows) {
     const name = inv.customer_name || "Unknown";
     const amount = parseFloat(inv.total_amount ?? "0");
@@ -84,6 +87,18 @@ export async function computeCustomerReceivables(
     });
   }
 
+  const credits = await pool.query(
+    `SELECT customer_name, SUM(total_amount) AS amount FROM credit_notes
+     WHERE company_id=$1 AND status='confirmed' AND COALESCE(is_deleted,0)=0
+       AND COALESCE(NULLIF(issue_date,''),created_at::date::text) <= $2 ${nameFilter}
+     GROUP BY customer_name`, params);
+  for (const credit of credits.rows) {
+    const name = Object.keys(byCustomer).find(n => n.trim().toLowerCase() === credit.customer_name.trim().toLowerCase())
+      ?? credit.customer_name;
+    const bucket = byCustomer[name] ??= { customerName: name, current: 0, b1_30: 0, b31_60: 0, b61_90: 0, b91plus: 0, total: 0, invoices: [] };
+    bucket.current -= Number(credit.amount);
+    bucket.total -= Number(credit.amount);
+  }
   const customers = Object.values(byCustomer)
     .sort((a, b) => b.total - a.total)
     .map((c) => ({

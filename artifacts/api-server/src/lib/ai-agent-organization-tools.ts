@@ -137,6 +137,16 @@ export async function runOrganizationTool(
       if (!cur) return { error: "Organization not found." };
       const name = given(args, "name") ?? cur.name;
       if (!name) return { error: "The name cannot be empty." };
+      if (typeof args.expectedName === "string") {
+        const { rows } = await query(
+          `UPDATE asset_organizations SET name = $1, updated_at = NOW()
+           WHERE id = $2 AND company_id = $3 AND lower(name) = lower($4)
+           RETURNING id, name, code`,
+          [name, id, companyId, args.expectedName],
+        );
+        if (!rows[0]) return { error: "Organization changed since confirmation." };
+        return { updated: true, previousName: cur.name, organization: rows[0] };
+      }
       const pick = (key: string, col: string) => {
         const v = given(args, key);
         return v === undefined ? cur[col] : (v || null);

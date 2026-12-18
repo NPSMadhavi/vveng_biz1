@@ -521,6 +521,7 @@ router.post("/customers", async (req, res) => {
     currency: currency ? String(currency).trim() || null : null,
     gstRegistered: gstOn,
     gstNo: gstOn && gstNo && String(gstNo).trim() ? String(gstNo).trim() : null,
+    isActive: req.body.isActive !== false,
     creditLimitEnabled: limitEnabled,
     creditLimit: creditLimitValue,
     shipToAddress: shipToAddress ? String(shipToAddress).trim() || null : null,

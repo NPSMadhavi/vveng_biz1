@@ -1,3 +1,4 @@
+import { vendorQuotationDetails } from "@/lib/vendor-quotation-hours";
 import { FormAmountInput, FormQtyInput } from "@/components/form-qty-input";
 import { useDocNav } from "@/lib/doc-nav";
 import { emptyManpowerDetails, manpowerDetailsSchema, ManpowerCustomerExtraFields, ManpowerLineItemsTable, ManpowerServiceDateFields, quotationLineAmount, ManpowerCustomerBillingRatesCard, ManpowerRequirementsCard, blankManpowerLine } from "@/components/manpower-quotation-fields";
@@ -203,7 +204,7 @@ export default function PurchaseQuotationEdit() {
       notes: doc.notes || "",
       currency: doc.currency || "SGD",
       status: (doc.status as any) || "draft",
-      manpowerDetails: { ...emptyManpowerDetails, ...(d.manpowerDetails || {}), source: "supplier" },
+      manpowerDetails: { ...emptyManpowerDetails, ...vendorQuotationDetails(d.manpowerDetails, items), source: "supplier" },
       tax: derivedTaxPct,
       discountAmount: Number(d.discountAmount ?? d.discount_amount) || 0,
       isPrivate: d.isPrivate ?? d.is_private ?? false,

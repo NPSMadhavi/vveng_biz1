@@ -1,3 +1,4 @@
+import { manpowerSubtotal } from "../lib/manpower-subtotal.js";
 import { Router, type IRouter } from "express";
 import {
   db,
@@ -113,7 +114,9 @@ async function upsertVendor(
 
 function calculate(body: any) {
   const items = Array.isArray(body.items) ? body.items : [];
-  const subtotal = items.reduce((sum: number, item: any) => {
+  // Manpower forms send a placeholder item. The supplier billing rows carry
+  // the actual headcount, hours and hourly rates shown in the quotation.
+  const subtotal = manpowerSubtotal(body.manpowerDetails) ?? items.reduce((sum: number, item: any) => {
     if (item.type === "section" || item.isFoc) return sum;
     const fallback = (Number(item.qty) || 0) * (Number(item.unitPrice) || 0) * (1 - (Number(item.discount) || 0) / 100);
     return sum + (Number.isFinite(Number(item.amount)) ? Number(item.amount) : fallback);
@@ -366,7 +369,8 @@ router.post("/purchase-quotations/:id/convert-to-po", async (req, res): Promise<
     const unitPrice = (Number(item.unitPrice) || 0) * (1 - (Number(item.discount) || 0) / 100) * discountRatio;
     return { ...item, discount: undefined, unitPrice, amount: (Number(item.qty) || 0) * unitPrice };
   });
-  const poSubtotal = poItems.reduce((sum: number, item: any) => item.type === "section" || item.isFoc ? sum : sum + Number(item.amount || 0), 0);
+  const billingSubtotal = manpowerSubtotal(quotation.manpowerDetails);
+  const poSubtotal = billingSubtotal !== undefined ? billingSubtotal * discountRatio : poItems.reduce((sum: number, item: any) => item.type === "section" || item.isFoc ? sum : sum + Number(item.amount || 0), 0);
   const taxRate = Math.max(0, Number(quotation.subtotal) - Number(quotation.discountAmount)) > 0
     ? Number(quotation.tax) / (Number(quotation.subtotal) - Number(quotation.discountAmount)) * 100
     : 0;
@@ -422,7 +426,7 @@ router.post("/purchase-quotations/:id/convert-to-vendor-invoice", async (req, re
     res.status(404).json({ error: "Purchase quotation not found" });
     return;
   }
-  if (!["confirmed", "sent"].includes(quotation.status)) {
+  if (!["confirmed", "sent", "converted_to_po"].includes(quotation.status)) {
     res.status(409).json({ error: "Confirm the purchase quotation before converting it" });
     return;
   }

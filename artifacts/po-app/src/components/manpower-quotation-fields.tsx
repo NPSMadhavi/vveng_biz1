@@ -1,3 +1,4 @@
+import { hasBillingData } from "@/lib/vendor-quotation-hours";
 import { FormAmountInput, FormQtyInput } from "@/components/form-qty-input";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -57,6 +58,9 @@ export const manpowerDetailsSchema = z.object({
   customerRateOt15: z.string().optional(),
   customerRateGst: z.string().optional(),
   customerBillingRates: z.array(z.object({
+    type: z.enum(["item", "section"]).optional(),
+    sectionLabel: z.string().optional(),
+    hours: z.coerce.string().nullish(),
     designation: z.string().optional(),
     workers: z.string().optional(),
     category: z.string().optional(),
@@ -405,7 +409,6 @@ export function ManpowerRequirementsCard({
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const draftNameRef = useRef("");
-  const [created, setCreated] = useState<string[]>([]);
   const [addError, setAddError] = useState("");
   const [createdWorkers, setCreatedWorkers] = useState<string[]>([]);
   const [workerError, setWorkerError] = useState("");
@@ -417,7 +420,6 @@ export function ManpowerRequirementsCard({
   const [newWorkerName, setNewWorkerName] = useState("");
   const [newWorkerDesignation, setNewWorkerDesignation] = useState("");
   const [createWorkerError, setCreateWorkerError] = useState("");
-  const [selectedDesignation, setSelectedDesignation] = useState("");
 
   const handleSaveNewWorker = () => {
     const name = newWorkerName.replace(/^,+|,+$/g, "").trim();
@@ -446,7 +448,7 @@ export function ManpowerRequirementsCard({
 
     // Keep designation list parallel to worker names (one entry per worker for the view list).
     {
-      const currentDesig = String(getValues("manpowerDetails.designation") || selectedDesignation || "");
+      const currentDesig = String(getValues("manpowerDetails.designation") || "");
       const existingDesigs = currentDesig
         .split(",")
         .map((v) => v.trim().replace(/^,+|,+$/g, ""));
@@ -462,7 +464,6 @@ export function ManpowerRequirementsCard({
         existingDesigs.push(designation);
       }
       const cleanedDesigs = existingDesigs.slice(0, next.length).join(", ");
-      setSelectedDesignation(designation);
       setValue("manpowerDetails.designation", cleanedDesigs, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
       setCreating(false);
       setDraftName("");
@@ -525,18 +526,6 @@ export function ManpowerRequirementsCard({
   }, [selectedCustomer?.id, customerSupervisors, watchedSupervisorId, watchedEmployeeSupervisors, setValue]);
   const watchedDesignation = String(useWatch({ control, name: "manpowerDetails.designation" }) || "").trim();
   const watchedWorkerNames = String(useWatch({ control, name: "manpowerDetails.workerNames" }) || "");
-  const lineItems = useWatch({ control, name: "items" }) || [];
-  const designationOptions = useMemo(() => {
-    const fromLines = (lineItems as Array<{ description?: string }>)
-      .map((item) => String(item?.description || "").trim())
-      .filter(Boolean);
-    return Array.from(new Set([
-      ...created,
-      ...fromLines,
-      ...(selectedDesignation ? [selectedDesignation] : []),
-      ...(watchedDesignation ? [watchedDesignation] : []),
-    ]));
-  }, [created, lineItems, selectedDesignation, watchedDesignation]);
 
   const workerList = useMemo(
     () => watchedWorkerNames.split(",").map((v) => v.trim()).filter(Boolean),
@@ -550,12 +539,6 @@ export function ManpowerRequirementsCard({
     () => Array.from(new Set([...createdWorkers, ...workerList])),
     [createdWorkers, workerList],
   );
-
-  useEffect(() => {
-    if (watchedDesignation && !selectedDesignation) {
-      setSelectedDesignation(watchedDesignation);
-    }
-  }, [watchedDesignation, selectedDesignation]);
 
   useEffect(() => {
     if (workerList.length > 0) {
@@ -600,12 +583,12 @@ export function ManpowerRequirementsCard({
     }
     // Group selected employees by designation and populate Customer Billing Rates
     const existingRates = Array.isArray(getValues("manpowerDetails.customerBillingRates"))
-      ? (getValues("manpowerDetails.customerBillingRates") as Array<{ designation?: string; rate?: string }>)
+      ? (getValues("manpowerDetails.customerBillingRates") as Array<{ designation?: string; rate?: string; hours?: string }>)
       : [];
-    const rateByDesig = new Map<string, string>();
+    const rateByDesig = new Map<string, (typeof existingRates)[number]>();
     for (const r of existingRates) {
       const key = String(r.designation || "").trim().toLowerCase();
-      if (key && r.rate) rateByDesig.set(key, String(r.rate));
+      if (key) rateByDesig.set(key, r);
     }
     const grouped = new Map<string, { designation: string; count: number }>();
     for (const emp of picked) {
@@ -621,7 +604,8 @@ export function ManpowerRequirementsCard({
     const nextBillingRows = Array.from(grouped.entries()).map(([key, g]) => ({
       designation: g.designation,
       workers: String(g.count),
-      rate: rateByDesig.get(key) || "",
+      rate: rateByDesig.get(key)?.rate || "",
+      hours: rateByDesig.get(key)?.hours ?? "",
     }));
     setValue("manpowerDetails.customerBillingRates", nextBillingRows, { shouldDirty: true });
     setCreating(false);
@@ -656,7 +640,6 @@ export function ManpowerRequirementsCard({
     }
     addingRef.current = true;
     setAddError("");
-    setCreated((current) => (current.includes(name) ? current : [...current, name]));
     const line = blankManpowerLine({ ...details, designation: name });
     draftNameRef.current = "";
     setDraftName("");
@@ -812,7 +795,6 @@ export function ManpowerRequirementsCard({
                         desigParts.push(""); // empty slot for the new worker
                         const newDesigStr = desigParts.slice(0, next.length).join(", ");
                         setValue("manpowerDetails.designation", newDesigStr, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                        setSelectedDesignation("");
                       }
                     }}
                   >
@@ -851,38 +833,21 @@ export function ManpowerRequirementsCard({
           )}
 
           <FormField control={control} name="manpowerDetails.designation" render={({ field }) => {
-            // If multiple workers exist, show only the last worker's designation (most recently added).
-            // The full comma-separated string is stored in field.value for data purposes.
-            const rawValue = field.value !== undefined && field.value !== "" ? String(field.value) : (selectedDesignation || "");
-            const parts = rawValue.split(",").map((v) => v.trim()).filter(Boolean);
-            const displayValue = parts.length > 1 ? (parts[parts.length - 1] || "") : (parts[0] || "");
             return (
               <FormItem className="min-w-0">
                 <FormLabel>Designation</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    value={displayValue}
-                    placeholder="Create designation"
-                    onChange={(e) => {
-                      const newVal = e.target.value;
-                      setSelectedDesignation(newVal);
-                      // Update the last worker's designation slot in the parallel list
-                      const currentDesig = String(getValues("manpowerDetails.designation") || "");
-                      const desigParts = currentDesig.split(",").map((v) => v.trim());
-                      const workerCount = workerList.length;
-                      if (workerCount > 1) {
-                        while (desigParts.length < workerCount) desigParts.push("");
-                        desigParts[workerCount - 1] = newVal;
-                        const joined = desigParts.slice(0, workerCount).join(", ");
-                        field.onChange(joined);
-                        setValue("manpowerDetails.designation", joined, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                      } else {
-                        field.onChange(newVal);
-                        setValue("manpowerDetails.designation", newVal, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                      }
-                    }}
-                  />
+                  {workerList.length > 1 ? (
+                    <Textarea
+                      {...field}
+                      rows={1}
+                      className="min-h-10 [field-sizing:content] leading-5"
+                      value={field.value ?? ""}
+                      placeholder="Designations in worker order, separated by commas"
+                    />
+                  ) : (
+                    <Input {...field} value={field.value ?? ""} placeholder="Create designation" />
+                  )}
                 </FormControl>
                 {addError ? <p className="text-sm font-medium text-destructive">{addError}</p> : null}
               </FormItem>
@@ -1079,7 +1044,6 @@ export function ManpowerRequirementsCard({
                                     setValue("manpowerDetails.workerNames", next.join(", "), { shouldDirty: true });
                                     setValue("manpowerDetails.workers", next.length ? String(next.length) : "", { shouldDirty: true });
                                     setValue("manpowerDetails.designation", nextDesigs.join(", "), { shouldDirty: true });
-                                    setSelectedDesignation(nextDesigs.filter(Boolean).join(", "));
                                   }}
                                 >
                                   <Trash2 className="h-4 w-4" />
@@ -1114,7 +1078,7 @@ export function ManpowerRequirementsCard({
             if (!open) setEditingWorkerIndex(null);
           }}
         >
-          <DialogContent className="z-[80] sm:max-w-[460px] gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl shadow-[0_24px_64px_rgba(15,23,42,0.22)] [&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]">
+          <DialogContent className="z-[80] sm:max-w-[540px] gap-0 overflow-hidden border-0 p-0 sm:rounded-2xl shadow-[0_24px_64px_rgba(15,23,42,0.22)] [&>button]:right-4 [&>button]:top-4 [&>button]:flex [&>button]:h-8 [&>button]:w-8 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#E2E8F0] [&>button]:bg-white [&>button]:opacity-100 [&>button]:shadow-sm [&>button]:hover:bg-[#F8FAFC]">
             <div className="relative overflow-hidden border-b border-[#EEF2F7] bg-gradient-to-br from-[#F8FBFF] via-white to-[#EEF4FF] px-6 pb-5 pt-6">
               <div
                 className="pointer-events-none absolute -right-8 -top-10 h-36 w-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.22)_0%,transparent_70%)]"
@@ -1325,7 +1289,7 @@ export function ManpowerCustomerBillingRatesViewCard({
     const firstItem = regularItems.find((it: any) => Number(it.unitPrice) > 0) || regularItems[0];
     if (firstItem) {
       const up = Number(firstItem.unitPrice) || 0;
-      const otVal = Number((firstItem as any).otUnitPrice) || Number((firstItem as any).otRate) || (up > 0 ? Math.round(up * 1.5 * 100) / 100 : 0);
+      const otVal = Number((firstItem as any).otUnitPrice) || Number((firstItem as any).otRate) || 0;
       const gst = (firstItem as any).gst || md.customerRateGst || "Applicable";
       if (up > 0) {
         rawRates.push({ category: "Normal Hour", rate: up, gst });
@@ -1341,7 +1305,7 @@ export function ManpowerCustomerBillingRatesViewCard({
     rawRates.push({ category: "OT 1.5x", rate: "", gst: "Applicable" });
   }
 
-  const rows = rawRates;
+  const rows = rawRates.filter(hasBillingData);
 
   return (
     <Card>
@@ -1355,6 +1319,7 @@ export function ManpowerCustomerBillingRatesViewCard({
               <th className="px-6 py-2.5 text-left w-14">S.No</th>
               <th className="px-6 py-2.5 text-left">Designation</th>
               <th className="px-6 py-2.5 text-center">No. of Workers</th>
+              <th className="px-6 py-2.5 text-center">No. of Hours</th>
               <th className="px-6 py-2.5 text-right">Rate per Hour</th>
               <th className="px-6 py-2.5 text-right">Total</th>
             </tr>
@@ -1367,12 +1332,17 @@ export function ManpowerCustomerBillingRatesViewCard({
               const rateStr = hasRate
                 ? `${currency} ${rateNum.toFixed(2)}`
                 : (row.rate ? String(row.rate) : "—");
-              const totalNum = workersNum * (hasRate ? rateNum : 0);
+              const hours = String(row.hours ?? "").trim();
+              const totalNum = workersNum * (hours ? Number(hours) || 0 : 1) * (hasRate ? rateNum : 0);
+              if (row.type === "section") return (
+                <tr key={idx}><td colSpan={6} className="px-6 py-2.5 font-semibold">{row.sectionLabel}</td></tr>
+              );
               return (
                 <tr key={idx} className="hover:bg-muted/20">
                   <td className="px-6 py-2.5 text-muted-foreground">{idx + 1}</td>
                   <td className="px-6 py-2.5 font-medium">{row.designation || row.category || "—"}</td>
                   <td className="px-6 py-2.5 text-center tabular-nums">{workersNum}</td>
+                  <td className="px-6 py-2.5 text-center tabular-nums">{hours || "—"}</td>
                   <td className="px-6 py-2.5 text-right font-mono tabular-nums">{rateStr}</td>
                   <td className="px-6 py-2.5 text-right font-mono font-semibold tabular-nums">
                     {currency} {totalNum.toFixed(2)}
@@ -1552,7 +1522,7 @@ export function ManpowerCustomerBillingRatesCard({
                                   inputMode="decimal"
                                   className="h-9"
                                   placeholder=""
-                                  value={field.value || ""}
+                                  value={field.value ?? ""}
                                   onChange={(e) => {
                                     const v = e.target.value;
                                     if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
@@ -1656,13 +1626,7 @@ const salesManpowerShape = {
   customerRate: z.string().optional(),
   customerRateOt15: z.string().optional(),
   customerRateGst: z.string().optional(),
-  customerBillingRates: z.array(z.object({
-    designation: z.string().optional(),
-    workers: z.string().optional(),
-    category: z.string().optional(),
-    rate: z.string().optional(),
-    gst: z.string().optional(),
-  })).optional(),
+  customerBillingRates: manpowerDetailsSchema.shape.customerBillingRates,
   standardHours: z.string().optional(),
   weekdayOtRate: z.string().optional(),
   supplierRate: z.string().optional(),

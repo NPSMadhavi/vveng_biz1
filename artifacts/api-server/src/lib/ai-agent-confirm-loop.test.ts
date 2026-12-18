@@ -13,6 +13,10 @@ assert.deepEqual(renameProposal(renameQuestion), { before: "Praveen solutions", 
 assert.equal(renameProposal('Rename "Alpha" to "Bravo" or "Charlie"?'), null);
 const saved = { owner: "owner", sessionId: "session", at: Date.now(), question: renameQuestion, id: 19, name: "Taloja solutions" };
 const decide = (reply: string) => confirmedRename(saved, saved.owner, saved.sessionId, renameQuestion, reply);
+const quoted = "Shall I rename the organization “rammaya” to “tanuja”?";
+const question = confirmedQuestion([{ role: "assistant", content: quoted }, { role: "user", content: "yes" }], "yes");
+assert.deepEqual(renameProposal(question), { before: "rammaya", after: "tanuja" });
+assert.ok(confirmedRename({ ...saved, question: quoted, name: "tanuja" }, saved.owner, saved.sessionId, question, "yes"));
 assert.equal(decide("go ahead"), saved);
 for (const reply of ["asmaya", "no", "go ahead with a different name", "go ahead 22", "yes?"]) {
   assert.equal(decide(reply), null);

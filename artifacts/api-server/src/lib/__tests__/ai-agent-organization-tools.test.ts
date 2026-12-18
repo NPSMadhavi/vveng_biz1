@@ -42,6 +42,13 @@ function fakeDb() {
       return { rows: orgs.filter((o) => o.id === params[0] && o.company_id === params[1]).map((o) => ({ ...o })) };
     }
     if (/^\s*UPDATE asset_organizations/.test(text)) {
+      if (text.includes("lower(name) = lower($4)")) {
+        const [name, id, company, before] = params;
+        const org = orgs.find(o => o.id === id && o.company_id === company && o.name.toLowerCase() === String(before).toLowerCase());
+        if (!org) return { rows: [] };
+        org.name = name;
+        return { rows: [org] };
+      }
       const [name, code, email, cname, phone, notes, id, company] = params as any[];
       const o = orgs.find((r) => r.id === id && r.company_id === company);
       if (!o) return { rows: [] };
@@ -53,6 +60,17 @@ function fakeDb() {
   return { orgs, calls, query };
 }
 const noSchema = async () => undefined;
+
+{
+  const db = fakeDb();
+  db.orgs[0].name = "Rammaya";
+  const args = { id: 1, name: "tanuja", expectedName: "rammaya" };
+  const result = await runOrganizationTool("updateOrganization", args, 7, db.query, noSchema);
+  assert.equal(result.organization.name, "tanuja");
+  assert.equal(db.orgs[0].notes, "keep me");
+  const replay = await runOrganizationTool("updateOrganization", args, 7, db.query, noSchema);
+  assert.ok(replay.error);
+}
 
 for (const args of [{ id: 17 }, { query: "ID 17" }, { query: "#17" }, { query: "17" }]) {
   const db = fakeDb();

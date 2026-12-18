@@ -4,6 +4,10 @@ import { Input } from "@/components/ui/input";
 import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
+import { getListInvoicesQueryKey, useListInvoices } from "@workspace/api-client-react";
+import { useWorkingYearBounds } from "@/components/financial-year-controls";
+import { filterDocsByManpowerScope } from "@/lib/doc-manpower";
+import { isoInBounds } from "@/lib/date-range";
 
 export type InvoiceRefOption = {
   id: number;
@@ -21,6 +25,7 @@ export type InvoiceRefOption = {
   totalAmount?: number | string;
   status?: string;
   issueDate?: string | null;
+  createdAt?: string | null;
   items?: any[];
   manpowerDetails?: Record<string, any> | null;
 };
@@ -35,6 +40,7 @@ interface InvoiceRefPickerProps {
   onCommitTyped?: (invNumber: string) => void;
   /** sales = customer invoices (credit notes); vendor = vendor invoices (debit notes) */
   source?: InvoiceRefSource;
+  manpowerScope?: boolean;
   disabled?: boolean;
   loading?: boolean;
   placeholder?: string;
@@ -67,6 +73,7 @@ export function InvoiceRefPicker({
   onSelectInvoice,
   onCommitTyped,
   source = "sales",
+  manpowerScope = false,
   disabled,
   loading,
   placeholder = "Type or search invoice no…",
@@ -79,31 +86,36 @@ export function InvoiceRefPicker({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurCommit = useRef(false);
+  const typed = useRef(false);
   const blurTimerRef = useRef<number | null>(null);
   const openRef = useRef(false);
   const isVendor = source === "vendor";
 
   openRef.current = open;
 
-  const { data: invoices = [], isLoading } = useQuery<InvoiceRefOption[]>({
-    queryKey: [isVendor ? "vendor-invoices-for-dn-ref" : "invoices-for-cn-ref", selectedCompany?.id],
+  const year = useWorkingYearBounds();
+  const sales = useListInvoices({
+    query: { queryKey: getListInvoicesQueryKey(), enabled: !isVendor },
+  });
+  const vendor = useQuery<InvoiceRefOption[]>({
+    queryKey: ["vendor-invoices-for-dn-ref", selectedCompany?.id],
+    enabled: isVendor,
     queryFn: async () => {
-      if (isVendor) {
-        const res = await fetch("/api/vendor-invoices", { credentials: "include" });
-        if (!res.ok) return [];
-        const rows = await res.json();
-        return (Array.isArray(rows) ? rows : [])
-          .filter((row: any) => row.status !== "cancelled" && row.status !== "void")
-          .map(mapVendorInvoiceToOption);
-      }
-      const res = await fetch("/api/invoices", { credentials: "include" });
+      const res = await fetch("/api/vendor-invoices", { credentials: "include" });
       if (!res.ok) return [];
       const rows = await res.json();
-      return (rows as InvoiceRefOption[]).filter(
-        (inv) => inv.status !== "cancelled" && inv.status !== "void"
-      );
+      return (Array.isArray(rows) ? rows : [])
+        .filter((row: any) => row.status !== "cancelled" && row.status !== "void")
+        .map(mapVendorInvoiceToOption);
     },
   });
+  const isLoading = isVendor ? vendor.isLoading : sales.isLoading;
+  const invoices = useMemo(() => {
+    if (isVendor) return vendor.data ?? [];
+    return filterDocsByManpowerScope(sales.data as InvoiceRefOption[] | undefined, manpowerScope)
+      .filter(inv => inv.status !== "cancelled" && inv.status !== "void" &&
+        (!year.active || isoInBounds(inv.issueDate || inv.createdAt, year.from, year.to)));
+  }, [isVendor, vendor.data, sales.data, manpowerScope, year.active, year.from, year.to]);
 
   const filtered = useMemo(() => {
     const q = (listQuery !== null ? listQuery : "").trim().toLowerCase();
@@ -152,6 +164,7 @@ export function InvoiceRefPicker({
   }
 
   function pick(inv: InvoiceRefOption) {
+    typed.current = false;
     clearBlurTimer();
     skipBlurCommit.current = true;
     onChange(inv.invNumber);
@@ -160,6 +173,8 @@ export function InvoiceRefPicker({
   }
 
   function commitTyped() {
+    if (!isVendor && (!typed.current || isLoading || sales.isError)) return;
+    typed.current = false;
     const v = value.trim();
     if (!v) return;
     const exact = invoices.find((inv) => inv.invNumber.toLowerCase() === v.toLowerCase());
@@ -226,6 +241,8 @@ export function InvoiceRefPicker({
             if (!openRef.current) openList();
           }}
           onChange={(e) => {
+            typed.current = true;
+            skipBlurCommit.current = false;
             onChange(e.target.value);
             setListQuery(e.target.value);
             setOpen(true);
@@ -287,7 +304,7 @@ export function InvoiceRefPicker({
             </div>
           ) : (
             <ul className="py-1">
-              {filtered.slice(0, 50).map((inv, idx) => {
+              {filtered.map((inv, idx) => {
                 const active = idx === highlighted;
                 const isSelected = value.trim().toLowerCase() === inv.invNumber.toLowerCase();
                 return (

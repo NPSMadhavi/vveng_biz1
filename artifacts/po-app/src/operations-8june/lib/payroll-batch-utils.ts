@@ -1,5 +1,13 @@
 import { splitEarnings } from "@/operations-8june/lib/payroll-earnings";
 
+/** Payroll months follow the Singapore calendar, including ISO timestamps from the employee form. */
+export function payrollJoinStart(value?: string | Date | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 7) + "-01";
+}
+
 export function formatLocalDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }

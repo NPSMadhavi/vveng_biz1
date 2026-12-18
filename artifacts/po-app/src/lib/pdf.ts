@@ -1,3 +1,4 @@
+import { hasBillingData, vendorQuotationDetails } from "./vendor-quotation-hours";
 import { jsPDF } from "jspdf";
 import "jspdf-autotable";
 import type { PurchaseOrder, PurchaseQuotation, Quotation, Invoice, DeliveryOrder, Company } from "@workspace/api-client-react";
@@ -1619,7 +1620,7 @@ export async function generateQuotation_PDF(qt: Quotation, company?: Company | n
 
   const qtCurrency = (qt as any).currency || "SGD";
   const qtDocDiscount = Number((qt as any).discountAmount) || 0;
-  const qtMd = (qt as any).manpowerDetails || null;
+  const qtMd = vendorQuotationDetails((qt as any).manpowerDetails, qt.items) || null;
   const qtBillingRates = Array.isArray(qtMd?.customerBillingRates) ? qtMd.customerBillingRates : [];
 
   const isSupplierDoc =
@@ -1649,7 +1650,7 @@ export async function generateQuotation_PDF(qt: Quotation, company?: Company | n
   const itemUnitPrice = firstRegularItem ? Number(firstRegularItem.unitPrice) : 0;
   const itemOtPrice = firstRegularItem && (Number((firstRegularItem as any).otRate) || Number((firstRegularItem as any).otUnitPrice))
     ? Number((firstRegularItem as any).otRate || (firstRegularItem as any).otUnitPrice)
-    : (itemUnitPrice > 0 ? Math.round(itemUnitPrice * 1.5 * 100) / 100 : 0);
+    : 0;
 
   const qtBillingNormalRate = Number(String(qtBillingRates[0]?.rate ?? "").replace(/[^0-9.]/g, "")) || 0;
   const qtBillingOtRate = Number(String(qtBillingRates[1]?.rate ?? "").replace(/[^0-9.]/g, "")) || 0;
@@ -1692,34 +1693,31 @@ export async function generateQuotation_PDF(qt: Quotation, company?: Company | n
 
   if (qtIsManpower) {
     const finalNormal = normalRateFallback || (itemUnitPrice > 0 ? itemUnitPrice : "");
-    const finalOt = otRateFallback || (itemOtPrice > 0 ? itemOtPrice : (finalNormal !== "" ? Math.round(Number(finalNormal) * 1.5 * 100) / 100 : ""));
+    const finalOt = otRateFallback || itemOtPrice;
     const gstVal = qtMd?.customerRateGst || qtMd?.gst || formatBillingGst(null);
 
     const billingRowsRaw = qtBillingRates.length > 0
       ? qtBillingRates
       : [
           ...(finalNormal !== "" ? [{ category: "Normal Hour", rate: finalNormal, gst: gstVal }] : []),
-          ...(otRateFallback ? [{ category: "OT 1.5x", rate: otRateFallback, gst: gstVal }] : []),
+          ...(finalOt ? [{ category: "OT 1.5x", rate: finalOt, gst: gstVal }] : []),
         ];
 
     const billingRows = (billingRowsRaw.length > 0 ? billingRowsRaw : [
       { designation: "Normal Hour", workers: 0, hours: 0, rate: finalNormal || "" },
-    ]).map((r: any) => {
+    ]).filter(hasBillingData).map((r: any) => {
       const workers = Number(r?.workers) || 0;
       const hours = Number(r?.hours) || 0;
       const rateNum = Number(String(r?.rate ?? "").replace(/[^0-9.]/g, "")) || 0;
-      const total = hours > 0 ? hours * rateNum : workers * rateNum;
+      const hasHours = String(r?.hours ?? "").trim() !== "";
+      const total = workers * (hasHours ? hours : 1) * rateNum;
       return {
         designation: String(r?.designation || r?.category || "").trim(),
         workers,
-        hours,
+        hours: hasHours ? String(r.hours) : "\u2014",
         rate: r?.rate,
         total,
       };
-    }).filter((r: any) => {
-      const isOtRow = /^\s*ot\b|overtime/i.test(r.designation);
-      if (!isOtRow) return true;
-      return r.workers > 0 || r.hours > 0;
     });
 
     qtManpowerSubtotal = billingRows.reduce((sum: number, r: any) => sum + (Number(r.total) || 0), 0);
@@ -1918,9 +1916,16 @@ export async function generateQuotation_PDF(qt: Quotation, company?: Company | n
   const qtSigH = (qt as any).authorisedSignature ? 25 : 0;
   if (qtFinalY + 12 + qtCombinedH + qtSigH + FOOTER_RESERVE - 2 > pageHeight) { doc.addPage(); qtCurrentY = 20; qtTotalsOnNewPage = true; }
 
-  const qtSubtotalVal = Number(qt.subtotal) > 0 ? Number(qt.subtotal) : (qtIsManpower ? qtManpowerSubtotal : Number(qt.subtotal));
-  const qtTaxVal = Number(qt.tax) || 0;
-  const qtTotalVal = Number(qt.totalAmount) > 0 ? Number(qt.totalAmount) : Math.max(0, qtSubtotalVal - qtDocDiscount) + qtTaxVal;
+  const savedSubtotal = Number(qt.subtotal) || 0;
+  const useBillingRows = qtIsManpower && qtBillingRates.some((row: any) =>
+    row.type !== "section" && String(row.workers ?? "").trim() !== "");
+  const qtSubtotalVal = useBillingRows ? qtManpowerSubtotal : savedSubtotal || qtManpowerSubtotal;
+  const savedBase = savedSubtotal - qtDocDiscount;
+  const savedTax = Number(qt.tax) || 0;
+  const qtTaxVal = useBillingRows && savedBase > 0 && Math.abs(savedSubtotal - qtSubtotalVal) > 0.005
+    ? Math.round(Math.max(0, qtSubtotalVal - qtDocDiscount) * savedTax / savedBase * 100) / 100
+    : savedTax;
+  const qtTotalVal = (!useBillingRows && Number(qt.totalAmount)) || Math.max(0, qtSubtotalVal - qtDocDiscount) + qtTaxVal;
   const qtTaxableAmount = qtSubtotalVal - qtDocDiscount;
   const qtTaxRate = qtTaxableAmount > 0 ? Math.round((qtTaxVal / qtTaxableAmount) * 1000) / 10 : 0;
   const qtGstLabel = `GST (${qtTaxRate}%):`;
@@ -2629,11 +2634,14 @@ function drawAccountingHeader(
 // ── CUSTOMER STATEMENT PDF ────────────────────────────────────────────────────
 
 export interface StmtPDFEntry {
+  creditAmount?: number;
+  totalAmount?: number;
   id: number; invNumber: string; issueDate: string | null;
   amount: number; paidAmount: number; balance: number; status: string; paymentTerms: string | null;
 }
 
 export interface StmtPDFLine {
+  invoice?: StmtPDFEntry;
   date: string | null;
   invoiceNumber: string;
   description: string;
@@ -2685,12 +2693,13 @@ function buildStmtLinesFromEntries(entries: StmtPDFEntry[]): StmtPDFLine[] {
   const lines: StmtPDFLine[] = [];
   for (const e of entries) {
     running = +(running + e.amount).toFixed(2);
+    const credit = e.status === "Credit Note";
     lines.push({
       date: e.issueDate,
       invoiceNumber: e.invNumber,
-      description: `Invoice No: ${e.invNumber}`,
-      charges: e.amount,
-      credits: 0,
+      description: credit ? "Credit Note: " + e.invNumber : `Invoice No: ${e.invNumber}`,
+      charges: credit ? 0 : e.amount,
+      credits: credit ? -e.amount : 0,
       lineTotal: running,
     });
     if (e.paidAmount > 0.005) {
@@ -2754,8 +2763,13 @@ async function generateStatement_PDF(
     tot$: 175.5,
     totAmt: mR,         // right edge
   };
-  const colEdges = [COL.date, COL.inv, COL.desc, COL.chg$, COL.cr$, COL.tot$, mR];
+  const invoiceLayout = !isVendor && !options?.lines?.length;
+  const colEdges = invoiceLayout
+    ? [COL.date, COL.inv, COL.desc, 89, 118, 149, 177, mR]
+    : [COL.date, COL.inv, COL.desc, COL.chg$, COL.cr$, COL.tot$, mR];
 
+  const noteCredits = invoiceLayout ? entries.reduce((sum, e) => sum + e.amount, 0) - totals.totalBilled : 0;
+  const unmatched = noteCredits - entries.reduce((sum, e) => sum + (e.creditAmount ?? 0), 0);
   const statement: StmtPDFStatement = options?.statement || {
     statementNumber: `SOA${(to || from || new Date().toISOString().slice(0, 10)).replace(/-/g, "").slice(2)}`,
     statementDate: to || new Date().toISOString().slice(0, 10),
@@ -2763,8 +2777,8 @@ async function generateStatement_PDF(
     billTo: { contact: "", name: customer, addressLines: [] },
     summary: {
       previousBalance: 0,
-      credits: totals.totalPaid,
-      newCharges: totals.totalBilled,
+      credits: totals.totalPaid + noteCredits,
+      newCharges: totals.totalBilled + noteCredits,
       totalBalanceDue: totals.balance,
       paymentDueDate: "Immediate",
     },
@@ -2772,7 +2786,10 @@ async function generateStatement_PDF(
     isCredit: totals.balance < -0.005,
   };
 
-  const lines = (options?.lines && options.lines.length > 0)
+  const lines: StmtPDFLine[] = invoiceLayout ? entries.map(invoice => ({
+    invoice, date: invoice.issueDate, invoiceNumber: invoice.invNumber, description: "",
+    charges: invoice.amount, credits: invoice.creditAmount ?? 0, lineTotal: invoice.balance,
+  })) : (options?.lines && options.lines.length > 0)
     ? options.lines
     : buildStmtLinesFromEntries(entries);
 
@@ -2974,6 +2991,12 @@ async function generateStatement_PDF(
     const ty = y + 4.4;
     doc.text("Date", COL.date + 1.5, ty);
     doc.text(isVendor ? "VI Number" : "Invoice #", COL.inv + 1.2, ty);
+    if (invoiceLayout) {
+      doc.setFontSize(8);
+      ["Invoice Value", "Credit Note", "Total Amount", "Paid", "Balance"].forEach((label, i) =>
+        doc.text(label, colEdges[i + 3] - 1.5, ty, { align: "right" }));
+      return;
+    }
     doc.text("Description", COL.desc + 1.2, ty);
     doc.text("Charges", COL.chg$ + 1.2, ty);
     doc.text("Credits", COL.cr$ + 1.2, ty);
@@ -3009,6 +3032,17 @@ async function generateStatement_PDF(
     const cells = statementCellLines(line);
     doc.text(cells[0], COL.date + 1.2, ty);
     doc.text(cells[1], COL.inv + 1.2, ty);
+    if (line.invoice) {
+      const e = line.invoice;
+      [e.amount, e.creditAmount ?? 0, e.totalAmount ?? e.amount, e.paidAmount, e.balance].forEach((amount, i) => {
+        const text = fmtNum(amount);
+        doc.setFontSize(8.5);
+        const width = colEdges[i + 3] - colEdges[i + 2] - 3;
+        if (doc.getTextWidth(text) > width) doc.setFontSize(8.5 * width / doc.getTextWidth(text));
+        doc.text(text, colEdges[i + 3] - 1.5, ty, { align: "right" });
+      });
+      return;
+    }
     doc.text(cells[2], COL.desc + 1.2, ty);
     if (line.charges > 0.005) drawMoneyPair(COL.chg$, COL.cr$, ty, line.charges, false);
     if (line.credits > 0.005) drawMoneyPair(COL.cr$, COL.tot$, ty, line.credits, false);
@@ -3071,6 +3105,7 @@ async function generateStatement_PDF(
       doc.setFontSize(10);
       doc.setTextColor(255, 255, 255);
       doc.text("Account Current Balance", 132, balY + 5.1);
+      if (unmatched > 0.005) doc.text(`Other credits included: $${fmtNum(unmatched)}`, mL + 2, balY + 5.1);
       const balStr = dueIsCredit
         ? `$ - ${fmtNum(statement.accountCurrentBalance)}`
         : `$ ${fmtNum(statement.accountCurrentBalance)}`;
@@ -4441,7 +4476,19 @@ export async function generateCreditNote_PDF(
   const docDiscount = Number(cn.discountAmount) || 0;
   const valueX = marginRight;
   const labelX = marginRight - 35;
-  let ty = afterTable;
+  const bottom = doc.internal.pageSize.getHeight() - FOOTER_RESERVE - 10;
+  const totalsTop = bottom - (docDiscount > 0 ? 21 : 14);
+  let cursor = afterTable;
+  if (cn.notes) {
+    doc.setFontSize(9); doc.setFont(PDF_FONT, "normal"); doc.setTextColor(60, 60, 60);
+    for (const line of doc.splitTextToSize("Notes: " + cn.notes, marginRight - marginLeft)) {
+      if (cursor > bottom) { doc.addPage(); cursor = 20; }
+      doc.text(line, marginLeft, cursor);
+      cursor += 5;
+    }
+  }
+  if (cursor > totalsTop - 3) doc.addPage();
+  let ty = totalsTop;
 
   doc.setFontSize(9.5); doc.setFont(PDF_FONT, "normal"); doc.setTextColor(80, 80, 80);
   doc.text("Subtotal:", labelX, ty, { align: "right" });
@@ -4462,14 +4509,7 @@ export async function generateCreditNote_PDF(
   doc.text("Credit Total:", labelX, ty, { align: "right" });
   doc.text(fmtMoney(cnCurrency, cn.totalAmount), valueX, ty, { align: "right" });
 
-  if (cn.notes) {
-    ty += 14;
-    doc.setFontSize(9); doc.setFont(PDF_FONT, "bold"); doc.setTextColor(80, 80, 80);
-    doc.text("Notes:", marginLeft, ty);
-    doc.setFont(PDF_FONT, "normal"); doc.setTextColor(60, 60, 60);
-    const noteLines = doc.splitTextToSize(cn.notes, marginRight - marginLeft - 20);
-    doc.text(noteLines, marginLeft + 18, ty);
-  }
+
 
   buildDocFooter(doc, "Credit Note");
   if (options?.returnBase64) return doc.output("datauristring").split(",")[1];

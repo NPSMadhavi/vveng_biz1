@@ -27,6 +27,8 @@ import {
 
 
 interface StmtEntry {
+  creditAmount: number;
+  totalAmount: number;
   id: number;
   invNumber: string;
   issueDate: string | null;
@@ -71,6 +73,7 @@ interface StmtData {
   customerNames: string[];
   customerSummary: CustomerSummaryRow[];
   entries: StmtEntry[];
+  unallocatedCredit: number;
   totalBilled: number;
   totalPaid: number;
   balance: number;
@@ -122,7 +125,7 @@ export default function CustomerStatementPage() {
   const [pdfLoading, setPdfLoading] = useState(false);
 
   const { data, isLoading, isError, error } = useQuery<StmtData>({
-    queryKey: ["customer-statement", customer, from, to],
+    queryKey: ["customer-statement", selectedCompany?.id, customer, from, to],
     queryFn: async () => {
       const p = new URLSearchParams();
       if (customer) p.set("customer", customer);
@@ -173,7 +176,7 @@ export default function CustomerStatementPage() {
   const grandBilled  = summary.reduce((s, r) => s + r.billed,  0);
   const grandPaid    = summary.reduce((s, r) => s + r.paid,    0);
   const grandBalance = summary.reduce((s, r) => s + r.balance, 0);
-  const canDownloadPdf = !!customer && !!data && ((data.lines?.length ?? 0) > 0 || data.entries.length > 0);
+  const canDownloadPdf = !!customer && !!data && ((data.lines?.length ?? 0) > 0 || data.entries.length > 0 || data.unallocatedCredit > 0);
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
@@ -294,7 +297,7 @@ export default function CustomerStatementPage() {
                     <tr className="border-0">
                       <th className={acctThClass({ first: true })}>Customer</th>
                       <th className={acctThClass({ align: "right" })}>Invoices</th>
-                      <th className={acctThClass({ align: "right" })}>Total Billed</th>
+                      <th className={acctThClass({ align: "right" })}>Net Billed</th>
                       <th className={acctThClass({ align: "right" })}>Total Paid</th>
                       <th className={acctThClass({ align: "right", last: true })}>Balance Due</th>
                     </tr>
@@ -343,7 +346,7 @@ export default function CustomerStatementPage() {
           <div className="overflow-hidden rounded-xl border border-[#E4E4E4] bg-white shadow-sm">
             <div className="grid grid-cols-3 divide-x divide-[#E8EDF5]">
               <div className="px-5 py-4">
-                <p className="mb-1 text-[14px] font-semibold text-[#64748B]">Total Billed</p>
+                <p className="mb-1 text-[14px] font-semibold text-[#64748B]">Net Billed</p>
                 <p className="text-[18px] font-semibold tabular-nums text-[#475569]">S$&nbsp;{fmtAmt(data.totalBilled)}</p>
               </div>
               <div className="px-5 py-4">
@@ -368,7 +371,9 @@ export default function CustomerStatementPage() {
                     <th className={acctThClass()}>Invoice No.</th>
                     <th className={acctThClass()}>Terms</th>
                     <th className={acctThClass()}>Status</th>
-                    <th className={acctThClass({ align: "right" })}>Total</th>
+                    <th className={acctThClass({ align: "right" })}>Invoice Value</th>
+                    <th className={acctThClass({ align: "right" })}>Credit Note</th>
+                    <th className={acctThClass({ align: "right" })}>Total Amount</th>
                     <th className={acctThClass({ align: "right" })}>Paid</th>
                     <th className={acctThClass({ align: "right", last: true })}>Balance</th>
                   </tr>
@@ -376,7 +381,7 @@ export default function CustomerStatementPage() {
                 <tbody>
                   {data.entries.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-5 py-16 text-center text-sm text-[#6B7280]">
+                      <td colSpan={9} className="px-5 py-16 text-center text-sm text-[#6B7280]">
                         No invoices found for <span className="font-medium">{customer}</span> in this period.
                       </td>
                     </tr>
@@ -405,6 +410,8 @@ export default function CustomerStatementPage() {
                         </span>
                       </td>
                       <td className={acctTdRightClass}>S$ {fmtAmt(e.amount)}</td>
+                      <td className={acctTdRightClass}>S$ {fmtAmt(e.creditAmount)}</td>
+                      <td className={acctTdRightClass}>S$ {fmtAmt(e.totalAmount)}</td>
                       <td className={acctTdRightClass}>S$ {fmtAmt(e.paidAmount)}</td>
                       <td className={cn(acctTdRightClass, "font-semibold")}>
                         S$ {fmtAmt(e.balance)}
@@ -412,10 +419,11 @@ export default function CustomerStatementPage() {
                     </tr>
                   ))}
                 </tbody>
-                {data.entries.length > 0 && (
+                {(data.entries.length > 0 || data.unallocatedCredit > 0) && (
                   <tfoot>
+                    {data.unallocatedCredit > 0 && <tr><td colSpan={8} className={acctTdClass}>Credits without a matching invoice in this period</td><td className={acctTdRightClass}>-S$ {fmtAmt(data.unallocatedCredit)}</td></tr>}
                     <tr className="border-t border-[#E8EDF5] bg-[#F8FAFC]">
-                      <td colSpan={6} className={acctTdStrongClass}>Outstanding Balance</td>
+                      <td colSpan={8} className={acctTdStrongClass}>Outstanding Balance</td>
                       <td className={cn(acctTdRightClass, "font-bold")}>
                         S$ {fmtAmt(data.balance)}
                       </td>

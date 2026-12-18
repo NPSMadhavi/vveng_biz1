@@ -1980,7 +1980,7 @@ export default function EmployeeForm({
                     </span>
                     <div className="min-w-0 pt-0.5">
                       <DialogTitle className="text-[20px] font-bold tracking-tight text-[#0F172A]">
-                        Assign Customers
+                        Assign to Customer
                       </DialogTitle>
                       <DialogDescription className="mt-1 text-[13px] text-[#64748B]">
                         Link this employee to a customer, site, and supervisor
@@ -2292,7 +2292,7 @@ export default function EmployeeForm({
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
                   <MapPin className="h-5 w-5 text-[#2B7BE8]" />
-                  <h3 className="text-base font-semibold text-[#0F172A]">Assign Customers</h3>
+                  <h3 className="text-base font-semibold text-[#0F172A]">Assign to Customer</h3>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Button
@@ -2324,7 +2324,6 @@ export default function EmployeeForm({
                 <FileText className="mt-0.5 h-5 w-5 shrink-0 text-[#2563EB]" strokeWidth={2} />
                 <div className="min-w-0">
                   <h3 className="text-[17px] font-bold tracking-tight text-[#0F172A]">Document Uploads</h3>
-                  <p className="mt-0.5 text-sm text-[#64748B]">Upload the required identification documents.</p>
                 </div>
               </div>
 
@@ -2339,7 +2338,7 @@ export default function EmployeeForm({
                           <div className="mb-3 flex items-start gap-3">
                             <BookOpen className="mt-0.5 h-5 w-5 shrink-0 text-[#2563EB]" strokeWidth={1.9} />
                             <div className="min-w-0">
-                              <div className="text-sm font-semibold text-[#0F172A]">Passport Scan</div>
+                              <div className="text-sm font-semibold text-[#0F172A]">Passport</div>
                               <p className="mt-0.5 text-xs leading-relaxed text-[#64748B]">
                                 Upload a clear copy of the employee&apos;s passport.
                               </p>
@@ -2407,7 +2406,7 @@ export default function EmployeeForm({
                           <div className="mb-3 flex items-start gap-3">
                             <IdCard className="mt-0.5 h-5 w-5 shrink-0 text-[#2563EB]" strokeWidth={1.9} />
                             <div className="min-w-0">
-                              <div className="text-sm font-semibold text-[#0F172A]">Visa/Work Permit Scan</div>
+                              <div className="text-sm font-semibold text-[#0F172A]">Visa/Work Permit</div>
                               <p className="mt-0.5 text-xs leading-relaxed text-[#64748B]">
                                 Upload the current visa or work permit document.
                               </p>

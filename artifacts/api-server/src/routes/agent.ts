@@ -2935,6 +2935,34 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         // Every step's result this turn, for "why did it stop?" on the next one.
         const stepResults: StepResult[] = [];
         try {
+          // A session-bound rename already has exact arguments. Never replay a write
+          // through the engine if the response or screen acknowledgement fails.
+          if (rename && pending?.status !== "awaiting_approval" && isCurrent()) {
+            const proposal = renameProposal(rename.question);
+            if (!proposal || proposal.after !== rename.name) throw new Error("Invalid rename confirmation");
+            const name = "updateOrganization";
+            const args = { id: rename.id, name: rename.name, expectedName: proposal.before };
+            executedAnyTool = true;
+            const result = await runTool(name, args, { preApproved: true });
+            if (!isCurrent()) return;
+            noteTool(name, args, result);
+            const ok = result?.updated && toolSucceeded(result)
+              && Number(result.organization?.id) === rename.id && result.organization?.name === rename.name;
+            const text = ok ? `Renamed “${result.previousName}” to “${rename.name}”.`
+              : result?.denied ? "You don't have permission to rename this organization."
+              : "I couldn't verify the rename. Check the organization's current name before trying again.";
+            if (ok) {
+              await emitExecutedTool(res, { id: crypto.randomUUID(), type: "function",
+                function: { name, arguments: JSON.stringify(args) } }, result, chatMessages, ackScope, { verifyScreen: true });
+              if (!isCurrent()) return;
+            }
+            res.write(`data: ${JSON.stringify({ type: "text", content: text, requestId, sessionId, turnId })}\n\n`);
+            await orch.finish(text, [name]);
+            if (ok) writeShow();
+            emitDoneOnce();
+            res.end();
+            return;
+          }
           // The same executor enforces the registry, tenant and role checks.
           // A count never navigates away from the user's current form.
           if (quick && !pending && isCurrent()) {

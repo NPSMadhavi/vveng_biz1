@@ -175,14 +175,15 @@ async function opening(s: Scope, kind: "customer"|"vendor") {
 
 export async function getOutstandingReceivables(s: Scope, overdueOnly = false) {
   const {rows:[r]} = await pool.query(`SELECT coalesce(sum(greatest(0,i.total_amount -
-    coalesce((SELECT sum(p.amount) FROM invoice_payments p WHERE p.invoice_id=i.id AND p.company_id=i.company_id
-      AND coalesce(p.is_deleted,0)=0),0) -
-    coalesce((SELECT sum(c.total_amount) FROM credit_notes c WHERE c.company_id=i.company_id AND c.status='confirmed'
-      AND coalesce(c.is_deleted,0)=0 AND upper(trim(c.ref_inv_number))=upper(trim(i.inv_number))),0))),0) total
+    coalesce((SELECT sum(p.amount) FROM invoice_payments p WHERE p.invoice_id=i.id AND p.company_id=i.company_id),0))),0) total
     ${invoices} AND lower(i.status)<>'paid' ${overdueOnly ? `AND (nullif(i.delivery_date,'')::date < (now() AT TIME ZONE 'Asia/Singapore')::date OR i.status='overdue')` : ''}`,viewerParams(s));
-  if (overdueOnly) return result(s,Number(r.total),"open invoices past delivery date or marked overdue, less payments and credits",statuses.filter(x=>x!=="paid"));
+  if (overdueOnly) return result(s,Number(r.total),"open invoices past delivery date or marked overdue, less payments",statuses.filter(x=>x!=="paid"));
+  const {rows:[credits]} = await pool.query(`SELECT coalesce(sum(i.total_amount),0) total
+    FROM credit_notes i WHERE i.company_id=$1 AND i.status='confirmed' AND coalesce(i.is_deleted,0)=0
+    AND coalesce(nullif(i.issue_date,'')::date,(i.created_at AT TIME ZONE 'Asia/Singapore')::date)
+    BETWEEN $2 AND $3 ${visible}`,viewerParams(s));
   const carry = await opening(s,"customer");
-  return {...result(s,Number(r.total)+carry,"open invoices less payments and confirmed credits, plus applicable opening balances",
+  return {...result(s,Number(r.total)-Number(credits.total)+carry,"open invoices less payments and confirmed credits, plus applicable opening balances",
     statuses.filter(x=>x!=="paid")),opening:carry};
 }
 

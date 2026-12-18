@@ -56,7 +56,7 @@ import { parseLocalDate } from "@/lib/date-range";
 import { useWorkingYearBounds } from "@/components/financial-year-controls";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { calculateSyncBridgePayrollPreview, CPF_WAGE_CEILING } from "@/operations-8june/lib/payroll-utils";
-import { listEmployeePayrollMonths, recordPayrollMonthYear } from "@/operations-8june/lib/payroll-batch-utils";
+import { listEmployeePayrollMonths, recordPayrollMonthYear, payrollJoinStart } from "@/operations-8june/lib/payroll-batch-utils";
 import {
   deploymentEmployees,
   loadDeployments,
@@ -952,10 +952,23 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
   };
 
   const [selectedPayrollYear, setSelectedPayrollYear] = useState<number>(new Date().getFullYear());
+  const selectedPeriod = selectedPayrollMonth == null ? "" :
+    `${selectedPayrollYear}-${String(selectedPayrollMonth).padStart(2, "0")}-01`;
+  const firstPeriod = isAllEmployees
+    ? activeEmployees.map(employee => payrollJoinStart(employee.joinDate)).sort()[0]
+    : payrollJoinStart(selectedEmployee?.joinDate);
+
+  useEffect(() => {
+    if (firstPeriod && selectedPeriod && selectedPeriod < firstPeriod) {
+      setSelectedPayrollMonth(null);
+      setMonthError("Choose the joining month or a later month.");
+    }
+  }, [firstPeriod, selectedPeriod]);
 
   const pendingBulkEmployees = useMemo(() => {
     if (!isAllEmployees || selectedPayrollMonth == null) return [];
     return activeEmployees.filter((employee) => {
+      if (payrollJoinStart(employee.joinDate) > selectedPeriod) return false;
       if (!employee.dateOfBirth) return false;
       if (calculateAge(new Date(employee.dateOfBirth)) < 16) return false;
       const months = listEmployeePayrollMonths(payrollRecords, Number(employee.id));
@@ -969,6 +982,7 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
     selectedPayrollYear,
     activeEmployees,
     payrollRecords,
+    selectedPeriod,
   ]);
 
   useEffect(() => {
@@ -1027,8 +1041,12 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
 
   const workingYear = useWorkingYearBounds();
   const payrollMonthChoices = useMemo(
-    () => financialYearMonthChoices(workingYear.from, workingYear.to),
-    [workingYear.from, workingYear.to],
+    () => financialYearMonthChoices(workingYear.from, workingYear.to).map(choice => ({
+      ...choice,
+      enabled: choice.enabled && (!firstPeriod ||
+        `${choice.year}-${String(choice.month).padStart(2, "0")}-01` >= firstPeriod),
+    })),
+    [workingYear.from, workingYear.to, firstPeriod],
   );
   const selectedMonthLabel =
     payrollMonthChoices.find(
@@ -1483,6 +1501,7 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
           ? (deploymentLinks.customerToEmployees.get(String(selectedCustomer.id)) || new Set<number>())
           : null;
         const targets = activeEmployees.filter((employee) => {
+          if (payrollJoinStart(employee.joinDate) > selectedPeriod) return false;
           if (!selectedIds.has(Number(employee.id))) return false;
           if (customerEmployeeIds && !customerEmployeeIds.has(Number(employee.id))) return false;
           if (!employee.dateOfBirth) return false;
@@ -1627,6 +1646,10 @@ export default function PayrollConfigForm({ onSuccess, onCancel, editData }: Pay
   });
 
   const onSubmit = (data: PayrollConfigFormData) => {
+    if (firstPeriod && selectedPeriod && selectedPeriod < firstPeriod) {
+      setMonthError("Choose the joining month or a later month.");
+      return;
+    }
     if (selectedPayrollMonth == null) {
       setMonthError("Month is required");
       return;

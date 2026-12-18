@@ -1,3 +1,4 @@
+import { vendorQuotationDetails } from "@/lib/vendor-quotation-hours";
 import { useDocNav } from "@/lib/doc-nav";
 import { useGetPurchaseQuotation, getGetPurchaseQuotationQueryKey, getListPurchaseQuotationsQueryKey, useDeletePurchaseQuotation, useGetSettings, getGetSettingsQueryKey } from "@workspace/api-client-react";
 import { useParams } from "wouter";
@@ -145,7 +146,7 @@ export default function PurchaseQuotationView() {
   const tax = Number(doc.tax) || 0;
   const total = Number(doc.totalAmount) || 0;
   const discountAmt = Number((doc as any).discountAmount) || 0;
-  const md = (doc as any).manpowerDetails || {};
+  const md = vendorQuotationDetails((doc as any).manpowerDetails, doc.items) || {};
   const showManpowerCols = isManpower || !!md.source || !!md.otSupplierRate || !!md.customerRate || !!md.supplierRate;
   const gstStatusRaw = md.customerBillingRates?.[0]?.gst || md.customerRateGst || "";
   const gstStatus =

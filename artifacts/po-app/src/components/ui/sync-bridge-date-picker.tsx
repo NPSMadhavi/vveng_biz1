@@ -362,6 +362,8 @@ export function DatePickerPanel({
       </div>
       <div className="grid grid-cols-3 gap-y-3 gap-x-2">
         {MONTHS.map((label, mi) => {
+          const minimum = parseYmd(min);
+          const beforeMinimum = !!minimum && new Date(viewYear, mi + 1, 0) < minimum;
           const isSelected =
             selected &&
             selected.getFullYear() === viewYear &&
@@ -369,6 +371,7 @@ export function DatePickerPanel({
           return (
             <button
               key={label}
+              disabled={beforeMinimum}
               type="button"
               onClick={() => {
                 onViewMonthChange(mi);
@@ -379,7 +382,7 @@ export function DatePickerPanel({
                 }
               }}
               className={cn(
-                "rounded-full py-2.5 text-sm font-medium transition-colors",
+                "rounded-full py-2.5 text-sm font-medium transition-colors disabled:opacity-35 disabled:cursor-not-allowed",
                 isSelected && "border bg-white"
               )}
               style={{

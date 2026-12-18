@@ -43,6 +43,10 @@ export function invalidateDocumentList(
   kind: DocumentListKind,
 ): Promise<void> {
   const key = QUERY_KEYS[kind];
+  if (kind === "credit-notes") {
+    return Promise.all(["credit-notes", "journal-entries", "customer-statement", "ar-aging", "general-ledger", "trial-balance", "balance-sheet", "profit-loss"]
+      .map(name => queryClient.invalidateQueries({ queryKey: [name] }))).then(() => undefined);
+  }
   if (!key) return Promise.resolve();
   return queryClient.invalidateQueries({ queryKey: key }).then(() => undefined);
 }

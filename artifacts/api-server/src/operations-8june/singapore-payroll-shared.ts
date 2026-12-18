@@ -8,6 +8,12 @@ export const CPF_WAGE_CEILING = 8000;
 export type ResidencyType = "citizen" | "pr" | "foreigner";
 export type PrYear = 1 | 2 | 3;
 
+export interface CpfRateOverride {
+  employerRate: number;
+  employeeRate: number;
+  wageCeiling?: number;
+}
+
 export interface TaxSlabBreakdownRow {
   slabLabel: string;
   ratePercent: number;
@@ -39,11 +45,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/** Employer rate, employee rate (decimals e.g. 0.20 = 20%) */
+/**
+ * Built-in fallback CPF rates (decimals). Prefer DB-driven rates via cpf-rate-service
+ * / calculateCPF for payroll periods — these remain for offline/preview fallbacks.
+ */
 export function getCpfRates(
   age: number,
   residencyType: ResidencyType,
-  prYear?: PrYear | null
+  prYear?: PrYear | null,
+  payrollYear?: number,
 ): { employerRate: number; employeeRate: number } {
   if (residencyType === "foreigner") {
     return { employerRate: 0, employeeRate: 0 };
@@ -54,12 +64,29 @@ export function getCpfRates(
   if (residencyType === "pr" && prYear === 2) {
     return { employerRate: 0.09, employeeRate: 0.15 };
   }
+  const use2027 = (payrollYear ?? new Date().getFullYear()) >= 2027;
   // Citizen and PR 3rd year onwards
   if (age <= 55) return { employerRate: 0.17, employeeRate: 0.2 };
-  if (age <= 60) return { employerRate: 0.16, employeeRate: 0.18 };
-  if (age <= 65) return { employerRate: 0.125, employeeRate: 0.125 };
+  if (age <= 60) {
+    return use2027
+      ? { employerRate: 0.165, employeeRate: 0.19 }
+      : { employerRate: 0.16, employeeRate: 0.18 };
+  }
+  if (age <= 65) {
+    return use2027
+      ? { employerRate: 0.13, employeeRate: 0.13 }
+      : { employerRate: 0.125, employeeRate: 0.125 };
+  }
   if (age <= 70) return { employerRate: 0.09, employeeRate: 0.075 };
   return { employerRate: 0.075, employeeRate: 0.05 };
+}
+
+/** Official CPF rounding when producing contribution amounts. */
+export function roundCpfContributions(rawEmployer: number, rawEmployee: number) {
+  const totalCpf = Math.round(rawEmployer + rawEmployee);
+  const employeeCpf = Math.floor(rawEmployee);
+  const employerCpf = totalCpf - employeeCpf;
+  return { employerCpf, employeeCpf, totalCpf };
 }
 
 const TAX_BRACKET_LIMITS: { limit: number; rate: number }[] = [
@@ -176,6 +203,10 @@ export interface CalculatePayrollParams {
   monthlyAllowances?: number;
   monthlyDeductions?: number;
   overtimePay?: number;
+  /** When set, overrides built-in getCpfRates (DB-driven effective rates). */
+  cpfRates?: CpfRateOverride | null;
+  payrollYear?: number;
+  useOfficialRounding?: boolean;
 }
 
 export function calculateSingaporePayrollSnapshot(
@@ -190,18 +221,36 @@ export function calculateSingaporePayrollSnapshot(
   const grossSalary = round2(
     Math.max(0, monthlySalary + allowances + overtimePay)
   );
+  const wageCeiling = params.cpfRates?.wageCeiling ?? CPF_WAGE_CEILING;
   // CPF is calculated on gross salary up to the CPF wage ceiling
-  const cpfApplicableSalary = round2(Math.min(grossSalary, CPF_WAGE_CEILING));
+  const cpfApplicableSalary = round2(Math.min(grossSalary, wageCeiling));
 
-  const { employerRate, employeeRate } = getCpfRates(
-    params.age,
-    params.residencyType,
-    params.prYear
-  );
+  const { employerRate, employeeRate } = params.cpfRates
+    ? {
+        employerRate: params.cpfRates.employerRate,
+        employeeRate: params.cpfRates.employeeRate,
+      }
+    : getCpfRates(
+        params.age,
+        params.residencyType,
+        params.prYear,
+        params.payrollYear,
+      );
 
-  const monthlyEmployeeCpf = round2(cpfApplicableSalary * employeeRate);
-  const monthlyEmployerCpf = round2(cpfApplicableSalary * employerRate);
-  const monthlyTotalCpf = round2(monthlyEmployeeCpf + monthlyEmployerCpf);
+  const rawEmployee = cpfApplicableSalary * employeeRate;
+  const rawEmployer = cpfApplicableSalary * employerRate;
+  const rounded =
+    params.useOfficialRounding === false
+      ? {
+          employeeCpf: round2(rawEmployee),
+          employerCpf: round2(rawEmployer),
+          totalCpf: round2(rawEmployee + rawEmployer),
+        }
+      : roundCpfContributions(rawEmployer, rawEmployee);
+
+  const monthlyEmployeeCpf = rounded.employeeCpf;
+  const monthlyEmployerCpf = rounded.employerCpf;
+  const monthlyTotalCpf = rounded.totalCpf;
   const annualEmployeeCpf = round2(monthlyEmployeeCpf * 12);
   const annualEmployerCpf = round2(monthlyEmployerCpf * 12);
   const annualTotalCpf = round2(monthlyTotalCpf * 12);

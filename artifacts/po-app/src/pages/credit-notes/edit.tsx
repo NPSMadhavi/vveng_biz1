@@ -390,7 +390,6 @@ export default function CreditNoteEdit() {
         Array.isArray(old) ? old.map((d: any) => (d.id === updated.id ? { ...d, ...updated } : d)) : old,
       );
       await invalidateDocumentList(qc, "credit-notes");
-await invalidateDocumentList(qc, "invoices");
       toast({ title: status === "confirmed" ? "Credit note confirmed" : "Draft saved" });
       setShowPreview(true);
     } catch (err: any) {
@@ -408,7 +407,6 @@ await invalidateDocumentList(qc, "invoices");
         throw new Error(e.error || "Failed to delete credit note");
       }
       await invalidateDocumentList(qc, "credit-notes");
-await invalidateDocumentList(qc, "invoices");
       toast({ title: "Deleted", description: `${doc?.cnNumber || "Credit note"} deleted.` });
       setLocation("/credit-notes");
     } catch (err: any) {
@@ -527,6 +525,7 @@ await invalidateDocumentList(qc, "invoices");
                       <FormLabel>Tax Invoice Ref No.</FormLabel>
                       <FormControl>
                         <InvoiceRefPicker
+                          manpowerScope={isManpower}
                           value={field.value || ""}
                           loading={loadingInvoice}
                           placeholder=""
@@ -538,9 +537,10 @@ await invalidateDocumentList(qc, "invoices");
                             lastLoadedRef.current = "";
                             void loadFromInvoice(inv.invNumber, inv.id);
                           }}
-                          onCommitTyped={(v) => {
+                          onCommitTyped={() => {
                             lastLoadedRef.current = "";
-                            void loadFromInvoice(v);
+                            field.onChange("");
+                            toast({ title: "Select a tax invoice from this list", variant: "destructive" });
                           }}
                         />
                       </FormControl>

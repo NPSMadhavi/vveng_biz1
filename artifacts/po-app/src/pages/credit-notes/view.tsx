@@ -1,5 +1,6 @@
 import { OptionalMark } from "@/components/optional-mark";
-import { useQuery } from "@tanstack/react-query";
+import { invalidateDocumentList } from "@/lib/invalidate-document-lists";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "wouter";
 import { useDocNav } from "@/lib/doc-nav";
 import { Button } from "@/components/ui/button";
@@ -63,9 +64,10 @@ export default function CreditNoteView() {
     },
   });
 
+  const qc = useQueryClient();
   async function handleConfirm() {
     const r = await fetch(`/api/credit-notes/${id}/confirm`, { method: "POST", credentials: "include" });
-    if (r.ok) { toast({ title: "Credit note confirmed" }); refetch(); }
+    if (r.ok) { toast({ title: "Credit note confirmed" }); refetch(); await invalidateDocumentList(qc, "credit-notes"); }
     else { const e = await r.json().catch(() => ({})); toast({ title: "Error", description: e.error, variant: "destructive" }); }
   }
 
@@ -74,7 +76,7 @@ export default function CreditNoteView() {
       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
       body: JSON.stringify({ reason: voidReason.trim() || null }),
     });
-    if (r.ok) { toast({ title: "Credit note voided" }); setShowVoid(false); refetch(); }
+    if (r.ok) { toast({ title: "Credit note voided" }); setShowVoid(false); refetch(); await invalidateDocumentList(qc, "credit-notes"); }
     else { const e = await r.json().catch(() => ({})); toast({ title: "Error", description: e.error, variant: "destructive" }); }
   }
 

@@ -1357,7 +1357,7 @@ router.get("/customer-statement", async (req, res): Promise<void> => {
   const allIds = allRows.map(r => r.id);
   const allPaid = await getPaidByInvoice(allIds);
 
-  const summaryMap: Record<string, { billed: number; paid: number; invoices: number }> = {};
+  const summaryMap: Record<string, { billed: number; paid: number; invoices: number }> = Object.create(null);
   for (const r of allRows) {
     const name = r.customerName ?? "Unknown";
     if (!summaryMap[name]) summaryMap[name] = { billed: 0, paid: 0, invoices: 0 };
@@ -1365,6 +1365,22 @@ router.get("/customer-statement", async (req, res): Promise<void> => {
     summaryMap[name].billed += total;
     summaryMap[name].paid += (allPaid[r.id] ?? 0);
     summaryMap[name].invoices += 1;
+  }
+  const { rows: credits } = await pool.query(
+    `SELECT ref_inv_number, customer_name, total_amount,
+       COALESCE(NULLIF(issue_date,''), created_at::date::text) AS credit_date
+     FROM credit_notes WHERE company_id=$1 AND status='confirmed' AND COALESCE(is_deleted,0)=0
+       AND ($2::text IS NULL OR COALESCE(NULLIF(issue_date,''), created_at::date::text) >= $2)
+       AND ($3::text IS NULL OR COALESCE(NULLIF(issue_date,''), created_at::date::text) <= $3)`,
+    [companyId, fromDate, toDate],
+  );
+  const names = new Map(Object.keys(summaryMap).map(name => [name.trim().toLowerCase(), name]));
+  for (const credit of credits) {
+    const key = credit.customer_name.trim().toLowerCase();
+    const name = names.get(key) ?? credit.customer_name;
+    names.set(key, name);
+    summaryMap[name] ??= { billed: 0, paid: 0, invoices: 0 };
+    summaryMap[name].billed -= Number(credit.total_amount);
   }
   const customerSummary = Object.entries(summaryMap)
     .map(([name, s]) => ({ name, billed: +s.billed.toFixed(2), paid: +s.paid.toFixed(2), balance: +(s.billed - s.paid).toFixed(2), invoices: s.invoices }))
@@ -1393,21 +1409,37 @@ router.get("/customer-statement", async (req, res): Promise<void> => {
 
   const paidMap = await getPaidByInvoice(invRows.map(r => r.id));
 
-  const totalBilled = invRows.reduce((s, i) => s + parseFloat(i.totalAmount ?? "0"), 0);
+  const customerCredits = credits.filter(c => c.customer_name.trim().toLowerCase() === customer.trim().toLowerCase());
+
+  const byInvoice = new Map<string, number>();
+  for (const credit of customerCredits) {
+    const key = String(credit.ref_inv_number ?? "").trim().toUpperCase();
+    byInvoice.set(key, (byInvoice.get(key) ?? 0) + Math.round(Number(credit.total_amount) * 100));
+  }
+  const entries = invRows.map(inv => {
+    const key = inv.invNumber.trim().toUpperCase();
+    const credit = key ? byInvoice.get(key) ?? 0 : 0;
+    if (key) byInvoice.delete(key);
+    const gross = Math.round(Number(inv.totalAmount) * 100);
+    const paid = Math.round((paidMap[inv.id] ?? 0) * 100);
+    return {
+      id: inv.id, invNumber: inv.invNumber, issueDate: inv.issueDate,
+      amount: gross / 100, creditAmount: credit / 100, totalAmount: (gross - credit) / 100,
+      paidAmount: paid / 100, balance: (gross - credit - paid) / 100,
+      status: inv.status, paymentTerms: inv.paymentTerms,
+    };
+  });
+  const totalBilled = invRows.reduce((s, i) => s + parseFloat(i.totalAmount ?? "0"), 0)
+    - customerCredits.reduce((sum, c) => sum + Number(c.total_amount), 0);
   const totalPaid = invRows.reduce((s, i) => s + (paidMap[i.id] ?? 0), 0);
 
   res.json({
     customer, customerNames, customerSummary: [],
-    entries: invRows.map(inv => ({
-      id: inv.id, invNumber: inv.invNumber, issueDate: inv.issueDate,
-      amount: +parseFloat(inv.totalAmount ?? "0").toFixed(2),
-      paidAmount: +(paidMap[inv.id] ?? 0).toFixed(2),
-      balance: +Math.max(0, parseFloat(inv.totalAmount ?? "0") - (paidMap[inv.id] ?? 0)).toFixed(2),
-      status: inv.status, paymentTerms: inv.paymentTerms,
-    })),
+    entries,
+    unallocatedCredit: [...byInvoice.values()].reduce((sum, cents) => sum + cents, 0) / 100,
     totalBilled: +totalBilled.toFixed(2),
     totalPaid: +totalPaid.toFixed(2),
-    balance: +Math.max(0, totalBilled - totalPaid).toFixed(2),
+    balance: +(totalBilled - totalPaid).toFixed(2),
   });
 });
 

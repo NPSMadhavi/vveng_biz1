@@ -1,3 +1,4 @@
+import { manpowerSubtotal } from "../lib/manpower-subtotal.js";
 import { Router, type IRouter } from "express";
 import { db, pool, quotationsTable, invoicesTable, proformaInvoicesTable, vendorInvoicesTable, usersTable, customersTable } from "@workspace/db";
 import { eq, desc, inArray, ilike, and, lt, isNotNull, notInArray, sql } from "drizzle-orm";
@@ -149,7 +150,7 @@ router.post("/quotations", async (req, res): Promise<void> => {
   if (!customerName || !items) { res.status(400).json({ error: "customerName and items are required" }); return; }
   await ensureManpowerDetails();
 
-  const subtotal = (items as any[]).reduce((s: number, item: any) => (item.type === "section" || item.isFoc) ? s : s + parseFloat(item.amount || "0"), 0);
+  const subtotal = manpowerSubtotal(manpowerDetails) ?? (items as any[]).reduce((s: number, item: any) => (item.type === "section" || item.isFoc) ? s : s + parseFloat(item.amount || "0"), 0);
   const docDiscount = Number(discountAmount) || 0;
   const taxableAmount = subtotal - docDiscount;
   const taxAmt = typeof tax === "number" ? (taxableAmount * tax) / 100 : 0;
@@ -254,7 +255,7 @@ router.put("/quotations/:id", async (req, res): Promise<void> => {
     manpowerDetails,
   } = req.body;
 
-  const subtotal = (items as any[]).reduce((s: number, item: any) => (item.type === "section" || item.isFoc) ? s : s + parseFloat(item.amount || "0"), 0);
+  const subtotal = manpowerSubtotal(manpowerDetails) ?? (items as any[]).reduce((s: number, item: any) => (item.type === "section" || item.isFoc) ? s : s + parseFloat(item.amount || "0"), 0);
   const docDiscount = Number(discountAmount) || 0;
   const taxableAmount = subtotal - docDiscount;
   const taxAmt = typeof tax === "number" ? (taxableAmount * tax) / 100 : 0;

@@ -315,7 +315,7 @@ export default function PurchaseQuotationList() {
                               <ShoppingBag className="h-4 w-4" />Converted to Purchase Order
                             </DropdownMenuItem>
                           )}
-                          {["confirmed", "sent"].includes(doc.status) && (
+                          {["confirmed", "sent", "converted_to_po"].includes(doc.status) && (
                             <DropdownMenuItem className="gap-2 text-emerald-700 focus:text-emerald-700" onClick={() => setLocation(`/purchase-quotations/${doc.id}`)}>
                               <Receipt className="h-4 w-4" />Convert to Vendor Invoice
                             </DropdownMenuItem>

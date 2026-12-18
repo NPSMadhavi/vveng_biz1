@@ -144,6 +144,12 @@ const JSONB_COLUMNS = new Set(["allowances", "deductions"]);
 
 function formatRow(row: Record<string, unknown>): Record<string, unknown> {
   const camel = rowToCamel(row);
+  if ("disposal_note" in row) {
+    // Existing disposal reports parse the summary from description.
+    const disposed = ["disposed", "retired"].includes(String(row.status).toLowerCase());
+    camel.description = disposed ? row.disposal_note ?? row.description : assetNotes(row.description);
+    delete camel.disposalNote;
+  }
   // Some drivers expose reserved-like column names inconsistently
   const rawType = row.type ?? row["type"] ?? row.asset_type ?? row["asset_type"];
   if (camel.type == null && rawType != null) camel.type = rawType;
@@ -686,6 +692,16 @@ async function insertDependents(
 // ── ASSETS ────────────────────────────────────────────────────────────────────
 
 /** Heal newer Fixed Asset columns (image / depreciation / disposal settings) on tenant DBs. */
+// Legacy disposals overwrote the description and appended a reversal marker.
+function assetNotes(value: unknown, reversing = false) {
+  if (typeof value !== "string") return value;
+  if (value === "Disposal reversed") return null;
+  const notes = value.replace(/ · Disposal reversed on \d{4}-\d{2}-\d{2}$/, "");
+  if (!reversing && notes === value) return value;
+  return /^Disposed on \d{4}-\d{2}-\d{2} · Type: [^·]+ · (?:Sale amount: S\$ [\d.]+ · )?NBV: S\$ -?[\d.]+ · Acc\. Dep: S\$/.test(notes)
+    ? null : notes;
+}
+
 async function ensureAssetsSchema(): Promise<void> {
   for (const stmt of [
     `ALTER TABLE assets ADD COLUMN IF NOT EXISTS useful_life_unit TEXT`,
@@ -699,6 +715,7 @@ async function ensureAssetsSchema(): Promise<void> {
   ]) {
     await pool.query(stmt).catch(() => undefined);
   }
+  await pool.query("ALTER TABLE assets ADD COLUMN IF NOT EXISTS disposal_note TEXT");
 }
 
 router.get("/assets", async (req, res): Promise<void> => {
@@ -773,6 +790,13 @@ router.put("/assets/:id", async (req, res): Promise<void> => {
   try {
     await ensureAssetsSchema();
     const updateBody = { ...req.body };
+    if (typeof updateBody.description === "string" && updateBody.description.startsWith("Disposed on ")) {
+      const current = await pool.query(
+        "SELECT disposal_note FROM assets WHERE id = $1 AND company_id = $2",
+        [id, req.session.companyId],
+      );
+      if (current.rows[0]?.disposal_note === updateBody.description) delete updateBody.description;
+    }
     if ("serial" in updateBody && (updateBody.serial === null || updateBody.serial === undefined)) {
       updateBody.serial = "";
     }
@@ -899,7 +923,7 @@ router.post("/assets/:id/dispose", async (req, res): Promise<void> => {
          disposal_date = $1,
          disposal_type = $2,
          disposal_journal_id = $3,
-         description = $4,
+         disposal_note = $4,
          assigned_to = NULL
        WHERE id = $5 AND company_id = $6
        RETURNING *`,
@@ -961,13 +985,11 @@ async function handleReverseDisposal(req: any, res: any): Promise<void> {
          disposal_date = NULL,
          disposal_type = NULL,
          disposal_journal_id = NULL,
-         description = CASE
-           WHEN description IS NULL OR description = '' THEN 'Disposal reversed'
-           ELSE description || ' · Disposal reversed on ' || $1
-         END
+         disposal_note = NULL,
+         description = $1
        WHERE id = $2 AND company_id = $3
        RETURNING *`,
-      [reversalDate, id, companyId],
+      [assetNotes(row.description, true), id, companyId],
     );
 
     res.json({ asset: formatRow(updated.rows[0]), reversed: true });
@@ -1055,7 +1077,7 @@ router.put("/assets/:id/dispose", async (req, res): Promise<void> => {
          disposal_date = $1,
          disposal_type = $2,
          disposal_journal_id = $3,
-         description = $4
+         disposal_note = $4
        WHERE id = $5 AND company_id = $6
        RETURNING *`,
       [

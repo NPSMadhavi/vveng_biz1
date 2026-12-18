@@ -797,7 +797,7 @@ function OrgModal({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label className={orgFieldLabelClass}>
-                Name <span className="text-[#EF4444]">*</span>
+                Organization <span className="text-[#EF4444]">*</span>
               </Label>
               <Input
                 value={name}
@@ -833,7 +833,7 @@ function OrgModal({
             </Select>
             <p className="flex items-start gap-1.5 pt-0.5 text-[12px] text-[#64748B]">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B82F6]" strokeWidth={2.2} />
-              Optional. Choosing an organization fills an empty name.
+              Optional. Selecting a linked organization fills the Organization field if it is empty.
             </p>
           </div>
 
@@ -849,11 +849,11 @@ function OrgModal({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className={orgFieldLabelClass}>Contact Name</Label>
+              <Label className={orgFieldLabelClass}>Contact Person</Label>
               <Input
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
-                placeholder="Enter contact name"
+                placeholder="Enter contact person"
                 className={orgInputClass}
               />
             </div>
@@ -870,12 +870,12 @@ function OrgModal({
           </div>
 
           <div className="space-y-1.5">
-            <Label className={orgFieldLabelClass}>Notes</Label>
+            <Label className={orgFieldLabelClass}>Internal Notes</Label>
             <Textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
-              placeholder="Enter notes (optional)"
+              placeholder="Enter internal notes (optional)"
               className="min-h-[84px] resize-y rounded-xl border-[#E2E8F0] px-3 py-2.5 text-[14px] placeholder:text-[#94A3B8] focus-visible:ring-[#3B82F6]/25"
             />
           </div>
@@ -1112,7 +1112,7 @@ function SiteModal({
         <div className="space-y-4 px-6 py-5">
           <div className="space-y-1.5">
             <Label className={orgFieldLabelClass}>
-              Name <span className="text-[#EF4444]">*</span>
+              Site <span className="text-[#EF4444]">*</span>
             </Label>
             <Input
               value={name}
@@ -1134,11 +1134,11 @@ function SiteModal({
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className={orgFieldLabelClass}>Contact Name</Label>
+              <Label className={orgFieldLabelClass}>Contact Person</Label>
               <Input
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
-                placeholder="Enter contact name"
+                placeholder="Enter contact person"
                 className={orgInputClass}
               />
             </div>
@@ -1232,7 +1232,7 @@ function LevelModal({
         <div className="space-y-4 px-6 py-5">
           <div className="space-y-1.5">
             <Label className={orgFieldLabelClass}>
-              Name <span className="text-[#EF4444]">*</span>
+              Level <span className="text-[#EF4444]">*</span>
             </Label>
             <Input
               value={name}

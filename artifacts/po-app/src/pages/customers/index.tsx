@@ -86,7 +86,7 @@ const blank = (): Partial<Customer> => ({
 const formLabelClass = "text-[17px] font-semibold text-[#334155]";
 const fieldItemClass = "space-y-1.5";
 const fieldGridClass = "grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3";
-const contactGstRowClass = "col-span-full grid grid-cols-3 items-start gap-4";
+const contactGstRowClass = "col-span-full grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto_6rem]";
 const createButtonStyle = {
   backgroundImage: "linear-gradient(to right, #1E3A8A, #2B7BE8)",
   backgroundColor: "#2B7BE8",
@@ -664,8 +664,15 @@ export default function CustomersPage() {
                   <Label className={formLabelClass}>Contact Email</Label>
                   <Input type="email" value={form.contactEmail || ""} onChange={e => setField("contactEmail", e.target.value)} readOnly={isView} />
                 </div>
+                <div className={fieldItemClass}>
+                  <Label htmlFor="customer-active" className={formLabelClass}>Active</Label>
+                  <div className="flex h-11 items-center gap-2">
+                    <Switch id="customer-active" checked={form.isActive !== false} onCheckedChange={v => setField("isActive", v)} disabled={isView} />
+                    <span className="text-sm text-[#64748B]">{form.isActive !== false ? "Active" : "Inactive"}</span>
+                  </div>
+                </div>
                 {isInternational ? (
-                  <div className="flex min-w-0 gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
+                  <div className="flex min-w-0 gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 lg:col-span-2">
                     <Globe className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
                     <div>
                       <p className="text-sm font-medium text-blue-800">International — GST N/A</p>
@@ -675,7 +682,7 @@ export default function CustomersPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex min-w-0 flex-nowrap items-start gap-x-3">
+                  <>
                     <div className={cn(fieldItemClass, "w-auto shrink-0")}>
                       <Label className={formLabelClass}>GST Registered</Label>
                       <div className="flex h-11 items-center gap-2">
@@ -689,18 +696,20 @@ export default function CustomersPage() {
                         </span>
                       </div>
                     </div>
-                    <div className={cn(fieldItemClass, "min-w-0 flex-1")}>
+                    <div className={fieldItemClass}>
+                      <Label className={formLabelClass}>GST %</Label>
+                      <Input readOnly value={form.gstRegistered ? `${companyGstRate}%` : "0%"} />
+                    </div>
+                    {form.gstRegistered && <div className={cn(fieldItemClass, "min-w-0")}>
                       <Label className={formLabelClass}>GST No</Label>
                       <Input
                         value={form.gstNo || ""}
                         onChange={e => setField("gstNo", e.target.value)}
-                        readOnly={isView || !form.gstRegistered}
-                        disabled={!form.gstRegistered}
+                        readOnly={isView}
                         placeholder="e.g. 200812581D"
-                        className={!form.gstRegistered ? "opacity-50" : undefined}
                       />
-                    </div>
-                  </div>
+                    </div>}
+                  </>
                 )}
               </div>
             </div>
@@ -753,17 +762,6 @@ export default function CustomersPage() {
               </div>
             </div>
 
-            {editing ? (
-              <div className={fieldItemClass}>
-                <Label className={formLabelClass}>Active</Label>
-                <div className="flex h-11 items-center gap-2">
-                  <Switch checked={form.isActive !== false} onCheckedChange={v => setField("isActive", v)} disabled={isView} />
-                  <span className="text-sm text-[#64748B]">
-                    {form.isActive !== false ? "Active" : "Inactive"}
-                  </span>
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
 
