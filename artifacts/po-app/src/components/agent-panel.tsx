@@ -1178,8 +1178,15 @@ function isPauseCommand(text: string) {
   return matchVoiceControl(text, ["pause"]) === "pause";
 }
 
-function isShutdownCommand(text: string): boolean {
-  return matchVoiceControl(text, ["shutdown"]) === "shutdown";
+function isSessionEnd(text: string): boolean {
+  return !!matchVoiceControl(text, ["shutdown", "stop"]);
+}
+
+function endByCommand(text: string): void {
+  const control = matchVoiceControl(text, ["shutdown", "stop"]);
+  if (!control) return;
+  logVoiceControl(control, text);
+  window.dispatchEvent(new Event(control === "shutdown" ? "veda:shutdown" : "veda:stop"));
 }
 
 /** Ignore empty / filler / wake-only — never drop real short answers (names, IT, HR, phones). */
@@ -1258,7 +1265,7 @@ function bargeInWords(transcript: string, spoken: string): string {
   const t = norm(transcript);
   const r = norm(spoken);
   if (!t) return "";
-  const shortCommand = isShutdownCommand(t) || isStopCommand(t) || isPauseCommand(t) || matchVoiceControl(t, ["interrupt"]) === "interrupt";
+  const shortCommand = isSessionEnd(t) || isPauseCommand(t) || matchVoiceControl(t, ["interrupt"]) === "interrupt";
   if (shortCommand) return (" " + r + " ").includes(" " + t + " ") ? "" : t;
   if ((" " + r + " ").includes(" " + t + " ")) return "";
   const spokenWords = new Set(r.split(/\s+/).filter(Boolean));
@@ -1491,9 +1498,8 @@ function bargeInAllowed(signal?: AbortSignal): boolean {
 
 /** What the user said over Veda: end the conversation, just hush, or a new command. */
 async function interpretBargeIn(heard: string): Promise<{ interrupted: true; stop?: boolean; answer?: string }> {
-  if (isShutdownCommand(heard)) {
-    logVoiceControl("shutdown", heard);
-    window.dispatchEvent(new Event("veda:shutdown"));
+  if (isSessionEnd(heard)) {
+    endByCommand(heard);
     return { interrupted: true, stop: true };
   }
   // Like Google: "stop / wait / no / quiet" while she talks = stop talking and keep listening.
@@ -2485,7 +2491,7 @@ function listenForCommand(
               latestText = finalText;
               console.info("[VEDA-DEBUG][STT]", { source: "SpeechRecognition", lang: getSpeechLang(), conf: bestConf, raw: t, finalText });
               onInterim(finalText);
-              if (isStopCommand(finalText) || isPauseCommand(finalText) || isShutdownCommand(finalText)) {
+              if (isPauseCommand(finalText) || isSessionEnd(finalText)) {
                 done(finalText);
                 return;
               }
@@ -2496,7 +2502,7 @@ function listenForCommand(
               interimText = t;
               latestText = (finalText ? `${finalText} ${t}` : t).trim();
               onInterim(latestText);
-              if (isStopCommand(t) || isPauseCommand(t) || isShutdownCommand(t)) {
+              if (isPauseCommand(t) || isSessionEnd(t)) {
                 done(normalizeVoiceTranscript(t));
                 return;
               }
@@ -3257,9 +3263,8 @@ export function AgentPanel() {
           command = heard;
           quietRounds = 0;
         }
-        if (isShutdownCommand(command)) {
-          logVoiceControl("shutdown", command);
-          window.dispatchEvent(new Event("veda:shutdown"));
+        if (isSessionEnd(command)) {
+          endByCommand(command);
           break;
         }
         if (isPauseCommand(command)) {
@@ -3339,16 +3344,6 @@ export function AgentPanel() {
           setConvText("Listening…");
           enterListening(true);
           continue;
-        }
-
-        if (isStopCommand(command)) {
-          logVoiceControl("stop", command);
-          cancelSpeech();
-          killSpeechMic();
-          setConvState("speaking");
-          setConvText(""); // half-duplex: never put spoken text under the mic
-          await speak("Okay, stopped.");
-          break;
         }
 
         // Every utterance goes to the model with the conversation and the screen; it decides what
@@ -3441,23 +3436,33 @@ export function AgentPanel() {
     setConvText("");
   }, []);
 
-  const shutdownAssistant = useCallback(() => {
-    shutdownRef.current = true;
+  const endAssistantSession = useCallback((event: Event) => {
+    const shutdown = event.type === "veda:shutdown";
+    if (shutdown) shutdownRef.current = true;
+    // Invalidate the old loop before aborting. Its cleanup must not reset the next wake.
+    ++loopGenRef.current;
+    inFlightRef.current = false;
+    panelInterrupt.current = "";
+    voiceCmdQueueRef.current = [];
     convActiveRef.current = false;
     _responseGen.invalidate();
     ambientAbortRef.current?.abort();
+    ambientAbortRef.current = null;
+    guidedFormPathRef.current = null;
     panelListenAbortRef.current?.abort();
     abortRef.current?.abort();
     stopAllSentenceSpeakers();
     cancelSpeech({ abortStt: true });
     killSpeechMic();
-    stopVoiceRuntime();
+    stopVoiceRuntime({
+      resumeStandby: !shutdownRef.current && handsFreeRef.current && getAssistantIdentity().continuousListening,
+    });
     clearPendingSpeech();
     takePendingBargeAnswer();
     setPendingDestructiveControl(null);
     pendingCloseDiscardRef.current = false;
     pendingDiscardBackRef.current = false;
-    setHandsFree(false);
+    if (shutdown) setHandsFree(false);
     setPanelListening(false);
     setThinking(false);
     setConvState("idle");
@@ -3465,9 +3470,13 @@ export function AgentPanel() {
     setOpen(false);
   }, []);
   useEffect(() => {
-    window.addEventListener("veda:shutdown", shutdownAssistant);
-    return () => window.removeEventListener("veda:shutdown", shutdownAssistant);
-  }, [shutdownAssistant]);
+    window.addEventListener("veda:shutdown", endAssistantSession);
+    window.addEventListener("veda:stop", endAssistantSession);
+    return () => {
+      window.removeEventListener("veda:shutdown", endAssistantSession);
+      window.removeEventListener("veda:stop", endAssistantSession);
+    };
+  }, [endAssistantSession]);
 
   const [wakeError, setWakeError] = useState<string | null>(null);
   // Header toggles: the tooltip and the screen-reader label say the state now and what a click does.
@@ -3566,7 +3575,7 @@ export function AgentPanel() {
         }
       },
       onWake: (followOn) => {
-        if (followOn && isShutdownCommand(followOn)) return shutdownAssistant();
+        if (followOn && isSessionEnd(followOn)) return endByCommand(followOn);
         const identity = getAssistantIdentity();
         if (!identity.continuousListening && !convActiveRef.current) {
           resumeAfterRejectedVoice();
@@ -3614,7 +3623,7 @@ export function AgentPanel() {
         run();
       },
       onUtterance: (text) => {
-        if (isShutdownCommand(text)) return shutdownAssistant();
+        if (isSessionEnd(text)) return endByCommand(text);
         const run = () => {
           if (convActiveRef.current) enqueueRuntimeUtterance(text);
           else activateVedaImmediately(text);
@@ -3636,7 +3645,7 @@ export function AgentPanel() {
       setTtsDegradedHandler(null);
       detachVis();
     };
-  }, [activateVedaImmediately, enqueueRuntimeUtterance, shutdownAssistant]);
+  }, [activateVedaImmediately, enqueueRuntimeUtterance]);
 
   useEffect(() => {
     const listeningOn = handsFree && wakeSupported && getAssistantIdentity().continuousListening;
@@ -4011,10 +4020,9 @@ export function AgentPanel() {
       if (fromVoice || handsFree) await speak(FILE_PICKER_HINT);
       return;
     }
-    if (isShutdownCommand(answerText)) {
-      logVoiceControl("shutdown", answerText);
+    if (isSessionEnd(answerText)) {
       setInput("");
-      shutdownAssistant();
+      endByCommand(answerText);
       return;
     }
     if (isPauseCommand(answerText)) {
@@ -4265,7 +4273,7 @@ export function AgentPanel() {
         await new Promise((r) => setTimeout(r, 50));
       }
     }
-    if (!text.trim() || (!isShutdownCommand(text) && (thinking || inFlightRef.current))) return;
+    if (!text.trim() || (!isSessionEnd(text) && (thinking || inFlightRef.current))) return;
     inFlightRef.current = true;
     inFlightSinceRef.current = Date.now();
     inFlightTextRef.current = text;
@@ -4279,7 +4287,7 @@ export function AgentPanel() {
   const latestSend = useRef(send);
   useEffect(() => { latestSend.current = send; }, [send]);
   const canSubmit = Boolean(input.trim()) && !panelListening && !transcribing &&
-    (!thinking || isShutdownCommand(input));
+    (!thinking || isSessionEnd(input));
   const submit = () => { if (canSubmit) void send(input); };
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
@@ -4329,16 +4337,15 @@ export function AgentPanel() {
           continue;
         }
         lastSpokenWordsRef.current = trimmed;
-        if (isShutdownCommand(trimmed)) {
-          logVoiceControl("shutdown", trimmed);
-          shutdownAssistant();
+        if (isSessionEnd(trimmed)) {
+          endByCommand(trimmed);
           break;
         }
         if (!interrupted && isPauseCommand(trimmed)) {
           cancelSpeech({ bargeIn: true });
           continue;
         }
-        if ((interrupted && trimmed === "stop") || isStopCommand(trimmed)) {
+        if (interrupted && trimmed === "stop") {
           await speak("Voice mode stopped.");
           break;
         }

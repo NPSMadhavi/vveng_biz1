@@ -4,7 +4,7 @@
  *
  *   stop       end the voice conversation ("bye", "that's all")
  *   pause      stop talking and listen ("wait", "be quiet")
- *   shutdown   turn the assistant off ("stop", "shut down", "stop listening")
+ *   shutdown   turn the assistant off ("shut down", "stop listening")
  *   closePanel hide the chat panel ("close the panel")
  *   interrupt  words that cut in while she is speaking ("hold on", "excuse me", her name)
  *
@@ -19,11 +19,11 @@ export type VoiceControl = "stop" | "pause" | "shutdown" | "closePanel" | "inter
 
 export const DEFAULT_VOICE_CONTROLS: Record<VoiceControl, string[]> = {
   shutdown: [
-    "shutdown", "shut down", "stop", "stop veda", "stop it", "shut yourself down", "shutdown yourself", "shut down yourself",
+    "shutdown", "shut down", "shut yourself down", "shutdown yourself", "shut down yourself",
     "turn yourself off", "go silent", "shutdown and go silent", "shut down and go silent", "stop listening",
   ],
   stop: [
-    "bye", "bye bye", "goodbye", "good bye", "exit", "that's all", "thats all",
+    "stop", "stop veda", "stop it", "bye", "bye bye", "goodbye", "good bye", "exit", "that's all", "thats all",
     "end conversation", "end the conversation", "end chat", "end the chat",
   ],
   pause: [
@@ -50,6 +50,11 @@ export function setVoiceControls(next: Partial<Record<VoiceControl, unknown>> | 
     if (Array.isArray(v) && v.length) merged[key] = v.map((p) => normalize(String(p))).filter(Boolean);
   }
   lists = toSets(merged);
+  // Older servers sent these conversation controls in the shutdown list.
+  for (const phrase of ["stop", "stop veda", "stop it"]) {
+    lists.shutdown.delete(phrase);
+    lists.stop.add(phrase);
+  }
 }
 
 function toSets(src: Record<VoiceControl, string[]>): Record<VoiceControl, Set<string>> {

@@ -1084,8 +1084,8 @@ function ensureRecognition() {
         const res = evt.results[i];
         let text = String(res?.[0]?.transcript || "").trim();
         // A final standalone stop must interrupt a slow turn, even with buffered speech.
-        if (_sessionActive && !hardSpeaking && res.isFinal && matchVoiceControl(text, ["shutdown"])) {
-          voiceTimelineMark("shutdown_recognized");
+        if (_sessionActive && !hardSpeaking && res.isFinal && matchVoiceControl(text, ["shutdown", "stop"])) {
+          voiceTimelineMark("session_end_recognized");
           if (_silenceTimer) clearTimeout(_silenceTimer);
           _silenceTimer = null;
           buf = "";
@@ -1336,7 +1336,7 @@ export function startVoiceRuntime(opts?: { session?: boolean }) {
   ensureRecognition();
 }
 
-export function stopVoiceRuntime() {
+export function stopVoiceRuntime(opts?: { resumeStandby: boolean }) {
   stopStandbySupervisor();
   _waitingForReturn = false;
   _sessionActive = false;
@@ -1346,6 +1346,7 @@ export function stopVoiceRuntime() {
   killRec("stop");
   cancelSpeak("stop_runtime");
   setPhase("IDLE", "stop");
+  if (opts?.resumeStandby) startVoiceRuntime({ session: false });
 }
 
 export function stopIdleVoiceListening() {

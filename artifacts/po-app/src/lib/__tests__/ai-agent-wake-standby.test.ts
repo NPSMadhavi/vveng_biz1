@@ -71,7 +71,7 @@ assert.equal(wakeWhileActive({ waitingForSpeech: false, turnBusyForMs: 0, speaki
 const runtime = readFileSync(new URL("../ai-agent-voice-runtime.ts", import.meta.url), "utf8");
 assert.match(runtime, /_supervisor = setInterval\(superviseStandby, 2000\)/);
 assert.match(runtime, /export function startVoiceRuntime[\s\S]*?startStandbySupervisor\(\);/);
-assert.match(runtime, /export function stopVoiceRuntime\(\) \{\s*stopStandbySupervisor\(\);/);
+assert.match(runtime, /export function stopVoiceRuntime\([^)]*\) \{\s*stopStandbySupervisor\(\);/);
 assert.match(runtime, /if \(prev !== next\) _phaseAt = Date\.now\(\);/);
 const panel = readFileSync(new URL("../../components/agent-panel.tsx", import.meta.url), "utf8");
 assert.match(panel, /const loopGen = \+\+loopGenRef\.current;/);
