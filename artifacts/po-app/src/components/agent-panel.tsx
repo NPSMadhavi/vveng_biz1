@@ -1797,7 +1797,13 @@ async function streamChat(
     }),
     signal,
   });
-  if (!r.ok) { await r.json().catch(() => ({})); throw new Error("SOFT_RECOVER"); }
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error("CHAT_LOGIN");
+    if (r.status === 403 && body?.error === "Company selection changed. Refresh the page.") throw new Error("CHAT_COMPANY");
+    if (r.status === 429) throw new Error("CHAT_BUSY");
+    throw new Error("CHAT_HTTP_" + r.status);
+  }
   const reader = r.body!.getReader();
   const dec = new TextDecoder();
   let buf = "";
@@ -4168,7 +4174,7 @@ export function AgentPanel() {
       } else if (!full.trim()) {
         // No words came back from the model: say so plainly; never guess a form to open instead.
         console.warn("[VEDA-DEBUG][FALLBACK] send() empty reply:", { fromVoice, answerText });
-        const msg = AI_UNREACHABLE;
+        const msg = "I didn't receive an answer. Please try again.";
         setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: msg } : m));
         if (fromVoice || handsFree) {
           speaker?.stop();
@@ -4222,9 +4228,12 @@ export function AgentPanel() {
         // Never a bare "…": a quiet "Interrupted", and the interrupted marker in the history.
         setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, interrupted: true, content: full || m.content || "" } : m));
       } else {
-        // The model could not be reached: say so, and nothing else (no guessing what was meant).
         console.error("[VEDA-DEBUG][FALLBACK] send() streamChat catch:", { fromVoice, answerText, err: e?.message || e });
-        const msg = AI_UNREACHABLE;
+        const msg = e?.message === "CHAT_LOGIN" ? "Please sign in again to continue."
+          : e?.message === "CHAT_COMPANY" ? "The selected company changed. Refresh the page before continuing."
+          : e?.message === "CHAT_BUSY" ? "Too many requests. Please wait a moment before trying again."
+          : e?.message === "STREAM_STALLED" ? "The request timed out. Check the page before retrying a change."
+          : AI_UNREACHABLE;
         setMessages(p => p.map(m => m.id === aid ? { ...m, complete: true, content: msg } : m));
         speaker?.stop();
         if (fromVoice) await reply(msg);

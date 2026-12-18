@@ -48,6 +48,7 @@ export class VedaAgentRun {
     userText?: string;
     path?: string;
     goal?: Record<string, unknown>;
+    plan?: unknown[];
   }): Promise<void> {
     try {
       this.taskId = await createVedaTask({
@@ -59,6 +60,10 @@ export class VedaAgentRun {
     } catch (err) {
       console.warn("[veda-run] begin failed:", err instanceof Error ? err.message : err);
     }
+  }
+
+  tracePhase(status: TaskStatus): void {
+    this.push(status);
   }
 
   async setPhase(status: TaskStatus, extra?: { plan?: unknown[]; goal?: Record<string, unknown> }): Promise<void> {

@@ -24,6 +24,18 @@ assert.deepEqual(ask("open project"), {
 });
 assert.equal(ask("go to the category page")?.name, "navigateTo");
 assert.equal(ask("open project and edit it"), null);
+assert.equal(ask("what is my income this year"), null);
+assert.equal(ask("compare income this year and last year"), null);
+assert.equal(ask("total income this year and email it"), null);
+assert.equal(ask("total income this year", false, true), null);
+assert.deepEqual(ask("show total expenses this financial year")?.args, { metric: "total_expenses", period: "this_fy" });
+const income = ask("what is the total income of this year");
+assert.deepEqual(ask("Could you tell me the total income for this year?"), income);
+assert.equal(ask("Please take me to Projects")?.name, "navigateTo");
+assert.equal(ask("Can you open Projects and edit it please?"), null);
+assert.ok(income);
+assert.equal(verifiedQuickAnswer(income, { metric: "total_income", value: null }), null);
+assert.equal(verifiedQuickAnswer(income, { denied: true, value: 0 }), null);
 assert.equal(ask("open project", true), null);
 assert.equal(ask("open project", false, true), null);
 const idle = { currentPath: "/", editing: false, pending: false };

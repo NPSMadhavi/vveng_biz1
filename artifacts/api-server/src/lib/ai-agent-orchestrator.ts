@@ -64,23 +64,27 @@ export class VedaOrchestrator {
     } catch { /* client gone */ }
   }
 
-  async begin(userText: string, opts?: { skipRecall?: boolean }): Promise<{ memoryBlock: string; goal: VedaGoal }> {
+  private quickRead = false;
+
+  async begin(userText: string, opts?: { skipRecall?: boolean; quickRead?: boolean }): Promise<{ memoryBlock: string; goal: VedaGoal }> {
+    this.quickRead = !!opts?.quickRead;
     this.goal = goalFromTurn(userText);
-    await this.run.begin({
+    const plan = planFromGoal(this.goal);
+    const created = this.run.begin({
+      plan,
       sessionId: this.ctx.sessionId,
       requestId: this.ctx.requestId,
       userText,
       path: this.ctx.currentPath,
       goal: this.goal as unknown as Record<string, unknown>,
     });
-    await this.run.setPhase("understand", { goal: this.goal as unknown as Record<string, unknown> });
 
     const clientMem = Array.isArray(this.ctx.clientMemory) && this.ctx.clientMemory.length
       ? `\n\nRecent session memory (use to understand user preferences and context):\n${this.ctx.clientMemory.map((m) => `• ${m}`).join("\n")}`
       : "";
     let vectorBlock = "";
     try {
-      const hits = opts?.skipRecall ? [] : await retrieveSimilarChunks({
+      const hits = this.quickRead || opts?.skipRecall ? [] : await retrieveSimilarChunks({
         companyId: this.ctx.companyId,
         userId: this.ctx.userId,
         query: userText.slice(0, 500),
@@ -90,8 +94,9 @@ export class VedaOrchestrator {
       vectorBlock = formatMemoryHitsForPrompt(filtered);
     } catch { /* non-fatal */ }
 
-    const plan = planFromGoal(this.goal);
-    await this.run.setPhase("plan", { plan });
+    await created;
+    if (this.quickRead) this.run.tracePhase("plan");
+    else await this.run.setPhase("plan");
     this.writeEvent("plan", {
       objective: this.goal.objective,
       steps: plan,
@@ -115,7 +120,8 @@ export class VedaOrchestrator {
     executor: (name: string, args: Record<string, any>) => Promise<any>,
     opts?: { preApproved?: boolean },
   ): Promise<any> {
-    await this.run.setPhase("execute");
+    if (this.quickRead) this.run.tracePhase("execute");
+    else await this.run.setPhase("execute");
     this.writeEvent("progress", { phase: "execute", tool: name, message: `Using ${name}` });
     const tool = this.registry.get(name);
     if (!tool) {
@@ -159,7 +165,8 @@ export class VedaOrchestrator {
       const obs = observeToolResult(name, result);
       this.observations.push(obs);
       await this.run.recordTool(name, validated.args, result, obs.ok);
-      await this.run.setPhase("observe");
+      if (this.quickRead) this.run.tracePhase("observe");
+      else await this.run.setPhase("observe");
       this.writeEvent("progress", {
         phase: "observe",
         tool: name,
@@ -207,14 +214,15 @@ export class VedaOrchestrator {
   }
 
   async finish(spoken: string, tools?: string[]): Promise<VerifyResult> {
-    await this.run.setPhase("evaluate");
+    // Synchronous transitions are recorded in the trace. Persist the final outcome once.
+    this.run.tracePhase("evaluate");
     const recovery = this.recover(spoken);
     if (recovery.type === "clarify" || recovery.type === "soft_fail" || recovery.type === "alternate") {
       if (!spoken.trim()) spoken = recovery.message;
     }
-    await this.run.setPhase("verify");
+    this.run.tracePhase("verify");
     const verified = this.verify(spoken);
-    await this.run.setPhase("respond");
+    this.run.tracePhase("respond");
     await this.run.complete(spoken || verified.claim, {
       verified: verified.verified,
       failed: !verified.verified && this.observations.some((o) => !o.ok && o.denied),

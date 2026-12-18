@@ -1,18 +1,16 @@
 import { Router, type IRouter } from "express";
-import { getCashBalance, getNetProfit, getOutstandingPayables, getOutstandingReceivables,
-  getTotalExpenses, getTotalIncome, metricScope, type Scope } from "../services/metrics.js";
+import { getCashBalance, dashboardTotals, getOutstandingPayables, getOutstandingReceivables,
+  metricScope, type Scope } from "../services/metrics.js";
 
 const router: IRouter = Router();
 
 export async function dashboardMetrics(s: Scope) {
-  const income = getTotalIncome(s);
-  const expenses = getTotalExpenses(s);
-  const [totalIncome,totalExpenses,netProfit,receivables,payables,cashBalance] = await Promise.all([
-    income, expenses, getNetProfit(s,income,expenses), getOutstandingReceivables(s),
+  const [totals,receivables,payables,cashBalance] = await Promise.all([
+    dashboardTotals(s), getOutstandingReceivables(s),
     getOutstandingPayables(s), getCashBalance(s),
   ]);
   return {companyId:s.companyId,currency:s.currency,from:s.from,to:s.to,
-    totalIncome,totalExpenses,netProfit,receivables,payables,cashBalance};
+    totalIncome:totals.total_income,totalExpenses:totals.total_expenses,netProfit:totals.profit_loss,receivables,payables,cashBalance};
 }
 
 router.get("/dashboard/metrics", async (req,res) => {

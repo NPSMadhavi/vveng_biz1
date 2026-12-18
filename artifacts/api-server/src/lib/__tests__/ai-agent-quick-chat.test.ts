@@ -32,9 +32,23 @@ globalThis.fetch = async (url) => {
   throw Error("No network in this test");
 };
 let renames = 0;
+let draftIncome = "3006.25";
+const year = new Date().getFullYear();
+let taskWrites = 0;
+const dbDelay = Number(process.env.VEDA_QA_DB_DELAY_MS || 0);
 const mockDb = {
   async query(sql: any) {
     const text = typeof sql === "string" ? sql : sql.text;
+    if (/^\s*(INSERT INTO veda_task(s|_steps)|UPDATE veda_tasks)\b/i.test(text)) {
+      taskWrites++;
+      if (dbDelay) await new Promise(resolve => setTimeout(resolve, dbDelay));
+    }
+    if (text.includes("LEFT JOIN financial_years")) return { rows: [{
+      country: "SG", currency: "SGD", start_date: year + "-01-01", end_date: year + "-12-31",
+    }] };
+    if (text.includes("FROM income_records") && text.includes("lower(status)='draft'")) {
+      return { rows: [{ income: draftIncome, expenses: "51.05" }] };
+    }
     if (/SELECT id FROM asset_organizations WHERE company_id/.test(text)) return { rows: [{ id: 19 }] };
     if (/SELECT id, name, code, customer_id/.test(text)) return { rows: [{ id: 19, name: "Old name" }] };
     if (/^\s*UPDATE asset_organizations/.test(text)) {
@@ -55,8 +69,9 @@ async function run(question: string, session = { ...tenant, isAdmin: true }, his
       messages: [...history, { role: "user", content: question }],
       agentSessionId: tenant.sessionId,
       currentPath: "/dashboard",
-      pageCatalog: [{ label: "Employees", path: "/employees" }],
-      appRoutes: [{ path: "/employees", module: "employees" }],
+      pageCatalog: [{ label: "Employees", path: "/employees" },
+        { label: "Payroll Processing", group: "Payroll", path: "/payroll" }],
+      appRoutes: [{ path: "/employees", module: "employees" }, {path: "/payroll", module: "payroll"}],
     },
   };
   const start = performance.now();
@@ -114,9 +129,28 @@ async function run(question: string, session = { ...tenant, isAdmin: true }, his
     .join("");
 }
 assert.match(await run("How many assets do we have?"), /42 assets/i);
+console.log("Task writes per count", taskWrites);
+assert.equal(taskWrites, 3, "create task, record tool, complete task");
 assert.match(await run("Open Employees"), /Opened Employees/i);
 assert.match(await run("open employee"), /Opened Employees/i);
 assert.match(await run("Navigate to the employee page"), /Opened Employees/i);
+assert.match(await run("open payroll"), /Opened Payroll Processing/i);
+assert.match(await run("Can you open the payroll page please?"), /Opened Payroll Processing/i);
+const finance = { ...tenant, isAdmin: true };
+const total = await run("what is the total income of this year", finance);
+assert.ok(total.includes(year + "-01-01") && total.includes(year + "-12-31"), total);
+assert.match(total, /SGD\s*3,006\.25/);
+assert.equal(await run("same", finance), total);
+draftIncome = "3100.15";
+assert.match(await run("latest", finance), /3,100\.15/);
+assert.match(await run("but here showing 3000 something", finance), /3,100\.15.*cash and bank/);
+assert.match(await run("why", finance), /cash and bank entries plus drafts/);
+draftIncome = "0";
+assert.match(await run("same again", finance), /SGD\s*0\.00/);
+draftIncome = "3100.15";
+assert.match(await run("what is the net profit this year", finance), /3,049\.10/);
+draftIncome = "bad";
+assert.match(await run("total income this year", finance), /couldn't verify/);
 assert.equal(
   calls.some((u) => u.includes("/agent/runs")),
   false,
@@ -165,7 +199,8 @@ globalThis.fetch = async (url, init) => {
 const asked = await run(request, conversation);
 const answer = await run("go ahead", conversation, [{ role: "user", content: request }, { role: "assistant", content: asked }]);
 globalThis.fetch = offline;
-assert.equal(approvals, 1, JSON.stringify({ asked, answer }));
+assert.equal(starts, 1);
+assert.equal(approvals, 0, JSON.stringify({ asked, answer }));
 assert.equal(renames, 2);
 assert.match(answer, /renamed/i);
 
@@ -266,6 +301,10 @@ globalThis.fetch = async (_url, init) =>
       { once: true },
     );
   });
+assert.deepEqual(await companyDbContext.run(mockDb as any, () =>
+  retrieveSimilarChunks({ companyId: 1, userId: 1, query: "warehouse inventory" }),
+), []);
+assert.equal(attempts, 0, "no embedding request for empty history");
 const slowGateway = {
   async query(sql: string) {
     return {

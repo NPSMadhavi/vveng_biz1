@@ -1187,7 +1187,8 @@ export default function Dashboard() {
   ].filter((r) => r.show);
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-8" data-dashboard-company={companyId}
+      data-dashboard-from={rangeFromStr} data-dashboard-to={rangeToStr}>
       {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

@@ -2651,11 +2651,19 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   // Complex turns use the engine or the gateway with full conversation context.
   const brainOn = vedaBrainEnabled();
   // The record the conversation is about: the panel's hint, re-read with company + access checks.
-  const candidate = brainOn ? quickRead(question, pageCatalog, DATA_ENTITIES, {
+  const metricOwner = JSON.stringify([companyId, userId, agentSessionId || req.sessionID]);
+  const lastMetric = (req.session as any).vedaLastMetric;
+  delete (req.session as any).vedaLastMetric;
+  // Remember the question only. Every repeat must recheck permissions and read fresh amounts.
+  const explainMetric = /^(?:why|how did you calculate (?:that|it)|(?:but )?(?:here|dashboard|the dashboard) (?:is )?show(?:s|ing) (?:about )?[$\d,. ]+(?:something)?)[?!.]*$/.test(normQuestion);
+  const repeatMetric = lastMetric?.owner === metricOwner && Date.now() - lastMetric.at < 300_000 &&
+    (explainMetric || /^(?:same|latest|refresh|check again|same again|try again)[?!.]*$/.test(normQuestion));
+  const readQuestion = repeatMetric ? lastMetric.question : question;
+  const candidate = brainOn ? quickRead(readQuestion, pageCatalog, DATA_ENTITIES, {
     currentPath: String(currentPath || ""),
     editing: Boolean(formContext?.openForm || formSnapshot?.isDirty || screenContext?.dialog || screenContext?.formOpen),
     controls: [...screenControls.tabs, ...screenControls.buttons],
-    pending: Boolean(req.session.vedaBrainPending || req.session.vedaPendingBatch),
+    pending: Boolean(req.session.vedaBrainPending?.status === "awaiting_approval" || req.session.vedaPendingBatch),
   }) : null;
   const quick = candidate && allowedTools.some(t => t.function?.name === candidate.name) ? candidate : null;
   const focusLookup = quick ? null : resolveFocus(parseFocusHint(req.body?.focusRecord), messages, viewer).catch(() => null);
@@ -2680,7 +2688,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     auth,
     clientMemory: Array.isArray(memory) ? memory.map(String) : [],
   }, AGENT_TOOLS as any);
-  const [{ memoryBlock }, verifiedFocusRaw] = await Promise.all([orch.begin(question, {skipRecall: !!quick}), focusLookup]);
+  const [{ memoryBlock }, verifiedFocusRaw] = await Promise.all([orch.begin(question, {quickRead: !!quick}), focusLookup]);
   const verifiedFocus = verifiedFocusRaw && !("denied" in verifiedFocusRaw) ? verifiedFocusRaw : null;
   if (clientGone) return;
 
@@ -2965,7 +2973,10 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
           }
           // The same executor enforces the registry, tenant and role checks.
           // A count never navigates away from the user's current form.
-          if (quick && !pending && isCurrent()) {
+          if (quick && pending?.status !== "awaiting_approval" && isCurrent()) {
+            if (quick.name === "queryMetric") {
+              (req.session as any).vedaLastMetric = { owner: metricOwner, question: readQuestion, at: Date.now() };
+            }
             const result = await runTool(quick.name, quick.args);
             if (!isCurrent()) return;
             let evidence = result;
@@ -2979,8 +2990,26 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               evidence = last?.role === "tool" ? JSON.parse(String(last.content)) : null;
             }
             const answer = verifiedQuickAnswer(quick, evidence);
-            if (answer || executedAnyTool || result?.denied) {
-              const text = answer || (result?.denied ? "You don't have access to that." : "I couldn't verify that the page opened.");
+            if (answer || executedAnyTool || result?.denied || quick.name === "queryMetric") {
+              if (!answer && quick.name === "queryMetric" && !result?.denied) {
+                req.log?.warn?.({ requestId, ...quick.args, error: result?.error }, "[veda] unverified metric");
+              }
+              let text = answer || (result?.denied ? "You don't have access to that."
+                : quick.name === "queryMetric" ? "I couldn't verify that total for the requested period. Check the active financial year and date range."
+                : "I couldn't verify that the page opened.");
+              if (answer && quick.name === "queryMetric") {
+                const range = req.body.dashboardRange;
+                if (range?.companyId === companyId && [range.from, range.to].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+                    && (range.from !== result.from || range.to !== result.to)) {
+                  text += " Your dashboard covers " + range.from + " to " + range.to + ".";
+                }
+                if (explainMetric) {
+                  text += result.basis === "cash"
+                    ? " I used posted cash and bank entries plus drafts for that period."
+                    : " I used " + result.definition + ".";
+                  if (quick.args.metric === "profit_loss") text += " Net profit is income minus expenses.";
+                }
+              }
               res.write(`data: ${JSON.stringify({ type: "text", content: text, requestId, sessionId, turnId })}\n\n`);
               await orch.finish(text, [quick.name]);
               emitDoneOnce();

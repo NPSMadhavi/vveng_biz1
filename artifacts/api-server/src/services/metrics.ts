@@ -1,4 +1,5 @@
 import { pool } from "@workspace/db";
+import { buildIncomeExpenseTransactions, summarizeTransactions } from "../lib/income-expenses.js";
 
 export interface MetricResult {
   value: number;
@@ -112,10 +113,12 @@ export async function metricScope(companyId: number, period: string, custom?: { 
   const from = range.from < company.start_date ? company.start_date : range.from;
   const to = range.to > company.end_date ? company.end_date : range.to;
   if (from > to) throw Error("Outside financial year");
-  return { companyId, from, to, currency, fyStart: company.start_date as string };
+  return { companyId, from, to, currency, fyStart: company.start_date as string,
+    country: String(company.country || "").trim().toUpperCase() };
 }
 
-export type Scope = Awaited<ReturnType<typeof metricScope>> & {
+export type Scope = Omit<Awaited<ReturnType<typeof metricScope>>, "country"> & {
+  country?: string;
   viewer: {userId:number;isAdmin:boolean;role:string};
 };
 const statuses = ["confirmed", "sent", "partial", "paid", "overdue", "posted", "pending"];
@@ -126,7 +129,10 @@ function result(s: Scope, value: number, definition: string, includedStatuses = 
 }
 
 // Business dates are inclusive. Only missing dates fall back to the Singapore creation day.
-const visible = `AND (i.created_by=$4 OR ($5 AND NOT COALESCE(i.is_private,false)) OR $6)`;
+// Some older tenants lack the invoice visibility columns. Only an admin or
+// the verified creator may see such rows if privacy cannot be determined.
+const visible = `AND ($6 OR (to_jsonb(i)->>'created_by')=$4::text OR
+  ($5 AND to_jsonb(i) ? 'is_private' AND NOT coalesce((to_jsonb(i)->>'is_private')::boolean,false)))`;
 function viewerParams(s: Scope) {
   return [s.companyId,s.from,s.to,s.viewer?.userId ?? null,s.viewer?.role !== "external",
     !!s.viewer?.isAdmin && s.viewer.role !== "external"];
@@ -138,16 +144,14 @@ const bills = `FROM vendor_invoices b WHERE b.company_id=$1 AND coalesce(b.is_de
   AND lower(b.status) NOT IN ('void','cancelled','canceled','draft')
   AND coalesce(nullif(b.pi_date,'')::date,(b.created_at AT TIME ZONE 'Asia/Singapore')::date) BETWEEN $2 AND $3`;
 
-/** Accrual income = visible non-draft, non-cancelled, non-void invoices excluding GST
- * (subtotal less discount) + non-void income amounts as recorded.
- * No receipts or journal lines. */
+/** Document-based dashboard income uses invoice totals and non-void income entries. */
 export async function getTotalIncome(s: Scope) {
   const {rows:[r]} = await pool.query(`SELECT
-    coalesce((SELECT sum(i.subtotal-coalesce(i.discount_amount,0)) ${invoices}),0) +
+    coalesce((SELECT sum(i.total_amount) ${invoices}),0) +
     coalesce((SELECT sum(amount) FROM income_records WHERE company_id=$1 AND coalesce(is_deleted,0)=0
       AND lower(coalesce(status,'posted')) <> 'void'
       AND coalesce(nullif(income_date,'')::date,(created_at AT TIME ZONE 'Asia/Singapore')::date) BETWEEN $2 AND $3),0) total`,viewerParams(s));
-  return result(s,Number(r.total),"posted invoices and income entries, excluding GST");
+  return result(s,Number(r.total),"invoice totals excluding drafts, cancellations and voids, plus non-void income entries");
 }
 
 export async function getTotalExpenses(s: Scope) {
@@ -163,6 +167,36 @@ export async function getTotalExpenses(s: Scope) {
 export async function getNetProfit(s: Scope, income = getTotalIncome(s), expenses = getTotalExpenses(s)) {
   const [inc,exp] = await Promise.all([income,expenses]);
   return {...result(s,inc.value-exp.value,"total income minus total expenses"),income:inc.value,expenses:exp.value};
+}
+
+/** Singapore dashboard cards use posted cash/bank movements plus unposted drafts.
+ * Keep these separate from invoice-based accrual reports. */
+export async function dashboardTotals(s: Scope) {
+  if (s.country !== "SG" && s.country !== "SINGAPORE") {
+    const income = getTotalIncome(s);
+    const expenses = getTotalExpenses(s);
+    const [total_income, total_expenses, profit_loss] = await Promise.all([income, expenses, getNetProfit(s, income, expenses)]);
+    return { total_income, total_expenses, profit_loss };
+  }
+  const [transactions, drafts] = await Promise.all([
+    buildIncomeExpenseTransactions(s.companyId, s.from, s.to),
+    pool.query(`SELECT
+      coalesce((SELECT sum(amount) FROM income_records WHERE company_id=$1 AND coalesce(is_deleted,0)=0
+        AND lower(status)='draft' AND coalesce(nullif(income_date,'')::date,
+        (created_at AT TIME ZONE 'Asia/Singapore')::date) BETWEEN $2 AND $3),0) income,
+      coalesce((SELECT sum(amount) FROM expenses WHERE company_id=$1 AND coalesce(is_deleted,0)=0
+        AND lower(status)='draft' AND coalesce(nullif(expense_date,'')::date,
+        (created_at AT TIME ZONE 'Asia/Singapore')::date) BETWEEN $2 AND $3),0) expenses`,
+      [s.companyId, s.from, s.to]),
+  ]);
+  const posted = summarizeTransactions(transactions);
+  const income = round2(posted.totalIncome + Number(drafts.rows[0].income));
+  const expenses = round2(posted.totalExpenses + Number(drafts.rows[0].expenses));
+  const card = (value: number): MetricResult => ({
+    ...result(s, value, "posted cash and bank entries plus drafts", ["posted", "draft"]), basis: "cash",
+  });
+  return { total_income: card(income), total_expenses: card(expenses),
+    profit_loss: { ...card(income - expenses), income, expenses } };
 }
 
 async function opening(s: Scope, kind: "customer"|"vendor") {

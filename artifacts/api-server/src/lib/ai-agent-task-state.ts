@@ -84,12 +84,13 @@ export async function createVedaTask(input: {
   userText?: string;
   path?: string;
   goal?: Record<string, unknown>;
+  plan?: unknown[];
 }): Promise<number> {
   await ensureVedaTaskTables();
   const r = await pool.query(
     `INSERT INTO veda_tasks
-      (company_id, user_id, session_id, request_id, status, goal, user_text, path)
-     VALUES ($1,$2,$3,$4,'understand',$5::jsonb,$6,$7)
+      (company_id, user_id, session_id, request_id, status, goal, user_text, path, plan)
+     VALUES ($1,$2,$3,$4,'understand',$5::jsonb,$6,$7,$8::jsonb)
      RETURNING id`,
     [
       input.companyId,
@@ -99,6 +100,7 @@ export async function createVedaTask(input: {
       JSON.stringify(input.goal || {}),
       String(input.userText || "").slice(0, 2000) || null,
       input.path || null,
+      JSON.stringify(input.plan || []),
     ],
   );
   return Number(r.rows[0].id);

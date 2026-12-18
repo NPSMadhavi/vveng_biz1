@@ -294,8 +294,7 @@ export async function retrieveSimilarChunks(input: {
   try {
     await ensureVedaMemoryTables();
     // Optional semantic matching shares a single deadline across provider fallbacks.
-    // Fetch both sets of scoped candidates while the embedding request is in flight.
-    const embedding = gatewayEmbed(query, AbortSignal.timeout(600));
+    const deadline = AbortSignal.timeout(600);
     const recentRows = pool.query(
       `SELECT id, content, summary, path, tools, embedding, chunk_kind AS kind
        FROM veda_memory_chunks
@@ -316,7 +315,9 @@ export async function retrieveSimilarChunks(input: {
         [input.companyId, input.userId, words.map((w) => `%${w}%`), KEYWORD_CANDIDATES],
       )
       : { rows: [] as any[] };
-    const [remote, recent, older] = await Promise.all([embedding, recentRows, olderRows]);
+    const [recent, older] = await Promise.all([recentRows, olderRows]);
+    if (!recent.rows.length && !older.rows.length) return [];
+    const remote = await gatewayEmbed(query, deadline);
     const localQuery = localEmbed(query);
     const qEmb = remote ?? localQuery;
     const seenIds = new Set<number>();

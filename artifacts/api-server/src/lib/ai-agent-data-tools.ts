@@ -1,5 +1,5 @@
 import { pool } from "@workspace/db";
-import { metricScope, metricFunctions } from "../services/metrics.js";
+import { dashboardTotals, metricScope, metricFunctions, type Scope } from "../services/metrics.js";
 import { accessDenied, hasModuleAccess, type AgentAuthContext } from "./agent-rbac.js";
 import { fuzzyRankRecords, stripNameQueryFiller } from "./ai-agent-name-search.js";
 import { canAccessEntity, loadCompanyTxnMode } from "./ai-agent-access.js";
@@ -274,7 +274,12 @@ export async function executeQueryMetric(
   if (companyId !== auth.companyId) throw Error("Company mismatch");
   if (Object.hasOwn(metricFunctions, metric)) {
     const scope = await metricScope(companyId, period || "this_month", filters?.custom);
-    const compute = metricFunctions[metric as keyof typeof metricFunctions];
+    const compute = (s: Scope) => {
+      if (metric === "total_income" || metric === "total_expenses" || metric === "profit_loss") {
+        return dashboardTotals(s).then(totals => totals[metric]);
+      }
+      return metricFunctions[metric as keyof typeof metricFunctions](s);
+    };
     if (filters?.byMonth === true) {
       // Every month of the period in one call: one tool round instead of one per month (twelve
       // rounds ran past the engine's time limit and the turn was lost).

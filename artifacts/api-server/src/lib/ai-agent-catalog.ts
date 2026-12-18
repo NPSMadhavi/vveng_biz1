@@ -39,7 +39,7 @@ export const AGENT_TOOLS = [
           },
           period: {
             type: "string",
-            enum: ["this_month", "last_month", "this_quarter", "this_fy", "all_time", "custom"],
+            enum: ["this_month", "last_month", "this_quarter", "this_year", "this_fy", "all_time", "custom"],
             description: "Time period (defaults to this_month).",
           },
           filters: { type: "object", description: "Optional { custom?: { from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' } }." },
@@ -382,13 +382,13 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "getFinancialStats",
-      description: "Get financial analytics for a period (and all-time totals): total income (invoices + income records + POS sales), expenses, vendor bills, net profit, paid/pending amounts, PO count, top customers. Always call this immediately when user asks about income, revenue, expenses, profit, stats, figures, or performance.",
+      description: "Get income, expenses and net profit for one period. Use queryMetric for a single total. Report the returned dates and calculation basis.",
       parameters: {
         type: "object",
         properties: {
           period: {
             type: "string",
-            enum: ["this-week", "this-month", "last-month", "this-quarter", "last-quarter", "this-year", "all-time"],
+            enum: ["this-month", "last-month", "this-quarter", "this-year", "this-fy", "all-time"],
           },
         },
         required: ["period"],
