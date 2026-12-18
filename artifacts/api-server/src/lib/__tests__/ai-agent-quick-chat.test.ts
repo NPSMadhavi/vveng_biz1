@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { recordUiAck } from "../ai-agent-ui-ack.ts";
+import { sanitizeScreen } from "../ai-agent-screen-check.ts";
 
 Object.assign(process.env, {
   DATABASE_URL: "postgres://localhost:1/unused",
@@ -13,6 +14,7 @@ Object.assign(process.env, {
   AI_API_KEY: "qa",
 });
 const { companyDbContext } = await import("@workspace/db");
+const { organizationView } = await import("../ai-agent-organization-tools.ts");
 const interval = globalThis.setInterval;
 globalThis.setInterval = ((fn: any, ms: number, ...args: any[]) =>
   interval(fn, ms, ...args).unref()) as typeof setInterval;
@@ -29,9 +31,15 @@ globalThis.fetch = async (url) => {
   calls.push(String(url));
   throw Error("No network in this test");
 };
+let renames = 0;
 const mockDb = {
   async query(sql: any) {
     const text = typeof sql === "string" ? sql : sql.text;
+    if (/SELECT id, name, code, customer_id/.test(text)) return { rows: [{ id: 19, name: "Old name" }] };
+    if (/^\s*UPDATE asset_organizations/.test(text)) {
+      renames++;
+      return { rows: [{ id: 19, name: "Praveen solutions" }] };
+    }
     if (/INSERT INTO veda_tasks/i.test(text)) return { rows: [{ id: 1 }] };
     if (/COUNT\(\*\).*FROM assets/i.test(text)) return { rows: [{ cnt: 42 }] };
     return { rows: [] };
@@ -73,11 +81,13 @@ async function run(question: string) {
         recordUiAck({
           ...tenant,
           action: "screen",
+          actionId: event.actionId,
           ok: true,
           at: Date.now(),
           after: "navigate",
           screen: {
-            path: event.path,
+            path: event.path.split("?")[0],
+            ...(event.expectedId ? { selectedRecord: { id: 19, name: "Praveen solutions" } } : {}),
             title: "Employees",
             dialog: null,
             formOpen: false,
@@ -104,14 +114,60 @@ async function run(question: string) {
 }
 assert.match(await run("How many assets do we have?"), /42 assets/i);
 assert.match(await run("Open Employees"), /Opened Employees/i);
+assert.match(await run("open employee"), /Opened Employees/i);
+assert.match(await run("Navigate to the employee page"), /Opened Employees/i);
 assert.equal(
   calls.some((u) => u.includes("/agent/runs")),
   false,
 );
 
+const offline = globalThis.fetch;
+let feedback: any;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).includes("/agent/runs")) return offline(url, init);
+  if (String(url).endsWith("/continue")) {
+    feedback = JSON.parse(String(init?.body)).tool_results[0];
+    return Response.json({ run_id: "rename", status: "completed", response: "Organization renamed to Praveen solutions." });
+  }
+  return Response.json({ run_id: "rename", status: "awaiting_tool_execution", pending_id: "pending",
+    tool_calls: [{ id: "rename-19", name: "updateOrganization", approved: true,
+      arguments: { id: 19, name: "Praveen solutions" } }] });
+};
+await run("Rename organization 19 to Praveen solutions");
+globalThis.fetch = offline;
+assert.equal(renames, 1, JSON.stringify(feedback));
+assert.equal(feedback.content.display.recordConfirmed, true);
+
 const accept = (router as any).stack.find(
   (l: any) => l.route?.path === "/agent/ui-ack",
 ).route.stack[0].handle;
+for (const visibleName of ["Praveen solutions", "Old name"]) {
+  const organization = { id: 19, name: "Praveen solutions" };
+  const messages: any[] = [];
+  const events: string[] = [];
+  const id = crypto.randomUUID();
+  await emitExecutedTool({
+    write(line: string) {
+      const ev = JSON.parse(line.slice(6));
+      events.push(ev.type);
+      if (ev.type !== "navigate") return;
+      assert.equal(ev.path, "/projects/organizations-sites?vedaOrg=19");
+      assert.equal(ev.expectedId, 19);
+      assert.equal(ev.actionId, id);
+      recordUiAck({ ...tenant, action: "navigate", ok: true, path: ev.path, at: Date.now() });
+      recordUiAck({ ...tenant, action: "screen", ok: true, after: "navigate", actionId: id, at: Date.now(),
+        screen: sanitizeScreen({ path: ev.path.split("?")[0], selectedRecord: { id: 19, name: visibleName } }) });
+    },
+  } as any, { id, type: "function", function: { name: "updateOrganization", arguments: "{}" } },
+  { updated: true, organization, previousName: "Old name", ...organizationView(19, organization.name) },
+  messages, tenant, { verifyScreen: true });
+  const evidence = JSON.parse(messages.at(-1).content);
+  assert.ok(events.includes("data_changed"));
+  assert.equal(evidence.updated, true);
+  assert.deepEqual(evidence.organization, organization);
+  assert.equal(evidence.display.pageConfirmed, true);
+  assert.equal(evidence.display.recordConfirmed, visibleName === organization.name);
+}
 for (const saved of [true, false]) {
   const messages: any[] = [];
   const turn = { submittedThisTurn: true };

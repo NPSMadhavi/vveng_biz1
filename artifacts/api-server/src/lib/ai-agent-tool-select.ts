@@ -14,11 +14,8 @@
  * model call continues the previous prompt exactly (the server's prompt cache
  * depends on it). Tools keep their catalog order.
  *
- * Off by default (VEDA_TOOL_SELECTION=on turns it on). With the engine's prefix warm-up the
- * system prompt and tools are read from the model server's cache on every request (~1 s), so
- * the same tools on every request is faster than fewer tools that change from one request to
- * the next (each change means reading the whole prompt again). Turn it on only where that
- * cache is not available.
+ * Auto keeps the full catalog when the text doesn't identify a group. Explicit
+ * "on" also narrows by page alone, and "off" always sends every allowed tool.
  */
 
 type NamedTool = { function?: { name?: string } };
@@ -40,7 +37,7 @@ export const TOOL_GROUPS: Record<string, Group> = {
       "searchDeliveryOrders", "getDeliveryOrder", "createDeliveryOrder",
       "confirmDocument", "sendDocumentEmail", ...STOCK_LOOKUP,
     ],
-    words: /\b(customers?|clients?|quot(e|es|ation|ations)|invoices?|invoic(e|ing)|deliver(y|ies)|d\.?o\.?s?|receivables?|outstanding|owes?|owing|sales?|sold|sell|proforma|credit notes?|debit notes?|payments?|receipts?|knock|void|confirm|email|mail|send)\b/i,
+    words: /\b(customers?|clients?|quot(e|es|ation|ations)|invoices?|invoic(e|ing)|deliver(y|ies)|d\.o\.?s?|receivables?|outstanding|owes?|owing|sales?|sold|sell|proforma|credit notes?|debit notes?|payments?|receipts?|knock|void|confirm|email|mail|send)\b/i,
     paths: /^\/(sales|quotations|invoices|delivery-orders|proforma-invoices|credit-notes|debit-notes|customers?|sales-orders|sales-persons?|point-of-sale)\b/i,
   },
   purchase: {
@@ -91,7 +88,7 @@ export const TOOL_GROUPS: Record<string, Group> = {
 const GROUPED = new Set(Object.values(TOOL_GROUPS).flatMap((g) => g.tools));
 
 export function toolSelectionEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return /^(on|1|true|yes)$/i.test(String(env.VEDA_TOOL_SELECTION || "").trim());
+  return /^(auto|on|1|true|yes)$/i.test(String(env.VEDA_TOOL_SELECTION || "auto").trim());
 }
 
 /** Which module groups this turn needs. */
@@ -99,7 +96,8 @@ export function groupsForTurn(input: { text: string; paths: string[] }): string[
   const text = String(input.text || "");
   const paths = (input.paths || []).map((p) => String(p || "").trim()).filter(Boolean);
   return Object.entries(TOOL_GROUPS)
-    .filter(([, g]) => g.words.test(text) || paths.some((p) => g.paths.test(p)))
+    .filter(([name, g]) => g.words.test(text) || (name === "sales" && /\bDOs?\b/.test(text)) ||
+      paths.some((p) => g.paths.test(p)))
     .map(([name]) => name);
 }
 
@@ -109,10 +107,13 @@ export function groupsForTurn(input: { text: string; paths: string[] }): string[
  */
 export function selectToolsForTurn<T extends NamedTool>(
   tools: readonly T[],
-  input: { text: string; paths: string[] },
+  input: { text: string; paths: string[]; currentText?: string },
   env: Record<string, string | undefined> = process.env,
 ): { tools: T[]; groups: string[] } {
-  if (!toolSelectionEnabled(env)) return { tools: [...tools], groups: ["all"] };
+  const auto = String(env.VEDA_TOOL_SELECTION || "auto").trim().toLowerCase() === "auto";
+  if (!toolSelectionEnabled(env) || (auto && !groupsForTurn({ text: input.currentText ?? input.text, paths: [] }).length)) {
+    return { tools: [...tools], groups: ["all"] };
+  }
   const groups = groupsForTurn(input);
   const wanted = new Set(groups.flatMap((g) => TOOL_GROUPS[g].tools));
   return {

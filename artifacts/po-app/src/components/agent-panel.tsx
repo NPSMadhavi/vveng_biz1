@@ -1630,7 +1630,7 @@ async function waitForSaveResult(before: { path: string; dialog: string | null; 
   return judgeSave({ before, after, toasts: [...seen.values()], fieldErrors: after.fieldErrors, emptyRequired });
 }
 
-function reportScreenAfter(eventType: string, action?: string, actionId?: string) {
+function reportScreenAfter(eventType: string, action?: string, actionId?: string, expectedId?: number) {
   const startedAt = Date.now();
   // Save: look before the click lands, then wait for the result (not just a settled screen).
   const saving = eventType === "form_action" && action === "save";
@@ -1651,10 +1651,14 @@ function reportScreenAfter(eventType: string, action?: string, actionId?: string
     }));
     // A list page's table (headings and rows), so "open Employers and read it" works in one request.
     const table = collectVisibleScreenContext(window.location.pathname);
+    const selected = document.querySelector<HTMLElement>("[data-veda-selected-id]");
     postVedaUiAck({
       action: "screen", ok: true, after: eventType, actionId, at: Date.now(),
       screen: {
         ...screen,
+        ...(selected?.getClientRects().length ? {
+          selectedRecord: { id: Number(selected.dataset.vedaSelectedId), name: selected.textContent?.trim() },
+        } : {}),
         ...(fields.length ? { fields } : {}),
         ...(table?.visibleRows?.length ? { table: { columns: table.columns || [], rows: table.visibleRows.slice(0, 30) } } : {}),
         buttons: visibleButtonLabels(),
@@ -1664,7 +1668,14 @@ function reportScreenAfter(eventType: string, action?: string, actionId?: string
     });
   };
   void filling.then(() => saveCheckP).then(async (saveCheck) => {
-    const screen = await settledScreen(maxMs);
+    let screen = await settledScreen(maxMs);
+    if (expectedId && Number.isSafeInteger(expectedId)) {
+      while (Date.now() - startedAt < maxMs &&
+          !document.querySelector(`[data-veda-selected-id="${expectedId}"]`)) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      screen = describeScreen();
+    }
     send(screen, saveCheck);
     // Still loading at the limit: report again once it has finished, so the server's second look
     // (getScreenState) reads the numbers instead of the empty cards.
@@ -1912,7 +1923,7 @@ async function streamChat(
           onRecordEvent?.(ev);
         }
         // After acting on the screen, report what it really shows (any page, any form).
-        if (SCREEN_CHANGING_EVENTS.has(ev.type)) reportScreenAfter(ev.type, ev.action ? String(ev.action) : undefined, ev.actionId);
+        if (SCREEN_CHANGING_EVENTS.has(ev.type)) reportScreenAfter(ev.type, ev.action ? String(ev.action) : undefined, ev.actionId, ev.expectedId);
         if (ev.type === "error") throw new Error("SOFT_RECOVER");
       } catch (e: any) { if (e.message && !e.message.includes("JSON")) throw e; }
     }
@@ -4253,9 +4264,11 @@ export function AgentPanel() {
   }, [runTurn, thinking]);
   const latestSend = useRef(send);
   useEffect(() => { latestSend.current = send; }, [send]);
-  const submit = () => send(input);
+  const canSubmit = Boolean(input.trim()) && !panelListening && !transcribing &&
+    (!thinking || isShutdownCommand(input));
+  const submit = () => { if (canSubmit) void send(input); };
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
   };
 
   // Panel mic: one tap starts listening; utterance ends on pause (silence) — not tap-to-stop.
@@ -4865,7 +4878,11 @@ export function AgentPanel() {
             <div className="flex items-center gap-1">
               {thinking && (
                 <button
-                  onClick={() => abortRef.current?.abort()}
+                  onClick={() => {
+                    abortRef.current?.abort();
+                    stopAllSentenceSpeakers();
+                    cancelSpeech({ bargeIn: true });
+                  }}
                   className="w-7 h-7 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                   title="Stop generating"
                 >
@@ -4909,10 +4926,10 @@ export function AgentPanel() {
               </div>
               <button
                 onClick={submit}
-                disabled={!input.trim() || thinking || panelListening}
+                disabled={!canSubmit}
                 className={cn(
                   "w-7 h-7 rounded-full flex items-center justify-center transition-all",
-                  input.trim() && !thinking && !panelListening
+                  canSubmit
                     ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs cursor-pointer"
                     : "bg-muted text-muted-foreground opacity-40 cursor-not-allowed"
                 )}

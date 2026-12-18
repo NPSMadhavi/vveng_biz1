@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { quickRead, verifiedQuickAnswer } from "../ai-agent-quick-read.ts";
 
 const pages = [
+  { path: "/projects", label: "Projects" },
+  { path: "/catalog", label: "Categories" },
   { path: "/hardware", label: "Hardware" },
   { path: "/one", label: "Shared" },
   { path: "/two", label: "Shared" },
@@ -17,6 +19,16 @@ const ask = (q: string, editing = false, pending = false) =>
     pending,
   });
 const count = ask("How many assets do we have?", true);
+assert.deepEqual(ask("open project"), {
+  name: "navigateTo", args: { path: "/projects" }, label: "Projects",
+});
+assert.equal(ask("go to the category page")?.name, "navigateTo");
+assert.equal(ask("open project and edit it"), null);
+assert.equal(ask("open project", true), null);
+assert.equal(ask("open project", false, true), null);
+const idle = { currentPath: "/", editing: false, pending: false };
+assert.equal(quickRead("open project", pages, entities, { ...idle, controls: ["Projects"] }), null);
+assert.equal(quickRead("open project", [...pages, { path: "/another", label: "Project" }], entities, idle), null);
 assert.ok(count);
 assert.equal(ask("count fresh things")?.name, "countRecords");
 assert.equal(

@@ -39,10 +39,19 @@ export function quickRead(
       : null;
   }
   if (context.editing) return null;
-  const open = /^(?:open|go to) (?:the )?(.+)$/.exec(text);
-  if (!open || context.controls?.some((c) => normalize(c) === open[1]))
-    return null;
-  const hits = pages.filter((p) => normalize(p.label) === open[1]);
+  const open = /^(?:open|go to|navigate to) (?:the )?(.+)$/.exec(text);
+  if (!open) return null;
+  // Match only complete labels. Count collisions across all variants before
+  // navigating, including controls on the current screen.
+  const names = new Set([open[1], open[1].replace(/ page$/, "")]);
+  for (const name of [...names]) {
+    if (/\b[a-z]{3,}$/.test(name) && !name.endsWith("s")) {
+      names.add(name + "s");
+      if (/[^aeiou]y$/.test(name)) names.add(name.slice(0, -1) + "ies");
+    }
+  }
+  if (context.controls?.some((c) => names.has(normalize(c)))) return null;
+  const hits = pages.filter((p) => names.has(normalize(p.label)));
   if (hits.length !== 1 || hits[0].path === context.currentPath) return null;
   return {
     name: "navigateTo",

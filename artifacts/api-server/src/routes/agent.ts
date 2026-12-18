@@ -118,7 +118,7 @@ import {
   type ClientFormSnapshot,
 } from "../lib/ai-agent-form-session.js";
 import { AGENT_TOOLS } from "../lib/ai-agent-catalog.js";
-import { isOrganizationTool, runOrganizationTool } from "../lib/ai-agent-organization-tools.js";
+import { isOrganizationTool, organizationView, runOrganizationTool } from "../lib/ai-agent-organization-tools.js";
 
 const router: IRouter = Router();
 router.use(express.json({ limit: "50mb" }));
@@ -2145,6 +2145,9 @@ export async function emitExecutedTool(
 ): Promise<void> {
   // Agent brain: after a UI action, look at what the screen really shows before reporting it done.
   const uiStart = Date.now();
+  const savedOrganization = toolResult?._navigate && toolResult.updated && toolResult.organization
+    ? { updated: true, previousName: toolResult.previousName, organization: toolResult.organization }
+    : null;
   let saveReport: UiAck | null | undefined;
   const screenIntent = opts?.verifyScreen && ackScope ? screenIntentFor(toolResult) : null;
   if (toolResult?.denied) {
@@ -2417,6 +2420,7 @@ export async function emitExecutedTool(
     const navPath = toolResult.path;
     res.write(`data: ${JSON.stringify({
       type: "navigate",
+      ...(savedOrganization ? { expectedId: Number(savedOrganization.organization.id), actionId: tc.id } : {}),
       key: toolResult.key || null,
       path: toolResult.path,
       prefill: toolResult.prefill || null,
@@ -2464,7 +2468,10 @@ export async function emitExecutedTool(
     // The browser reports the settled screen (page, heading, dialog, form) after acting.
     // A fill opens dropdowns one by one before the browser reports; give it longer.
     // A fill opens dropdowns one by one; a save waits for the form to close or show why it did not.
-    const ack = saveReport !== undefined ? saveReport : await awaitUiAck(ackScope, "screen", { timeoutMs: screenIntent.editsForm ? 10000 : 4000, since: uiStart });
+    const ack = saveReport !== undefined ? saveReport : await awaitUiAck(ackScope, "screen", {
+      timeoutMs: screenIntent.editsForm ? 10000 : 4000, since: uiStart,
+      ...(savedOrganization ? { match: (a: UiAck) => a.actionId === tc.id } : {}),
+    });
     const screen = ack?.screen ?? null;
     const outcome = screenOutcome(screenIntent, screen);
     toolResult = {
@@ -2484,6 +2491,22 @@ export async function emitExecutedTool(
   }
 
   // Saved, created or deleted something: the page shows stale data until it refetches.
+  // A failed browser transition must never cause the engine to repeat a committed edit.
+  if (savedOrganization) {
+    const selected = toolResult.screen?.selectedRecord;
+    const pageConfirmed = Boolean(toolResult.acked && toolResult.navigated && toolResult.screen?.path &&
+      toolResult.screen.path.split("?")[0] === toolResult.path.split("?")[0] && !toolResult.screen.loading);
+    toolResult = {
+      ...savedOrganization,
+      display: {
+        path: toolResult.path,
+        pageConfirmed,
+        recordConfirmed: pageConfirmed && selected?.id === Number(savedOrganization.organization.id)
+          && selected.name === savedOrganization.organization.name,
+        ...(toolResult.error ? { error: toolResult.error } : {}),
+      },
+    };
+  }
   if (changesStoredData(tc.function.name) && !isMemoryTool(tc.function.name) && toolSucceeded(toolResult)) {
     res.write(`data: ${JSON.stringify({ type: "data_changed", tool: tc.function.name })}
 
@@ -2729,8 +2752,18 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     routes: appRoutes,
     failedClicks: new Set<string>(),
   };
-  const runTool = async (name: string, args: any) =>
-    orch.wrapExecuteTool(name, args || {}, (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx));
+  const runTool = async (name: string, args: any, opts?: { preApproved?: boolean }) => {
+    const result = await orch.wrapExecuteTool(name, args || {},
+      (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx), opts);
+    if (name === "updateOrganization" && result?.updated && result.organization && toolSucceeded(result)
+        && !formSnapshot?.isDirty && !formContext?.isDirty && !screenContext?.dialog && !clientGone) {
+      const view = organizationView(result.organization.id, result.organization.name);
+      if (view && !authorizeTool(auth, "navigateTo", { path: view.path.split("?")[0] })) {
+        return { ...result, ...view };
+      }
+    }
+    return result;
+  };
 
   const extraPages = appPagesPromptBlock(pageCatalog);
   const systemPrompt = buildAgentSystemPrompt({
@@ -2767,6 +2800,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
   // Every tool, the same on each request (cached by the model server). VEDA_TOOL_SELECTION=on sends
   // only the tools this turn needs instead (core + matched modules), fixed for the whole run.
   const turnTools = selectToolsForTurn([...allowedTools, ...memoryTools()], {
+    currentText: String(latestUserText || ""),
     text: turnTextForToolSelection(messages),
     paths: [String(currentPath || ""), String(formContext?.openForm || "")],
   });
@@ -2954,11 +2988,12 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
                     userRole: String(req.session?.userRole || (auth.isAdmin ? "admin" : "user")),
                     currentPath: String(currentPath || ""),
                     openForm: formContext || null,
+                    includeFieldMetadata: true,
                     screenContext: screenContext || null,
                     today,
                     timezone: vedaTimezone(),
                   })}${formSessionBlock}${focusPromptLine(verifiedFocus)}`,
-                  formCtxLine, screenControlsPromptLine(screenControls), memoryBlock, interruptedLine,
+                  screenControlsPromptLine(screenControls), memoryBlock, interruptedLine,
                   unfinishedBulkFillLine(owner),
                   earlierMessagesLine(messages),
                   hasSaveAccess(owner)
@@ -3012,8 +3047,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               try {
                 toolResult = isMemoryTool(call.name)
                   ? await runMemoryTool(call.name, args, { companyId, userId, sessionId: String(agentSessionId || "") })
-                  : await orch.wrapExecuteTool(call.name, args,
-                    (n, a) => executeTool(n, a, companyId, userId, auth, currentPath, turnCtx), { preApproved: approved });
+                  : await runTool(call.name, args, { preApproved: approved });
               } catch (e: any) {
                 toolResult = { error: e?.message || "Tool execution failed" };
               }

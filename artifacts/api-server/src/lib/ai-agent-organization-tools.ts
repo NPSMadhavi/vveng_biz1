@@ -10,9 +10,17 @@
 
 import { pool } from "@workspace/db";
 import { ensureOrganizationsSitesSchema } from "../routes/organizations-sites.js";
+import { openRecordPath, resolveTransactionMode } from "./ai-agent-entity-registry.js";
 export { ORGANIZATION_TOOLS, isOrganizationTool } from "./ai-agent-organization-catalog.js";
 
 type Query = (text: string, params: unknown[]) => Promise<{ rows: any[] }>;
+
+export function organizationView(id: unknown, name: string) {
+  const key = Number(id);
+  if (!Number.isSafeInteger(key) || key <= 0) return null;
+  const path = openRecordPath("projects", key, resolveTransactionMode());
+  return path ? { _navigate: true, path, prefill: null, reason: `Opening ${name}` } : null;
+}
 
 /** Text field from the model: undefined = keep what is there; "" = clear it (only where clearing is allowed). */
 function given(args: Record<string, any>, key: string): string | undefined {
@@ -43,8 +51,9 @@ export async function runOrganizationTool(
       const wanted = organizationNameFromSpeech(given(args, "name") || "");
       if (!id && !wanted) return { error: "Say which organization to open (its name)." };
       const { rows } = await query(
-        `SELECT id, name FROM asset_organizations WHERE company_id = $1 ORDER BY name ASC LIMIT 500`,
-        [companyId],
+        id ? "SELECT id, name FROM asset_organizations WHERE company_id = $1 AND id = $2"
+           : "SELECT id, name FROM asset_organizations WHERE company_id = $1 ORDER BY name ASC LIMIT 500",
+        id ? [companyId, id] : [companyId],
       );
       const hit = id ? rows.find((r: any) => Number(r.id) === id) : pickOrganization(rows, wanted);
       if (!hit || Array.isArray(hit)) {
@@ -56,19 +65,22 @@ export async function runOrganizationTool(
         };
       }
       return {
-        _navigate: true,
-        path: `/projects/organizations-sites?vedaOrg=${hit.id}`,
-        prefill: null,
-        reason: `Opening ${hit.name}`,
+        ...organizationView(hit.id, hit.name),
         organization: { id: hit.id, name: hit.name },
       };
     }
 
     case "findOrganizations": {
       const q = given(args, "query") || "";
+      const numeric = /^(?:(?:id\s*[:#]?|#)\s*)?(\d+)$/i.exec(q);
+      const id = Number(args.id ?? numeric?.[1]);
       const params: unknown[] = [companyId];
       let where = "o.company_id = $1";
-      if (q) {
+      if (args.id != null || numeric) {
+        if (!Number.isSafeInteger(id) || id < 1) return { error: "Use a positive organization ID." };
+        params.push(id);
+        where += " AND o.id = $2";
+      } else if (q) {
         params.push(`%${q}%`);
         where += ` AND (o.name ILIKE $2 OR o.code ILIKE $2 OR o.contact_name ILIKE $2 OR o.contact_email ILIKE $2)`;
       }
@@ -84,7 +96,9 @@ export async function runOrganizationTool(
          LIMIT 25`,
         params,
       );
-      return rows.length ? rows : { message: q ? `No organization matches "${q}".` : "There are no organizations yet." };
+      if (rows.length) return rows;
+      if (args.id != null || numeric) return { notFound: true, message: `No organization with ID ${id} in this company.` };
+      return { message: q ? `No organization matches "${q}".` : "There are no organizations yet." };
     }
 
     case "listOrganizationSites": {

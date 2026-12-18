@@ -81,7 +81,7 @@ export default function OrganizationsSitesPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
 
-  const [selectedOrg, setSelectedOrg] = useState<Org | null>(null);
+  const [selectedOrgId, setSelectedOrgId] = useState<number | null>(null);
   const [selectedSite, setSelectedSite] = useState<Site | null>(null);
   const [orgSearch, setOrgSearch] = useState("");
 
@@ -103,19 +103,22 @@ export default function OrganizationsSitesPage() {
     const orgId = Number(params.get("vedaOrg"));
     if (Number.isInteger(orgId) && orgId > 0) {
       setOrgModal({ open: false, editing: null });
+      setOrgSearch("");
       setPendingOrgId(orgId);
+      // The edit can finish while this page is unmounted and its list is cached.
+      void qc.invalidateQueries({ queryKey: ["/api/organizations", selectedCompany?.id], exact: true });
       params.delete("vedaOrg");
       changed = true;
     }
     if (!changed) return;
     const qs = params.toString();
     window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
-  }, [search]);
+  }, [search, qc, selectedCompany?.id]);
   const [chooseCustomerOpen, setChooseCustomerOpen] = useState(false);
   const [siteModal, setSiteModal] = useState<{ open: boolean; editing: Site | null }>({ open: false, editing: null });
   const [levelModal, setLevelModal] = useState<{ open: boolean; editing: Level | null }>({ open: false, editing: null });
 
-  useEffect(() => { setSelectedSite(null); }, [selectedOrg?.id]);
+  useEffect(() => { setSelectedSite(null); }, [selectedOrgId]);
 
   // The assistant changed an organization, site or level: show the new values without a reload.
   useEffect(() => {
@@ -127,19 +130,21 @@ export default function OrganizationsSitesPage() {
     return () => window.removeEventListener("veda:organizations-changed", refresh);
   }, [qc]);
 
-  const { data: orgs = [], isLoading: orgsLoading } = useQuery<Org[]>({
+  const { data: orgs = [], isLoading: orgsLoading, isFetching: refreshingOrgs } = useQuery<Org[]>({
     queryKey: ["/api/organizations", selectedCompany?.id],
     queryFn: () => apiFetch("/api/organizations"),
     enabled: !!selectedCompany,
   });
-  // Select the organization the assistant asked for once the list has it.
+  // Use the current query row so a refetch also updates the Sites heading.
+  const selectedOrg = orgs.find(o => Number(o.id) === selectedOrgId) ?? null;
   useEffect(() => {
-    if (pendingOrgId == null) return;
-    const org = orgs.find((o) => o.id === pendingOrgId);
+    if (pendingOrgId == null || refreshingOrgs) return;
+    const org = orgs.find((o) => Number(o.id) === pendingOrgId);
     if (!org) return;
-    setSelectedOrg(org);
+    setSelectedOrgId(pendingOrgId);
+    document.getElementById(`organization-row-${pendingOrgId}`)?.scrollIntoView({ block: "nearest" });
     setPendingOrgId(null);
-  }, [pendingOrgId, orgs]);
+  }, [pendingOrgId, orgs, refreshingOrgs]);
 
   const { data: sites = [], isLoading: sitesLoading } = useQuery<Site[]>({
     queryKey: ["/api/organizations", selectedOrg?.id, "sites"],
@@ -225,7 +230,7 @@ export default function OrganizationsSitesPage() {
     mutationFn: (id: number) => apiFetch(`/api/organizations/${id}`, { method: "DELETE" }),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["/api/organizations", selectedCompany?.id] });
-      if (selectedOrg?.id === id) setSelectedOrg(null);
+      if (selectedOrg?.id === id) setSelectedOrgId(null);
       toast({ title: "Organization deleted" });
     },
     onError: (e: any) => toast({ title: e.message, variant: "destructive" }),
@@ -411,18 +416,20 @@ export default function OrganizationsSitesPage() {
                 filteredOrgs.map((org) => (
                   <div
                     key={org.id}
+                    id={`organization-row-${org.id}`}
                     className={cn(
                       "flex cursor-pointer items-center justify-between border-b border-[#F1F5F9] px-4 py-3 transition-colors",
                       selectedOrg?.id === org.id ? "bg-[#EAF3FF]" : "hover:bg-[#F8FBFF]",
                     )}
-                    onClick={() => setSelectedOrg(org)}
+                    onClick={() => { setPendingOrgId(null); setSelectedOrgId(Number(org.id)); }}
                   >
                     <div className="flex min-w-0 items-start gap-2.5">
                       <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E8F1FC] text-[#2B7BE8]">
                         <Building2 className="h-3.5 w-3.5" strokeWidth={2.2} />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-[#0F1C33]">{org.name}</p>
+                        <p data-veda-selected-id={!refreshingOrgs && selectedOrg?.id === org.id ? org.id : undefined}
+                           className="truncate text-sm font-semibold text-[#0F1C33]">{org.name}</p>
                         <p className="truncate text-xs text-[#64748B]">
                           {org.siteCount} site{org.siteCount !== 1 ? "s" : ""} · 0 assets
                           {org.customerName ? ` · Organization: ${org.customerName}` : ""}

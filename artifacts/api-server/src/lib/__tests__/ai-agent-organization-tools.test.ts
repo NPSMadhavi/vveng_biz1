@@ -54,6 +54,14 @@ function fakeDb() {
 }
 const noSchema = async () => undefined;
 
+for (const args of [{ id: 17 }, { query: "ID 17" }, { query: "#17" }, { query: "17" }]) {
+  const db = fakeDb();
+  const result = await runOrganizationTool("findOrganizations", args, 7, db.query, noSchema);
+  assert.deepEqual(db.calls[0].params, [7, 17]);
+  assert.match(db.calls[0].text, /o\.company_id = \$1 AND o\.id = \$2/);
+  assert.equal(result.notFound, true);
+}
+
 // Rename keeps every other field (the page's PUT route would have cleared them).
 {
   const db = fakeDb();

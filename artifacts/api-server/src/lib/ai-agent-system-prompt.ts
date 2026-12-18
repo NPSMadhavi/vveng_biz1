@@ -1,6 +1,8 @@
 import { readVedaTextConfig, vedaAgentName, vedaCurrency, vedaTimezone } from "./ai-agent-config.js";
 
 export interface VedaTurnContext {
+  /** Include detailed field definitions inline instead of repeating the open form. */
+  includeFieldMetadata?: boolean;
   companyId: number;
   companyName?: string;
   userRole?: string;
@@ -220,7 +222,12 @@ export function buildVedaLiveContextBlock(ctx: VedaTurnContext): string {
   const tz = ctx.timezone || vedaTimezone();
   const currency = vedaCurrency();
   const formInfo = ctx.openForm?.openForm
-    ? `Open form: ${ctx.openForm.openForm} (dirty=${Boolean(ctx.openForm.isDirty)}, fields=${(ctx.openForm.fields || []).map((f: any) => `${f.label || f.name}${Array.isArray(f.options) && f.options.length ? ` [${f.options.join(" | ")}]` : ""}${f.value !== undefined && f.value !== null && f.value !== "" ? `=${String(f.value)}` : ""}`).join(", ")})`
+    ? `Open form: ${ctx.openForm.openForm} (dirty=${Boolean(ctx.openForm.isDirty)}, fields=${(ctx.openForm.fields || []).map((f: any, index) => {
+        if (ctx.includeFieldMetadata && index < 20) return JSON.stringify(f);
+        const options = Array.isArray(f.options) && f.options.length ? ` [${f.options.join(" | ")}]` : "";
+        const value = f.value != null && f.value !== "" ? "=" + String(f.value) : "";
+        return (f.label || f.name) + options + value;
+      }).join(", ")})`
     : "Open form: none";
   const screenRows = ctx.screenContext?.visibleRows?.length
     ? (ctx.screenContext.columns?.length ? `\n- Table columns: ${ctx.screenContext.columns.slice(0, 12).join(" · ")}` : "")

@@ -19,11 +19,12 @@ export const ORGANIZATION_TOOLS = [
     type: "function",
     function: {
       name: "findOrganizations",
-      description: "READ-ONLY: Find organizations on the Projects > Organizations & Sites page by name, code or contact (empty query lists all). Returns id, name, code, linked customer, contacts, notes and site count.",
+      description: "READ-ONLY: Find organizations in Projects by exact numeric ID or by name, code or contact. Convert spoken IDs to numbers. Returns id, name, code, linked customer, contacts, notes and site count.",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Part of the organization's name, code or contact. Leave empty to list all." },
+          id: { type: "integer", minimum: 1, description: "Exact organization ID when the user specifies an ID." },
+          query: { type: "string", description: "Part of the organization's name, code or contact. Omit when using id." },
         },
       },
     },

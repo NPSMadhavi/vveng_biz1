@@ -51,7 +51,14 @@ assert.ok(groupsForTurn({ text: "how much did we sell this month?", paths: [] })
 // Unknown (ungrouped) tools are never dropped.
 assert.ok(names(selectToolsForTurn([t("brandNewTool")], { text: "", paths: [] }, ON).tools).includes("brandNewTool"));
 
-// Off by default, and when switched off: every tool, in catalog order.
+// Ambiguous requests retain all tools, even on a known page.
+assert.equal(selectToolsForTurn(ALL, { text: "do that", paths: ["/invoices"] }, {}).tools.length, ALL.length);
+const invoice = { text: "send the invoice", paths: ["/assets"] };
+assert.deepEqual(selectToolsForTurn(ALL, { ...invoice, currentText: "yes" }, {}).tools, ALL);
+const auto = names(selectToolsForTurn(ALL, invoice, {}).tools);
+for (const name of [...CORE, "getInvoice", "sendDocumentEmail", "getAsset"]) assert.ok(auto.includes(name), name);
+assert.ok(!auto.includes("createEmployee"));
+assert.deepEqual(selectToolsForTurn(ALL, invoice, { VEDA_TOOL_SELECTION: "off" }).tools, ALL);
 assert.equal(selectToolsForTurn(ALL, { text: "hi", paths: [] }, {}).tools.length, ALL.length);
 assert.equal(selectToolsForTurn(ALL, { text: "hi", paths: [] }, { VEDA_TOOL_SELECTION: "off" }).tools.length, ALL.length);
 

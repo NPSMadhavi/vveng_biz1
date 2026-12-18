@@ -5,6 +5,7 @@
  * Run: npx tsx artifacts/api-server/src/lib/__tests__/veda-sidebar-context.test.ts
  */
 import assert from "node:assert/strict";
+import { buildVedaLiveContextBlock } from "../ai-agent-system-prompt.ts";
 import { readFileSync } from "node:fs";
 import { sanitizePageCatalog, sidebarPromptLine, enginePagesPrompt, appPagesPromptBlock } from "../ai-agent-page-catalog.ts";
 
@@ -36,6 +37,15 @@ for (const page of pages) assert.ok(compact.includes(page.label + ": " + page.pa
 assert.ok(compact.includes("Core Accounting / Transactions"));
 assert.ok(compact.length < sidebarPromptLine(pages).length + appPagesPromptBlock(pages).length);
 assert.equal(enginePagesPrompt([]), "");
+const fields = Array.from({ length: 21 }, (_, i) => ({
+  name: "field_" + i, label: "Label " + i, options: ["Enabled", "Disabled"], value: false,
+}));
+const context = buildVedaLiveContextBlock({
+  companyId: 1, includeFieldMetadata: true, openForm: { openForm: "/edit", fields },
+});
+assert.ok(context.includes(JSON.stringify(fields[0])));
+assert.equal(context.split("Label 0").length, 2);
+assert.ok(context.includes("Label 20 [Enabled | Disabled]=false"));
 assert.match(enginePagesPrompt([{ path: "/orders", label: "Orders", newPath: "/orders/new", flags: ["vedaNew"] }]), /New: \/orders\/new.*vedaNew/);
 
 console.log("veda-sidebar-context: all assertions passed");

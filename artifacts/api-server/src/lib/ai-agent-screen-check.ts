@@ -5,6 +5,7 @@
  */
 
 export type ScreenInfo = {
+  selectedRecord?: { id: number; name: string };
   path: string;
   title: string;
   dialog: string | null;
@@ -157,8 +158,12 @@ export function sanitizeScreen(raw: unknown): ScreenInfo | null {
   const path = clip(r.path, 300);
   if (!path.startsWith("/")) return null;
   const n = Number(r.formFields);
+  const selected = r.selectedRecord as Record<string, unknown> | undefined;
+  const id = Number(selected?.id);
   return {
     path,
+    ...(Number.isSafeInteger(id) && id > 0 && typeof selected?.name === "string"
+      ? { selectedRecord: { id, name: clip(selected.name, 300) } } : {}),
     title: clip(r.title, 80),
     dialog: r.dialog ? clip(r.dialog, 80) : null,
     formOpen: r.formOpen === true,
