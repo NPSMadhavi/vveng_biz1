@@ -33,7 +33,7 @@ const web = path.resolve(here, "../../../../../po-app/src/lib");
 const { pathToFileURL } = await import("node:url");
 await import(pathToFileURL(path.join(web, "__tests__/support/page-catalog-register.mjs")).href);
 const { catalogForServer, CATALOG_PAGES } = await import(pathToFileURL(path.join(web,"ai-agent-page-catalog.ts")).href);
-const { appPagesPromptBlock, sidebarPromptLine, sanitizePageCatalog } = await import("../../ai-agent-page-catalog.ts");
+const { enginePagesPrompt, sanitizePageCatalog } = await import("../../ai-agent-page-catalog.ts");
 const pages = sanitizePageCatalog(catalogForServer(CATALOG_PAGES,null));
 if (!pages.length) throw Error("No app pages found");
 
@@ -44,7 +44,7 @@ function contextFor(c) {
     screenContext: null, today: "2026-12-09", timezone: "Asia/Singapore",
   });
   const formLine = c.form ? `Open form: ${c.path} (dirty: false). Fields: ${JSON.stringify(c.form)}` : "";
-  return [live, formLine, sidebarPromptLine(pages), appPagesPromptBlock(pages), ...(c.context || [])].filter(Boolean).join("\n\n");
+  return [enginePagesPrompt(pages), live, formLine, ...(c.context || [])].filter(Boolean).join("\n\n");
 }
 
 /** Run one case: follow the model's tool calls with mocked results until it answers or asks. */
@@ -60,6 +60,7 @@ async function runCase(c) {
     tools, timeoutMs: 120_000,
   });
   trace.ms.push(Date.now() - t0);
+  if (process.env.EVAL_TIMING) console.log('Initial engine response', c.id, trace.ms[0], 'ms', view.status);
   for (let round = 0; round < 6 && view.status === "awaiting_tool_execution"; round++) {
     const results = [];
     for (const call of view.tool_calls || []) {

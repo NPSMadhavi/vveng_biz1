@@ -1630,7 +1630,7 @@ async function waitForSaveResult(before: { path: string; dialog: string | null; 
   return judgeSave({ before, after, toasts: [...seen.values()], fieldErrors: after.fieldErrors, emptyRequired });
 }
 
-function reportScreenAfter(eventType: string, action?: string) {
+function reportScreenAfter(eventType: string, action?: string, actionId?: string) {
   const startedAt = Date.now();
   // Save: look before the click lands, then wait for the result (not just a settled screen).
   const saving = eventType === "form_action" && action === "save";
@@ -1652,7 +1652,7 @@ function reportScreenAfter(eventType: string, action?: string) {
     // A list page's table (headings and rows), so "open Employers and read it" works in one request.
     const table = collectVisibleScreenContext(window.location.pathname);
     postVedaUiAck({
-      action: "screen", ok: true, after: eventType, at: Date.now(),
+      action: "screen", ok: true, after: eventType, actionId, at: Date.now(),
       screen: {
         ...screen,
         ...(fields.length ? { fields } : {}),
@@ -1912,7 +1912,7 @@ async function streamChat(
           onRecordEvent?.(ev);
         }
         // After acting on the screen, report what it really shows (any page, any form).
-        if (SCREEN_CHANGING_EVENTS.has(ev.type)) reportScreenAfter(ev.type, ev.action ? String(ev.action) : undefined);
+        if (SCREEN_CHANGING_EVENTS.has(ev.type)) reportScreenAfter(ev.type, ev.action ? String(ev.action) : undefined, ev.actionId);
         if (ev.type === "error") throw new Error("SOFT_RECOVER");
       } catch (e: any) { if (e.message && !e.message.includes("JSON")) throw e; }
     }

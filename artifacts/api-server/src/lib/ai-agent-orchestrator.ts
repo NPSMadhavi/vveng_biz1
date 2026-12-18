@@ -64,7 +64,7 @@ export class VedaOrchestrator {
     } catch { /* client gone */ }
   }
 
-  async begin(userText: string): Promise<{ memoryBlock: string; goal: VedaGoal }> {
+  async begin(userText: string, opts?: { skipRecall?: boolean }): Promise<{ memoryBlock: string; goal: VedaGoal }> {
     this.goal = goalFromTurn(userText);
     await this.run.begin({
       sessionId: this.ctx.sessionId,
@@ -80,7 +80,7 @@ export class VedaOrchestrator {
       : "";
     let vectorBlock = "";
     try {
-      const hits = await retrieveSimilarChunks({
+      const hits = opts?.skipRecall ? [] : await retrieveSimilarChunks({
         companyId: this.ctx.companyId,
         userId: this.ctx.userId,
         query: userText.slice(0, 500),

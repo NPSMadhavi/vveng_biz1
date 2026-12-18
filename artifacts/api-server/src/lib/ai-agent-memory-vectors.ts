@@ -127,7 +127,7 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return d ? dot / d : 0;
 }
 
-async function gatewayEmbed(text: string): Promise<number[] | null> {
+async function gatewayEmbed(text: string, signal?: AbortSignal): Promise<number[] | null> {
   const base = gatewayBase();
   if (!base) return null;
   const model = (process.env.VEDA_EMBED_MODEL || "nomic-embed-text").trim();
@@ -163,16 +163,14 @@ async function gatewayEmbed(text: string): Promise<number[] | null> {
     },
   ];
   for (const attempt of tryUrls) {
+    if (signal?.aborted) break;
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8_000);
       const res = await fetch(attempt.url, {
         method: "POST",
         headers,
         body: JSON.stringify(attempt.body),
-        signal: ctrl.signal,
+        signal: signal ?? AbortSignal.timeout(8_000),
       });
-      clearTimeout(timer);
       if (!res.ok) continue;
       const json = await res.json().catch(() => null);
       const emb = attempt.parse(json);
@@ -295,8 +293,10 @@ export async function retrieveSimilarChunks(input: {
   if (query.length < 3) return [];
   try {
     await ensureVedaMemoryTables();
-    const qEmb = await embedText(query);
-    const recent = await pool.query(
+    // Optional semantic matching shares a single deadline across provider fallbacks.
+    // Fetch both sets of scoped candidates while the embedding request is in flight.
+    const embedding = gatewayEmbed(query, AbortSignal.timeout(600));
+    const recentRows = pool.query(
       `SELECT id, content, summary, path, tools, embedding, chunk_kind AS kind
        FROM veda_memory_chunks
        WHERE company_id = $1 AND user_id = $2
@@ -306,8 +306,8 @@ export async function retrieveSimilarChunks(input: {
     );
     // Older conversations: anything in the full history that mentions the query's keywords.
     const words = keywordsFor(query);
-    const older = words.length
-      ? await pool.query(
+    const olderRows = words.length
+      ? pool.query(
         `SELECT id, content, summary, path, tools, embedding, chunk_kind AS kind
          FROM veda_memory_chunks
          WHERE company_id = $1 AND user_id = $2 AND content ILIKE ANY($3::text[])
@@ -316,6 +316,9 @@ export async function retrieveSimilarChunks(input: {
         [input.companyId, input.userId, words.map((w) => `%${w}%`), KEYWORD_CANDIDATES],
       )
       : { rows: [] as any[] };
+    const [remote, recent, older] = await Promise.all([embedding, recentRows, olderRows]);
+    const localQuery = localEmbed(query);
+    const qEmb = remote ?? localQuery;
     const seenIds = new Set<number>();
     const res = { rows: [...recent.rows, ...older.rows].filter((r: any) => {
       const id = Number(r.id);
@@ -329,10 +332,10 @@ export async function retrieveSimilarChunks(input: {
       if (typeof emb === "string") {
         try { emb = JSON.parse(emb); } catch { continue; }
       }
-      if (!Array.isArray(emb) || emb.length !== qEmb.length) {
+      if (!remote || !Array.isArray(emb) || emb.length !== qEmb.length) {
         // Dimension mismatch (gateway vs local) — compare with local re-embed of content as fallback
         const local = localEmbed(String(row.summary || row.content || ""));
-        const score = cosineSimilarity(localEmbed(query), local);
+        const score = cosineSimilarity(localQuery, local);
         if (score >= (input.minScore ?? MIN_SCORE)) {
           scored.push({
             id: Number(row.id),

@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { sanitizePageCatalog, sidebarPromptLine } from "../ai-agent-page-catalog.ts";
+import { sanitizePageCatalog, sidebarPromptLine, enginePagesPrompt, appPagesPromptBlock } from "../ai-agent-page-catalog.ts";
 
 const pages = sanitizePageCatalog([
   { path: "/dashboard", label: "Dashboard" },
@@ -30,6 +30,12 @@ const many = Array.from({ length: 300 }, (_, i) => ({ path: `/p${i}`, label: `Pa
 assert.ok(sidebarPromptLine(many).length <= 3000, "kept short: the engine context is clipped at 16000");
 
 const route = readFileSync(new URL("../../routes/agent.ts", import.meta.url), "utf8");
-assert.match(route, /screenControlsPromptLine\(screenControls\), sidebarPromptLine\(pageCatalog\),/);
+assert.match(route, /enginePagesPrompt\(pageCatalog\)/);
+const compact = enginePagesPrompt(pages);
+for (const page of pages) assert.ok(compact.includes(page.label + ": " + page.path));
+assert.ok(compact.includes("Core Accounting / Transactions"));
+assert.ok(compact.length < sidebarPromptLine(pages).length + appPagesPromptBlock(pages).length);
+assert.equal(enginePagesPrompt([]), "");
+assert.match(enginePagesPrompt([{ path: "/orders", label: "Orders", newPath: "/orders/new", flags: ["vedaNew"] }]), /New: \/orders\/new.*vedaNew/);
 
 console.log("veda-sidebar-context: all assertions passed");

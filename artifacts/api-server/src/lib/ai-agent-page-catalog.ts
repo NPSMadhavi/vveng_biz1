@@ -157,3 +157,21 @@ export function screenControlsPromptLine(c: ScreenControls): string {
     "A name the user says that matches one of these means that tab or button (open it with clickUiControl), even when it sounds like you (\"AI Assistant\").",
   ].filter(Boolean).join("\n");
 }
+
+/** Keep the stable route list together before the changing screen. Each label
+ * appears once, alongside its path and create target, in sidebar order. */
+export function enginePagesPrompt(pages: ClientPage[]): string {
+  if (!pages.length) return "";
+  const lines = ["App pages in sidebar order by section. Read menu questions from here. For a section open its first page. navigateTo uses listed paths, openForm uses New paths. Never guess a URL."];
+  let previous = "";
+  for (const p of pages) {
+    const group = p.group || "Other";
+    if (previous !== group) lines.push("## " + group);
+    previous = group;
+    lines.push(p.label + ": " + p.path + (p.newPath ? " New: " + p.newPath : "") +
+      (p.flags?.length ? " " + p.flags.map(flag => "?" + flag + "=?").join(" ") : ""));
+  }
+  const joined = lines.join("\n");
+  // Keep the original maximum budget for exceptionally large catalogs.
+  return joined.length <= 9000 ? joined : sidebarPromptLine(pages) + "\n" + appPagesPromptBlock(pages);
+}

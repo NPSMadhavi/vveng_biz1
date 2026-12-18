@@ -1,5 +1,6 @@
+import { quickRead, verifiedQuickAnswer } from "../lib/ai-agent-quick-read.js";
 import { Router, type IRouter } from "express";
-import { appPagesPromptBlock, findCreateForm, matchAppRoute, sanitizeAppRoutes, sanitizePageCatalog, sanitizeScreenControls, screenControlsPromptLine, sidebarPromptLine, type ClientPage, type ClientRoute } from "../lib/ai-agent-page-catalog.js";
+import { appPagesPromptBlock, findCreateForm, matchAppRoute, sanitizeAppRoutes, sanitizePageCatalog, sanitizeScreenControls, screenControlsPromptLine, enginePagesPrompt, type ClientPage, type ClientRoute } from "../lib/ai-agent-page-catalog.js";
 import express from "express";
 import {
   db, invoicesTable, quotationsTable, customersTable, stockItemsTable,
@@ -90,7 +91,7 @@ import {
 import { rememberTurnAsync } from "../lib/ai-agent-memory-vectors.js";
 import { listConversation, saveConversationMessages } from "../lib/ai-agent-conversation-log.js";
 import { VedaOrchestrator } from "../lib/ai-agent-orchestrator.js";
-import { recordUiAck, awaitUiAck, latestUiAck } from "../lib/ai-agent-ui-ack.js";
+import { recordUiAck, awaitUiAck, latestUiAck, waitForSaveAck, type UiAck } from "../lib/ai-agent-ui-ack.js";
 import { normalizeDateArgs } from "../lib/ai-agent-date-args.js";
 import { asksToSaveNow, hasSaveAccess, rememberSaveAccess, restoreSaveAccess, shouldSaveInsteadOfAsking, saveNowMessage, setSaveAccess, turnPreApproval } from "../lib/ai-agent-save-access.js";
 import { interruptedContextLine } from "../lib/ai-agent-interrupt.js";
@@ -2134,7 +2135,7 @@ function sameAddress(a: string, b: string): boolean {
   return Boolean(a && b) && norm(a) === norm(b);
 }
 
-async function emitExecutedTool(
+export async function emitExecutedTool(
   res: any,
   tc: GatewayToolCall,
   toolResult: any,
@@ -2144,6 +2145,7 @@ async function emitExecutedTool(
 ): Promise<void> {
   // Agent brain: after a UI action, look at what the screen really shows before reporting it done.
   const uiStart = Date.now();
+  let saveReport: UiAck | null | undefined;
   const screenIntent = opts?.verifyScreen && ackScope ? screenIntentFor(toolResult) : null;
   if (toolResult?.denied) {
     chatMessages.push({
@@ -2260,20 +2262,23 @@ async function emitExecutedTool(
   }
 
   if (toolResult && toolResult._formAction) {
+    const actionId = crypto.randomUUID();
     res.write(`data: ${JSON.stringify({
-      type: "form_action",
+      type: "form_action", actionId,
       action: toolResult.action,
       summary: toolResult.summary,
     })}\n\n`);
-    const ack = (toolResult.action === "save" && ackScope)
-      ? await awaitUiAck(ackScope, "screen", { timeoutMs: 6500, match: (a: any) => a.after === "form_action" || a.detail?.after === "form_action" })
-      : null;
-    const saveCheck = (ack?.screen as any)?.saveCheck;
+    if (toolResult.action === "save" && ackScope) {
+      saveReport = await waitForSaveAck(ackScope, actionId, uiStart);
+    }
+    const ack = saveReport;
+    const saveCheck = ack?.screen?.saveCheck;
     if (toolResult._turn && saveCheck && saveCheck.saved === false) {
       toolResult._turn.submittedThisTurn = false;
     }
     toolResult = {
       triggered: true,
+      ...(saveReport === null ? { ok: false, error: "Save outcome unknown. Check the record before retrying." } : {}),
       action: toolResult.action,
       summary: toolResult.summary,
       ...(saveCheck ? { saveCheck } : {}),
@@ -2459,7 +2464,7 @@ async function emitExecutedTool(
     // The browser reports the settled screen (page, heading, dialog, form) after acting.
     // A fill opens dropdowns one by one before the browser reports; give it longer.
     // A fill opens dropdowns one by one; a save waits for the form to close or show why it did not.
-    const ack = await awaitUiAck(ackScope, "screen", { timeoutMs: screenIntent.editsForm ? 10000 : 4000, since: uiStart });
+    const ack = saveReport !== undefined ? saveReport : await awaitUiAck(ackScope, "screen", { timeoutMs: screenIntent.editsForm ? 10000 : 4000, since: uiStart });
     const screen = ack?.screen ?? null;
     const outcome = screenOutcome(screenIntent, screen);
     toolResult = {
@@ -2619,12 +2624,17 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     emitDoneOnce();
     res.end();
   };
-  // Every turn goes to the model with the screen and conversation; code never answers or acts on
-  // what the user said by itself. VEDA_BRAIN=engine picks the Agent Engine, else the gateway loop.
+  // Complex turns use the engine or the gateway with full conversation context.
   const brainOn = vedaBrainEnabled();
   // The record the conversation is about: the panel's hint, re-read with company + access checks.
-  const verifiedFocusRaw = await resolveFocus(parseFocusHint(req.body?.focusRecord), messages, viewer).catch(() => null);
-  const verifiedFocus = verifiedFocusRaw && !("denied" in verifiedFocusRaw) ? verifiedFocusRaw : null;
+  const candidate = brainOn ? quickRead(question, pageCatalog, DATA_ENTITIES, {
+    currentPath: String(currentPath || ""),
+    editing: Boolean(formContext?.openForm || formSnapshot?.isDirty || screenContext?.dialog || screenContext?.formOpen),
+    controls: [...screenControls.tabs, ...screenControls.buttons],
+    pending: Boolean(req.session.vedaBrainPending || req.session.vedaPendingBatch),
+  }) : null;
+  const quick = candidate && allowedTools.some(t => t.function?.name === candidate.name) ? candidate : null;
+  const focusLookup = quick ? null : resolveFocus(parseFocusHint(req.body?.focusRecord), messages, viewer).catch(() => null);
   const safeArgs = (tc: GatewayToolCall) => {
     try { return JSON.parse(tc.function.arguments || "{}"); } catch { return {}; }
   };
@@ -2646,7 +2656,9 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
     auth,
     clientMemory: Array.isArray(memory) ? memory.map(String) : [],
   }, AGENT_TOOLS as any);
-  const { memoryBlock } = await orch.begin(question);
+  const [{ memoryBlock }, verifiedFocusRaw] = await Promise.all([orch.begin(question, {skipRecall: !!quick}), focusLookup]);
+  const verifiedFocus = verifiedFocusRaw && !("denied" in verifiedFocusRaw) ? verifiedFocusRaw : null;
+  if (clientGone) return;
 
   const clientSnap: ClientFormSnapshot | null = formSnapshot && typeof formSnapshot === "object"
     ? formSnapshot as ClientFormSnapshot
@@ -2885,6 +2897,31 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
         // Every step's result this turn, for "why did it stop?" on the next one.
         const stepResults: StepResult[] = [];
         try {
+          // The same executor enforces the registry, tenant and role checks.
+          // A count never navigates away from the user's current form.
+          if (quick && !pending && isCurrent()) {
+            const result = await runTool(quick.name, quick.args);
+            if (!isCurrent()) return;
+            let evidence = result;
+            if (quick.name === "navigateTo" && result?._navigate && result.path === quick.args.path) {
+              executedAnyTool = true;
+              const tc: GatewayToolCall = { id: crypto.randomUUID(), type: "function",
+                function: { name: quick.name, arguments: JSON.stringify(quick.args) } };
+              await emitExecutedTool(res, tc, result, chatMessages, ackScope, {verifyScreen:true});
+              if (!isCurrent()) return;
+              const last = chatMessages.at(-1);
+              evidence = last?.role === "tool" ? JSON.parse(String(last.content)) : null;
+            }
+            const answer = verifiedQuickAnswer(quick, evidence);
+            if (answer || executedAnyTool || result?.denied) {
+              const text = answer || (result?.denied ? "You don't have access to that." : "I couldn't verify that the page opened.");
+              res.write(`data: ${JSON.stringify({ type: "text", content: text, requestId, sessionId, turnId })}\n\n`);
+              await orch.finish(text, [quick.name]);
+              emitDoneOnce();
+              res.end();
+              return;
+            }
+          }
           const drive = (turnMessage: string, turnRequestId: string, turnPending: typeof pending) => driveBrainTurn({
             owner,
             message: turnMessage,
@@ -2910,6 +2947,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
               // What is true for this request only: the screen, the open form, memory, today.
               context: clipSystemPrompt(
                 [
+                  enginePagesPrompt(pageCatalog),
                   `${buildVedaLiveContextBlock({
                     companyId,
                     assistantName,
@@ -2920,7 +2958,7 @@ router.post("/agent/chat", async (req: any, res: any): Promise<void> => {
                     today,
                     timezone: vedaTimezone(),
                   })}${formSessionBlock}${focusPromptLine(verifiedFocus)}`,
-                  formCtxLine, screenControlsPromptLine(screenControls), sidebarPromptLine(pageCatalog), appPagesPromptBlock(pageCatalog), memoryBlock, interruptedLine,
+                  formCtxLine, screenControlsPromptLine(screenControls), memoryBlock, interruptedLine,
                   unfinishedBulkFillLine(owner),
                   earlierMessagesLine(messages),
                   hasSaveAccess(owner)
@@ -3418,6 +3456,8 @@ router.post("/agent/ui-ack", async (req: any, res: any): Promise<void> => {
   }
   recordUiAck({
     action: String(body.action || ""),
+    after: body.action === "screen" ? String(body.after || "").slice(0, 48) : undefined,
+    actionId: body.action === "screen" ? String(body.actionId || "").slice(0, 64) : undefined,
     ok: Boolean(body.ok),
     path: body.path ? String(body.path) : undefined,
     label: body.label ? String(body.label) : undefined,

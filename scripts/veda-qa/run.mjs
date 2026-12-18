@@ -101,6 +101,12 @@ for (const name of [
   );
 }
 test("Voice commands", web, ["src/lib/__tests__/voice-controls.test.ts"]);
+test("Response timing and save verification", api, [
+  "--test",
+  ...["quick-chat", "quick-read", "fast-ack", "sidebar-context", "memory-vectors", "screen-check"]
+    .map(n => "src/lib/__tests__/ai-agent-" + n + ".test.ts"),
+  "src/lib/ai-agent-prompt-fits.test.ts",
+]);
 test("Registry, form sessions and access", api, [
   "--test",
   ...["entity-registry", "form-session", "access-policy", "save-access"].map(
